@@ -339,21 +339,18 @@ def _pending_candidates(round_: dict, findings: list[dict], facts: dict) -> list
 
 
 def _handled_round(round_: dict, group_rounds_: list[dict], findings: list[dict],
-                   done: list[dict], facts: dict) -> bool:
+                   done: list[dict]) -> bool:
+    """A finding or an explicit `triage done` is the triage record; leftover candidates never gate."""
     key = round_key(round_)
     if any((row.get("ledger"), row.get("round")) == key for row in done):
         return True
-    if any(
+    if any(finding_round_key(f) == key for f in findings):
+        return True
+    return any(
         other.get("closed") and other["phase"] == round_["phase"]
         and other.get("openSeq", 0) > round_.get("openSeq", 0) and overall(other["tracks"]) == "PASS"
         for other in group_rounds_
-    ):
-        return True
-    registered = [f for f in findings if finding_round_key(f) == key]
-    if not registered:
-        return False
-    # Several candidates in one report are accepted one by one; `triage done` ends the remainder.
-    return not _pending_candidates(round_, findings, facts)
+    )
 
 
 def unhandled_fail_rounds(group: str, rounds: list[dict], findings: list[dict],
@@ -363,7 +360,7 @@ def unhandled_fail_rounds(group: str, rounds: list[dict], findings: list[dict],
     return [
         r for r in rows
         if r.get("closed") and r["phase"] in FULL_SCOPE_PHASES and overall(r["tracks"]) != "PASS"
-        and not _handled_round(r, rows, findings, done, facts)
+        and not _handled_round(r, rows, findings, done)
     ]
 
 
@@ -395,7 +392,7 @@ def _open_command(ledger: Path, phase: str, tracks: list[str], *, group: str | N
     return command(ledger, *parts)
 
 
-def derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict, done: list[dict]) -> dict:
+def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict, done: list[dict]) -> dict:
     """The ordered state table: first matching row wins. No filesystem access."""
     if not rounds:
         tracks, alternatives, _ = default_tracks("initial", rounds)
@@ -434,14 +431,17 @@ def derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: d
                    if (offending.get("ledger"), offending["round"], index) not in registered]
         if pending:
             index, candidate = pending[0]
-            next_step = command(ledger, "triage", "add", "--candidate", str(index), "--severity", "<P0|P1|P2>")
+            next_step = command(ledger, "triage", "add", "--group", tail, "--round", str(offending["round"]),
+                                "--candidate", str(index), "--severity", "<P0|P1|P2>")
         else:
-            next_step = command(ledger, "triage", "add", "--summary", "<summary>", "--severity", "<P?>")
+            next_step = command(ledger, "triage", "add", "--group", tail, "--round", str(offending["round"]),
+                                "--summary", "<summary>", "--severity", "<P?>")
         rerun = _open_command(ledger, offending["phase"],
                               default_tracks(offending["phase"], rounds)[0], group=tail)
         return {
             "state": state, "group": tail, "next": next_step,
-            "alternatives": [command(ledger, "triage", "done", "--reason", "<原因>"), rerun],
+            "alternatives": [command(ledger, "triage", "done", "--group", tail, "--round",
+                                     str(offending["round"]), "--reason", "<原因>"), rerun],
             "reason": f"round {offending['round']} did not pass and has no triage record",
             "candidates": [{"index": index, **candidate} for index, candidate in pending],
         }
@@ -558,6 +558,34 @@ def derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: d
             "alternatives": [], "reason": "the group has not converged", "candidates": []}
 
 
+def derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict, done: list[dict]) -> dict:
+    """The state table, plus leftover report candidates that do not gate the next step."""
+    decision = _derive_next(ledger, rounds, findings, facts, done)
+    if not rounds:
+        return decision
+    tail = max((r.get("openSeq", 0), r["group"]) for r in rounds)[1]
+    rows = _ordered([r for r in rounds if r["group"] == tail and r.get("closed")
+                     and r["phase"] in FULL_SCOPE_PHASES and overall(r["tracks"]) != "PASS"])
+    rows.sort(key=lambda r: r.get("closeSeq", 0), reverse=True)
+    for round_ in rows:
+        key = round_key(round_)
+        if any((row.get("ledger"), row.get("round")) == key for row in done):
+            continue
+        pending = _pending_candidates(round_, findings, facts)
+        if not pending or not any(finding_round_key(f) == key for f in findings):
+            continue
+        if not decision.get("candidates"):
+            decision["candidates"] = [{"index": index, **candidate} for index, candidate in pending]
+        alternatives = decision.setdefault("alternatives", [])
+        for index, _candidate in pending:
+            add = command(ledger, "triage", "add", "--group", tail, "--round", str(round_["round"]),
+                          "--candidate", str(index), "--severity", "<P0|P1|P2>")
+            if add not in alternatives:
+                alternatives.append(add)
+        break
+    return decision
+
+
 def group_status_data(rounds: list[dict], findings: list[dict], group: str) -> dict:
     """In-memory twin of group_status for the pure table function."""
     class _View:
@@ -641,7 +669,7 @@ def export_blockers(ledger: Path, rounds: list[dict], findings: list[dict], fact
                 continue
             if round_["phase"] == "plan" or overall(round_["tracks"]) == "PASS":
                 continue
-            if _handled_round(round_, rows, findings, done, facts):
+            if _handled_round(round_, rows, findings, done):
                 continue
             candidates = facts.get(round_key(round_), {}).get("candidates") or []
             registered = {(f.get("ledger"), f.get("round"), f.get("candidate")) for f in findings}
@@ -724,6 +752,7 @@ def exported(ledger: Path, group: str, rounds: list[dict]) -> bool:
         if not isinstance(existing, list) or not any(
             isinstance(row, dict)
             and row.get("kind") == "review"
+            and row.get("artifact") == wanted["artifact"]
             and row.get("reviewGroup") == wanted["reviewGroup"]
             and row.get("reviewRound") == wanted["reviewRound"]
             and row.get("revision") == wanted["revision"]
@@ -1102,7 +1131,13 @@ def triage(args: argparse.Namespace) -> int:
         if args.candidate is not None:
             if args.candidate < 1:
                 raise ValueError("--candidate must be a 1-based index")
-            round_ = target_round_for_add(ledger, group)
+            if args.round is not None:
+                round_ = next((r for r in group_rounds(ledger, group)
+                               if r["round"] == args.round and r["closed"]), None)
+                if round_ is None:
+                    raise ValueError(f"round {args.round} of group {group} is not a closed round")
+            else:
+                round_ = target_round_for_add(ledger, group)
             candidates = report_facts(ledger, round_)["candidates"]
             if args.candidate > len(candidates):
                 raise ValueError(f"round {round_['round']} has {len(candidates)} candidates; --candidate {args.candidate} is out of range")

@@ -87,14 +87,28 @@ class StateTableRowTests(unittest.TestCase):
         facts = {("r1", 1): {"candidates": [{"slug": "a", "summary": "first", "track": "Track A"}],
                              "conclusions": {}}}
         decision = self.decide(rows, facts=facts)
-        self.assertIn("triage add --candidate 1", decision["next"])
+        self.assertIn("--candidate 1", decision["next"])
+        self.assertIn("--group g1", decision["next"])
+        self.assertIn("--round 1", decision["next"])
         self.assertIn("triage done", decision["alternatives"][0])
         self.assertEqual(decision["candidates"][0]["summary"], "first")
 
     def test_row_3_failed_round_without_candidates_falls_back_to_manual_add(self) -> None:
         decision = self.decide([round_row("g1", 1, verdict="FAIL")])
-        self.assertIn("triage add --summary", decision["next"])
+        self.assertIn("--summary <summary>", decision["next"])
+        self.assertIn("--round 1", decision["next"])
         self.assertIn("triage done", decision["alternatives"][0])
+
+    def test_registering_one_candidate_moves_on_and_leaves_the_rest_as_hints(self) -> None:
+        rows = [round_row("g1", 1, verdict="FAIL")]
+        findings = [dict(finding_row("F1", "g1", 1), candidate=1)]
+        facts = {("r1", 1): {"candidates": [
+            {"slug": "a", "summary": "first", "track": "Track A"},
+            {"slug": "b", "summary": "second", "track": "Track A"}], "conclusions": {}}}
+        decision = self.decide(rows, findings, facts)
+        self.assertIn("triage fixed --id F1", decision["next"])
+        self.assertEqual([row["index"] for row in decision["candidates"]], [2])
+        self.assertTrue(any("--candidate 2" in command for command in decision["alternatives"]))
 
     def test_row_4_conclusion_pass_verifies_and_fail_reopens(self) -> None:
         rows = [round_row("g1", 1, verdict="FAIL"), round_row("g1", 2, verdict="PASS")]
@@ -337,10 +351,12 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
     def test_scenario_2_two_findings_closure_verify_reopen_then_new_group(self) -> None:
         two = "- alpha | a.py:1 | P1 | alpha breaks\n- beta | b.py:2 | P1 | beta breaks"
         driver = self.driver(
-            ["FAIL", "PASS", "FAIL", "PASS", "PASS"],
-            [two, None, "- F1 | PASS | closed\n- F2 | FAIL | still broken", "- F1 | PASS | closed\n- F2 | PASS | closed", None],
+            ["FAIL", "PASS", "FAIL", "PASS", "PASS", "PASS"],
+            [two, None, "- F1 | FAIL | still broken", "- F1 | PASS | closed", None, None],
         )
         steps = driver.run_until_done()
+        state = json.loads(driver.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
+        self.assertEqual([row["id"] for row in state["findings"]], ["F1"])
         self.assertLessEqual(steps, 40)
         self.assertTrue(any("triage reopen" in row["command"] for row in driver.steps),
                         json.dumps([row["command"].split(" review_rounds.py ")[-1] for row in driver.steps], indent=1))
@@ -349,11 +365,13 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
     def test_scenario_3_zero_finding_fail_reruns_the_round(self) -> None:
         driver = self.driver(["FAIL", "PASS", "PASS", "PASS", "PASS", "PASS"],
                              [None, None, None, None, None, None])
-        rerun = lambda decision: 1 if decision["next"] and "triage add --summary" in decision["next"] else None
+        rerun = lambda decision: 1 if decision["next"] and "--summary <summary>" in decision["next"] else None
         steps = driver.run_until_done(alternative=rerun)
         self.assertLessEqual(steps, 40)
         self.assertTrue(any("--phase initial" in row["command"] and "triage" not in row["command"]
                             for row in driver.steps))
+        self.assertTrue(any("export --apply" in row["command"] for row in driver.steps),
+                        json.dumps([row["command"].split(" review_rounds.py ")[-1] for row in driver.steps], indent=1))
         self.assert_satisfies()
 
     def test_scenario_4_new_group_finding_needs_a_third_group(self) -> None:

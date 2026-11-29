@@ -284,6 +284,42 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertIn("改正：", err)
         self.assertIn(" record ", err)
 
+    def test_candidate_add_honors_an_explicit_round(self) -> None:
+        self.open("g1", "Track C", phase="plan")
+        first = self.write_report("Track C", "FAIL", findings="- one | plan.md:1 | P1 | first gap")
+        self.run_cli("record", "--report", str(first))
+        self.open("g1", "Track C", phase="plan")
+        second = self.write_report("Track C", "FAIL", findings="- two | plan.md:2 | P1 | second gap")
+        self.run_cli("record", "--report", str(second))
+        code, finding, err = self.run_cli("triage", "add", "--group", "g1", "--round", "1",
+                                          "--candidate", "1", "--severity", "P1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((finding["round"], finding["summary"]), (1, "first gap"))
+
+    def test_exported_identity_includes_the_ledger_artifact(self) -> None:
+        other = self.make_ledger("2611211300-t01-def5678.md")
+        rounds = [{"round": 1, "ledger": self.ledger.name, "group": "g1", "groupRound": 1,
+                   "phase": "initial", "closed": True, "openSeq": 1, "closeSeq": 2,
+                   "tracks": {"Track A": {"leaf": None, "verdict": "PASS", "report": "a.md",
+                                          "reviewedHead": "d" * 40, "reviewRun": "r"}}}]
+        artifact = self.module.review_home_ref(other)
+        (self.package / ".impl-package" / "state.json").write_text(json.dumps({
+            "attempt": {"id": "initial"}, "tickets": {"T01": {"state": "PENDING"}},
+            "evidenceIndex": {"review:T01": [{
+                "kind": "review", "ticket": "T01", "environment": "local", "revision": "d" * 40,
+                "artifact": artifact, "conclusion": "supporting",
+                "reviewGroup": "g1", "reviewRound": 1}]},
+        }), encoding="utf-8")
+        self.assertFalse(self.module.exported(self.ledger, "g1", rounds))
+        self.assertTrue(self.module.exported(other, "g1", rounds))
+
+    def test_open_succeeds_refuses_an_untriaged_fail_round(self) -> None:
+        self.run_round("g1", "initial", "FAIL")
+        code, _, err = self.open("g2", "Track A", succeeds="g1")
+        self.assertEqual(code, 2)
+        self.assertIn("untriaged FAIL round", err)
+        self.assertIn("triage", err)
+
     def test_status_of_an_empty_ledger_reports_no_group_and_a_next(self) -> None:
         code, payload, err = self.run_cli("status", "--group", "nobody")
         self.assertEqual((code, payload["state"]), (0, "no-group"))
