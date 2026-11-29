@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import engine, facts
 
-FINDING_FIELDS = ("id", "round", "severity", "status", "summary")
+FINDING_FIELDS = ("id", "round", "severity", "status", "summary", "class")
 SUMMARY_ORDER = ("审阅中", "修复中", "开发中", "阻塞")
 
 
@@ -87,14 +87,34 @@ def collect_extra(package: str | Path) -> dict:
             extra["warnings"].append(dependency_error)
         reviews = root / "execution" / attempt / "reviews"
         paths = sorted(reviews.glob("*.rounds.json"))
+        review_dirs = [reviews]
         try:
             external = facts._review_rounds_module(root).package_review_directory(root)[2]
+            review_dirs.append(external)
             paths += sorted(external.glob("*.rounds.json"))
         except (OSError, ValueError, RuntimeError, ImportError):
-            pass
+            external = None
         extra["ledgers"] = _read_ledgers(paths, extra["warnings"])
-    index = state.get("evidenceIndex")
-    for records in (index.values() if isinstance(index, dict) else []):
+        index = state.get("evidenceIndex")
+        records = [row for rows in (index.values() if isinstance(index, dict) else []) for row in rows
+                   if isinstance(row, dict)]
+        has_review_evidence = any(row.get("kind") == "review" for row in records)
+        trail = root / "execution" / attempt / "trail.jsonl"
+        if not has_review_evidence and trail.is_file():
+            try:
+                has_review_evidence = "review" in trail.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                pass
+        if has_review_evidence and not any(d.is_dir() and any(d.iterdir()) for d in review_dirs):
+            try:
+                home = facts._review_rounds_module(root).review_home()
+            except (OSError, ValueError, RuntimeError, ImportError):
+                home = external or reviews
+            extra["warnings"].append(
+                f"未读取到审阅目录：当前审阅根 {home}；state 已有 review 证据，但该目录不存在或为空，"
+                "可能是 IMPL_PACKAGE_REVIEW_HOME 与建 ledger 时不同。"
+            )
+    for records in (state.get("evidenceIndex", {}).values() if isinstance(state.get("evidenceIndex"), dict) else []):
         extra["journey_steps"] += [row for row in records
                                    if isinstance(row, dict) and row.get("kind") == "journey-step"]
     return extra
@@ -114,7 +134,7 @@ def _latest_only_ledgers(status: dict) -> list[dict]:
             continue
         tracks = {t["track"]: {"verdict": t.get("verdict")} for t in row.get("tracks") or []}
         result[_key(row["path"])] = {
-            "path": row["path"], "findings": [],
+            "path": row["path"], "findings": [], "known_findings": False,
             "rounds": [{**{k: row.get(k) for k in ("round", "group", "phase", "closed")},
                         "openSeq": row.get("open_seq", 0), "tracks": tracks}]}
     return list(result.values())
@@ -189,7 +209,8 @@ def _groups(status: dict) -> list[dict]:
         for row in sorted(ledger.get("rounds") or [], key=lambda r: r.get("round") or 0):
             group = groups.setdefault((key, row.get("group")), {
                 "id": row.get("group"), "order": (row.get("openSeq") or 0, key), "tickets": sorted(owners),
-                "final": False, "rounds": [], "findings": []})
+                "final": False, "rounds": [], "findings": [],
+                "known_findings": ledger.get("known_findings", True)})
             group["final"] = group["final"] or row.get("phase") == "terminal-final"
             tracks = [{"track": name, "verdict": (t or {}).get("verdict"), "report": (t or {}).get("report")}
                       for name, t in (row.get("tracks") or {}).items()]
@@ -205,6 +226,19 @@ def _groups(status: dict) -> list[dict]:
     return sorted(groups.values(), key=lambda g: g["order"])
 
 
+def _group_complete(group: dict) -> bool:
+    """Every finding verified or downgraded and the latest round raised no new design finding."""
+    if not group.get("known_findings", True):
+        return False
+    if not group["rounds"] or any(row["closed"] is not True for row in group["rounds"]):
+        return False
+    if any(f.get("status") not in ("verified", "downgraded") for f in group["findings"]):
+        return False
+    latest = group["rounds"][-1]
+    return not any(f.get("class") == "design" and f.get("status") != "downgraded" and f.get("round") == latest["n"]
+                   for f in group["findings"])
+
+
 def _current(groups: list[dict]) -> dict:
     """What the latest group says now: per-track latest verdict, open round, unresolved work."""
     if not groups:
@@ -218,6 +252,14 @@ def _current(groups: list[dict]) -> dict:
     latest = group["rounds"][-1]
     open_findings = sum(1 for f in group["findings"] if f["status"] == "open")
     failed = any(t["verdict"] in facts.BAD_VERDICTS for t in latest["tracks"])
+    resolved = all(f.get("status") in ("verified", "downgraded") for f in group["findings"])
+    if _group_complete(group):
+        # A complete group is done: no pill may still look failed.
+        tracks = {name: "PASS" for name in tracks}
+    else:
+        # A failed verdict whose findings are all verified/downgraded reads as pass.
+        tracks = {name: "PASS" if value in facts.BAD_VERDICTS and group["findings"] and resolved else value
+                  for name, value in tracks.items()}
     return {"tracks": [{"track": k, "verdict": v} for k, v in tracks.items()],
             "open": not latest["closed"], "openFindings": open_findings,
             "unresolved": bool(open_findings) or failed, "groupNo": len(groups), "round": latest["n"]}

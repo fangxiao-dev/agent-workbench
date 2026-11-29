@@ -395,7 +395,8 @@ def _review_actions(facts: dict, batch_view: dict, situation: dict,
             rounds_file = summary.get("path") if isinstance(summary, dict) else "当前 Attempt reviews"
             batch_id = batch.get("batch_id") if isinstance(batch, dict) else None
             association = (f"用 dev-loop batch update --batch-id {batch_id} --rounds-file {rounds_file} 关联"
-                           if batch_id else f"先登记 batch，再用 batch update --rounds-file {rounds_file} 关联")
+                           if batch_id else
+                           f"确认对应 ledger 头已登记 Tickets（{rounds_file}）；确有额外信息时再 dev-loop batch update --rounds-file {rounds_file} 关联")
             actions.append({"object": ticket, "return_id": return_id,
                             "skill": "/impl-package:do-review", "command": "核对已有审阅轮次",
                             "reason": f"{ticket} 已有未关联到 batch 的审阅轮次；核对后{association}，再继续，不要重复开轮。",
@@ -552,7 +553,8 @@ def status_view(package: str | Path) -> dict:
     """Return the complete read-only package snapshot for either renderer."""
     profile, profile_error = load_profile(package)
     facts = read_facts(package)
-    batch_view = batches.status_view(profile, facts.get("pending_returns", []), package)
+    batch_view = batches.status_view(profile, facts.get("pending_returns", []), package,
+                                     facts.get("code_returns", []))
     facts = {**facts, "uncovered_returns": batch_view["uncovered_returns"]}
     stages = derive_pipeline(facts, batch_view["items"], package)
     situation = _situation_queues(facts, batch_view)

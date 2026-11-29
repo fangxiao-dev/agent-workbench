@@ -6,7 +6,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
-from .facts import read_rounds_summary
+from .facts import read_rounds_summary, review_ledgers
 
 BATCH_STATUSES = {"open", "triaged", "closed", "superseded"}
 _COVERING_STATUSES = {"open", "triaged", "closed"}
@@ -150,11 +150,56 @@ def _rounds(package: Path, rounds_file: str) -> dict:
                 "reasons": [f"无法读取批次 rounds 摘要：{error}"]}
 
 
-def status_view(profile: dict, pending_returns: list[dict], package: str | Path) -> dict:
+def _path_key(package: Path, value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    path = Path(value).expanduser()
+    return str((path if path.is_absolute() else package / path).resolve())
+
+
+def _return_ticket(item: object) -> str | None:
+    subject = item.get("subject") if isinstance(item, dict) else None
+    return subject.split(":", 1)[1] if isinstance(subject, str) and subject.startswith("ticket:") else None
+
+
+def _implicit_batches(profile: dict, pending: list[dict], package: Path,
+                      known_returns: list[dict] | None = None) -> list[dict]:
+    """One batch per ledger in the review directories; a manual batch register is optional extra information."""
+    referenced = {_path_key(package, row.get("rounds_file") or (row.get("rounds_summary") or {}).get("path"))
+                  for row in list_batches(profile)}
+    tickets_by_return = {_return_id(item): _return_ticket(item)
+                         for item in [*pending, *(known_returns or [])] if isinstance(item, dict)}
+    rows = []
+    for ledger in review_ledgers(package):
+        rounds_key = _path_key(package, ledger["rounds_path"])
+        if not rounds_key or rounds_key in referenced:
+            continue
+        tickets = ledger["tickets"]
+        returns = [return_id for return_id, ticket in tickets_by_return.items()
+                   if return_id and ticket in tickets]
+        summary = ledger["rounds_summary"]
+        rows.append({
+            "batch_id": f"ledger-{Path(ledger['rounds_path']).stem}",
+            "tickets": tickets,
+            "returns": returns,
+            "reviewed_head": ledger.get("reviewed_head"),
+            "snapshot_kind": "integrated",
+            "rounds_file": ledger["rounds_path"],
+            "rounds_summary": summary,
+            "status": "closed" if summary.get("converged") else "open",
+            "ticket_notes": {},
+            "note": "",
+            "implicit": True,
+        })
+    return rows
+
+
+def status_view(profile: dict, pending_returns: list[dict], package: str | Path,
+                known_returns: list[dict] | None = None) -> dict:
     """Resolve return coverage and attach per-batch rounds and snapshot warnings."""
     root = Path(package).expanduser().absolute()
-    raw_batches = list_batches(profile)
     pending = [item for item in pending_returns if isinstance(item, dict)]
+    raw_batches = list_batches(profile) + _implicit_batches(profile, pending, root, known_returns)
     coverage: dict[str, str] = {}
     for row in raw_batches:
         batch_id = row.get("batch_id")

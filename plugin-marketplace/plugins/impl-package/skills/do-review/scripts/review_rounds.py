@@ -247,8 +247,42 @@ def group_status(ledger: Path, group: str, chain: bool = True) -> dict:
     }
 
 
+def cli_command(ledger: Path, *parts: str) -> str:
+    """One complete next command; every later command only needs the ledger."""
+    return " ".join(["review_rounds.py", *parts, "--ledger", f'"{ledger}"'])
+
+
+def next_command(ledger: Path, group: str, status: dict | None = None) -> str:
+    """The next executable step for the group, with placeholders only for facts the caller owns."""
+    status = status or group_status(ledger, group)
+    open_round = any(reason == "a round is still open" for reason in status.get("reasons", []))
+    if open_round:
+        parts = ["record", "--group", group]
+        if ledger_package(ledger) is None:
+            parts += ["--track", '"<track>"', "--verdict", "<verdict>"]
+        return cli_command(ledger, *parts, "--report", "<report>")
+    if status["state"] == "plan-open":
+        if any(f["source"] == "plan-gap" for _, _, f in group_findings(ledger, group) if blocking(f)):
+            return cli_command(ledger, "triage", "fixed", "--group", group,
+                               "--id", "<finding-id>", "--commit", "<plan-commit>")
+        return cli_command(ledger, "open", "--group", group, "--phase", "plan", "--track", '"<track>"')
+    if status["state"] == "plan-pass":
+        return cli_command(ledger, "open", "--group", group, "--phase", "initial", "--track", '"<track>"')
+    if status["state"] == "converged":
+        return cli_command(ledger, "export", "--evidence")
+    if status.get("capReached") or status["complete"]:
+        return cli_command(ledger, "open", "--group", "<new-group>", "--phase", "initial",
+                           "--track", '"<track>"', "--succeeds", group)
+    return cli_command(ledger, "open", "--group", group, "--phase", "initial", "--track", '"<track>"')
+
+
+def status_payload(ledger: Path, group: str, status: dict | None = None) -> dict:
+    status = status or group_status(ledger, group)
+    return {**status, "next": next_command(ledger, group, status)}
+
+
 def status(args: argparse.Namespace) -> int:
-    return emit(group_status(validate_ledger_path(args.ledger, args.package), args.group))
+    return emit(status_payload(validate_ledger_path(args.ledger, args.package), args.group))
 
 
 def summary(state: dict, round_: dict, ledger: Path) -> dict:
@@ -302,25 +336,18 @@ def take_over(ledger: Path, predecessor: str, group: str) -> list[str]:
 
 
 def check_group_owner(ledger: Path, group: str) -> None:
-    """A group name identifies one Ticket's review; reusing it for another Ticket would merge their evidence."""
-    own = sorted(ledger_tickets(ledger))
+    """A group name identifies one ledger's review; reusing it elsewhere would merge their evidence."""
     own_state = state_path(ledger)
     for path, state in sibling_states(ledger):
-        if path == own_state:
+        if path == own_state or not any(round_["group"] == group for round_ in state["rounds"]):
             continue
-        owners = {
-            round_.get("ledger") or (path.name[: -len(".rounds.json")] + ".md")
-            for round_ in state["rounds"]
-            if round_["group"] == group
-        }
-        for name in owners:
-            other = ledger.parent / name
-            tickets = sorted(ledger_tickets(other)) if other.is_file() else []
-            if tickets != own:
-                raise ValueError(
-                    f"group {group} already belongs to {name} ({', '.join(tickets) or 'no tickets'}) in this review directory; "
-                    f"use a different group name for {', '.join(own) or 'this ledger'}"
-                )
+        other = ledger.parent / (path.name[: -len(".rounds.json")] + ".md")
+        raise ValueError(
+            f"group {group} already belongs to {path.name} in this review directory; "
+            f"改正：回原 ledger 续审 `review_rounds.py status --ledger \"{other}\" --group {group}`，"
+            f"或换新组 `review_rounds.py open --ledger \"{ledger}\" --group <new-group> --phase <phase> "
+            f'--track "<track>" --succeeds {group}`'
+        )
 
 
 def open_round(args: argparse.Namespace) -> int:
@@ -381,7 +408,10 @@ def open_round(args: argparse.Namespace) -> int:
         round_["succeeds"] = args.succeeds
     state["rounds"].append(round_)
     save(path, state)
-    payload = {"round": round_["round"], "group": args.group, "groupRound": used + 1, "tracks": list(tracks)}
+    current = group_status(ledger, args.group)
+    payload = {"round": round_["round"], "group": args.group, "groupRound": used + 1,
+               "tracks": list(tracks), "state": current["state"],
+               "next": next_command(ledger, args.group, current)}
     if taken:
         payload["takenOver"] = taken
     if warnings:
@@ -455,9 +485,12 @@ def record(args: argparse.Namespace) -> int:
         track["verdict"], track["report"] = args.verdict, args.report
         save(path, state)
         pending = [label for label, t in round_["tracks"].items() if t["verdict"] is None]
-        payload = {"round": round_["round"], "track": args.track, "verdict": args.verdict, "pending": pending}
+        payload = {"round": round_["round"], "group": round_["group"], "track": args.track,
+                   "verdict": args.verdict, "pending": pending}
         if not pending:
             payload["closed"] = close_round(ledger, state, round_)
+        current = group_status(ledger, round_["group"])
+        payload.update(state=current["state"], next=next_command(ledger, round_["group"], current))
         return emit(payload)
     report = resolve_report_path(ledger, args.report)
     header = read_report_header(report)
@@ -484,9 +517,12 @@ def record(args: argparse.Namespace) -> int:
     )
     save(path, state)
     pending = [label for label, t in round_["tracks"].items() if t["verdict"] is None]
-    payload = {"round": round_["round"], "track": report_track, "verdict": header["verdict"], "pending": pending}
+    payload = {"round": round_["round"], "group": round_["group"], "track": report_track,
+               "verdict": header["verdict"], "pending": pending}
     if not pending:
         payload["closed"] = close_round(ledger, state, round_)
+    current = group_status(ledger, round_["group"])
+    payload.update(state=current["state"], next=next_command(ledger, round_["group"], current))
     return emit(payload)
 
 
@@ -532,12 +568,17 @@ def close(args: argparse.Namespace) -> int:
         latest = state["rounds"][-1]
         if args.group is not None and latest["group"] != args.group:
             raise ValueError(f"the last closed round belongs to group {latest['group']}, not {args.group}")
-        return emit(summary(state, latest, ledger))
+        return emit({**summary(state, latest, ledger),
+                     "state": group_status(ledger, latest["group"])["state"],
+                     "next": next_command(ledger, latest["group"])})
     round_ = current_open(state, args.group)
     missing = [label for label, t in round_["tracks"].items() if t["verdict"] is None]
     if missing:
         raise ValueError(f"round {round_['round']} cannot close; missing tracks: {', '.join(missing)}")
-    return emit(close_round(ledger, state, round_))
+    result = close_round(ledger, state, round_)
+    current = group_status(ledger, round_["group"])
+    return emit({**result, "state": current["state"],
+                 "next": next_command(ledger, round_["group"], current)})
 
 
 def latest_group(state: dict) -> str:
@@ -575,8 +616,6 @@ def evidence_record(ledger: Path, group: str, tickets: list[str], environment: s
     if not code_rounds:
         raise ValueError(f"group {group} has no closed code round")
     latest = code_rounds[-1]
-    pending = [finding["id"] for _, _, finding in group_findings(ledger, group) if blocking(finding)]
-    conclusion = "supporting" if overall(latest["tracks"]) == "PASS" and not pending else "inconclusive"
     revision = round_reviewed_head(ledger, latest)
     source = ledger.parent / latest.get("ledger", ledger.name)
     artifact = artifact_reference(ledger, source)
@@ -587,7 +626,7 @@ def evidence_record(ledger: Path, group: str, tickets: list[str], environment: s
             "environment": environment,
             "revision": revision,
             "artifact": artifact,
-            "conclusion": conclusion,
+            "conclusion": "supporting",
         }
         for ticket in tickets
     ]
@@ -598,21 +637,37 @@ def export(args: argparse.Namespace) -> int:
     path = state_path(ledger)
     state = load(path)
     if not state["rounds"]:
-        raise ValueError("no rounds recorded")
+        raise ValueError("no rounds recorded; 改正：先 open 一个审阅轮次")
     if args.evidence:
         tickets = args.ticket or ledger_tickets(ledger)
         if not tickets:
-            raise ValueError("ledger has no registered tickets; add --ticket to `create` or pass --ticket here")
+            raise ValueError("ledger has no registered tickets; 改正：重新 create 时加 --ticket <Ticket>，或本次加 --ticket <Ticket>")
         group = args.group or latest_group(state)
+        current = group_status(ledger, group)
+        if not current["converged"]:
+            reason = "; ".join(current.get("reasons") or []) or current.get("nextAction") or "group is not converged"
+            raise ValueError(
+                f"group {group} is not converged: {reason}; 下一步：{current.get('nextAction')}; "
+                f"改正：{next_command(ledger, group, current)} "
+                f"(或先看 review_rounds.py status --ledger \"{ledger}\" --group {group})"
+            )
         records = evidence_record(ledger, group, tickets, args.environment)
-        return emit(records[0] if len(records) == 1 else records)
+        package = ledger_package(ledger)
+        next_step = (
+            f"review_rounds.py export --evidence --ledger \"{ledger}\" | "
+            f"impl_package_state.py --package \"{package}\" evidence add"
+            if package is not None else "临时 ledger 没有 package：将 records 交给调用方，不需要 evidence add"
+        )
+        return emit({"state": current["state"], "next": next_step, "records": records})
     wanted = state["rounds"][-1]["round"] if args.round is None else args.round
     round_ = next((r for r in state["rounds"] if r["round"] == wanted), None)
     if round_ is None:
-        raise ValueError(f"round {wanted} does not exist")
+        raise ValueError(f"round {wanted} does not exist; 改正：用 --round <1..{len(state['rounds'])}>")
     if not round_["closed"]:
-        raise ValueError(f"round {round_['round']} is not closed; export only after `close` succeeds")
-    return emit(summary(state, round_, ledger))
+        raise ValueError(f"round {round_['round']} is not closed; 改正：先 record 收齐全部轨并 close")
+    current = group_status(ledger, round_["group"])
+    return emit({**summary(state, round_, ledger), "state": current["state"],
+                 "next": next_command(ledger, round_["group"], current)})
 
 
 def find_finding(ledger: Path, group: str, finding_id: str) -> tuple[Path, dict, dict]:
@@ -665,7 +720,9 @@ def triage(args: argparse.Namespace) -> int:
             finding["tickets"] = args.ticket
         state["findings"].append(finding)
         save(path, state)
-        return emit(finding)
+        current = group_status(ledger, args.group)
+        return emit({**finding, "state": current["state"],
+                     "next": next_command(ledger, args.group, current)})
     if not args.id:
         raise ValueError(f"{action} needs --id")
     path, state, finding = find_finding(ledger, args.group, args.id)
@@ -717,7 +774,9 @@ def triage(args: argparse.Namespace) -> int:
             raise ValueError("downgrade needs --reason")
         finding["status"], finding["downgradeReason"] = "downgraded", args.reason.strip()
     save(path, state)
-    return emit(finding)
+    current = group_status(ledger, args.group)
+    return emit({**finding, "state": current["state"],
+                 "next": next_command(ledger, args.group, current)})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -777,12 +836,25 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+FIX_HINTS = {
+    "open": "核对 --ledger/--group/--phase/--track；组名已被同目录 ledger 使用时回原 ledger 续审，换新组加 --succeeds",
+    "record": "先 open，再用 --report 指向以 verdict/reviewed-head/review-run/review-track 四行开头的报告",
+    "close": "先 record 收齐本轮登记的全部轨，再 close",
+    "triage": "先 close 一个轮次，再核对 --group/--id/--source/--class/--severity/--summary",
+    "export": "收敛后重试；先看 status --group 的 next 字段，或核对 --group/--ticket",
+    "status": "先 open 一个轮次，再核对 --group",
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.handler(args)
     except (OSError, ValueError) as error:
-        print(f"review_rounds: {error}", file=sys.stderr)
+        message = str(error)
+        if "改正" not in message:
+            message += f"；改正：{FIX_HINTS.get(args.command, '按 status 的 next 字段重试')}"
+        print(f"review_rounds: {message}", file=sys.stderr)
         return 2
 
 

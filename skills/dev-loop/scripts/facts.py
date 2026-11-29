@@ -42,7 +42,7 @@ def _rounds_failure(path: Path, status: str, reason: str) -> dict:
             "phase": None, "open_seq": 0, "closed": False, "tracks": [],
             "open_findings": [], "open_findings_count": 0, "converged": False,
             "group_state": None, "group_complete": False, "group_next_action": None,
-            "reasons": [reason]}
+            "reviewed_head": None, "reasons": [reason]}
 
 
 def _review_rounds_module(ledger: Path):
@@ -83,6 +83,9 @@ def read_rounds_summary(path: str | Path) -> dict:
         return _rounds_failure(ledger, "undetermined", "最新轮次缺少 group/round/phase")
     tracks = [{"track": name, "verdict": result.get("verdict") if isinstance(result, dict) else None}
               for name, result in latest["tracks"].items()]
+    heads = {result.get("reviewedHead") for result in latest["tracks"].values()
+             if isinstance(result, dict) and isinstance(result.get("reviewedHead"), str)}
+    reviewed_head = heads.pop() if len(heads) == 1 else None
     if any(not isinstance(item, dict) for item in state["findings"]):
         return _rounds_failure(ledger, "undetermined", "findings 中存在无效记录")
     reasons = []
@@ -108,6 +111,7 @@ def read_rounds_summary(path: str | Path) -> dict:
                 "phase": phase, "open_seq": latest.get("openSeq", 0), "closed": latest.get("closed") is True,
                 "tracks": tracks, "open_findings": [], "open_findings_count": 0, "converged": False,
                 "group_state": None, "group_complete": False, "group_next_action": None,
+                "reviewed_head": reviewed_head,
                 "reasons": [*reasons, f"无法确认 do-review group 收敛：{error}"]}
     if findings:
         reasons.append(f"仍有 {len(findings)} 个 open/fixed finding")
@@ -124,6 +128,7 @@ def read_rounds_summary(path: str | Path) -> dict:
             "open_findings_count": len(findings), "group_state": group_summary.get("state"),
             "group_complete": bool(group_summary.get("complete")),
             "group_next_action": group_summary.get("nextAction"),
+            "reviewed_head": reviewed_head,
             "converged": converged, "reasons": reasons}
 
 
@@ -192,6 +197,33 @@ def _round_files(package: Path) -> list[Path]:
     external = [path for directory in _review_directories(package) if directory.is_dir()
                 for path in directory.glob("*.rounds.json") if not path.is_symlink()]
     return sorted(set(legacy + external))
+
+
+def review_ledgers(package: Path) -> list[dict]:
+    """Ledgers in the review directories: Tickets from the header, reviewed head from the round records."""
+    if not package.is_dir():
+        return []
+    try:
+        module = _review_rounds_module(package)
+    except (OSError, ValueError, RuntimeError, ImportError):
+        return []
+    result = []
+    for directory in _review_directories(package):
+        if not directory.is_dir():
+            continue
+        for ledger in sorted(directory.glob("*.md")):
+            rounds = ledger.with_suffix(".rounds.json")
+            if ledger.is_symlink() or not rounds.is_file():
+                continue
+            try:
+                summary = read_rounds_summary(rounds)
+                tickets = module.ledger_tickets(ledger)
+            except Exception:
+                continue
+            result.append({"ledger": str(ledger), "rounds_path": str(rounds),
+                           "tickets": tickets, "reviewed_head": summary.get("reviewed_head"),
+                           "rounds_summary": summary})
+    return result
 
 
 def _package_engine_module():

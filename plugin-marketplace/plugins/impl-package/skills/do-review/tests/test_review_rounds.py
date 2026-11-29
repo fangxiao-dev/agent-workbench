@@ -153,39 +153,34 @@ class ReviewRoundsTests(unittest.TestCase):
         code, result, _ = self.open("g2", "Track A")
         self.assertEqual((code, result["round"], result["groupRound"]), (0, 6, 1))
 
-    def test_group_count_continues_across_ledgers_and_groups_are_independent(self) -> None:
+    def test_group_name_is_owned_by_one_ledger_and_new_groups_start_fresh(self) -> None:
         first = self.ledger
         second = first.with_name("2611211300-demo-def5678.md")
         second.write_text("# ledger 2\n", encoding="utf-8")
-        for number in (1, 2, 3, 4):
+        for number in (1, 2):
             self.open("g1", "Track A")
             self.record("Track A")
             self.run_cli("close")
+        self.assertEqual(self.run_cli("status", "--group", "g1")[1]["state"], "code-closed")
         self.ledger = second
-        code, opened, _ = self.open("g1", "Track A")
-        self.assertEqual((code, opened["groupRound"]), (0, 5))
-        self.record("Track A")
-        _, closed, _ = self.run_cli("close")
-        self.assertTrue(closed["freshGroupRequired"])
         code, _, err = self.open("g1", "Track A")
         self.assertEqual(code, 2)
-        self.assertIn("fresh group", err)
-        self.ledger = first
-        self.assertEqual(self.open("g1", "Track A")[0], 2)
+        self.assertIn("回原 ledger 续审", err)
+        self.assertIn("--succeeds g1", err)
         code, opened, _ = self.open("g2", "Track A")
         self.assertEqual((code, opened["groupRound"]), (0, 1))
 
-    def test_package_mode_counts_across_ledgers_in_the_attempt_reviews_folder(self) -> None:
+    def test_package_mode_enforces_the_code_round_cap_on_one_ledger(self) -> None:
         with TemporaryDirectory() as tmp:
             package = Path(tmp).resolve() / "package"
             (package / ".impl-package").mkdir(parents=True)
             (package / ".impl-package" / "state.json").write_text(json.dumps({"attempt": {"id": "initial"}}), encoding="utf-8")
             reviews = package / "execution" / "initial" / "reviews"
             reviews.mkdir(parents=True)
+            ledger = reviews / "2611211200-demo-abc1234.md"
+            ledger.write_text("# ledger\n", encoding="utf-8")
             codes = []
             for index in range(6):
-                ledger = reviews / f"261121120{index}-demo-abc123{index}.md"
-                ledger.write_text("# ledger\n", encoding="utf-8")
                 out, err = io.StringIO(), io.StringIO()
                 with redirect_stdout(out), redirect_stderr(err):
                     argv = ["open", "--package", str(package), "--ledger", str(ledger), "--group", "g1", "--phase", "terminal-final", "--track", "Track A"]
@@ -541,8 +536,19 @@ class ReviewRoundsTests(unittest.TestCase):
         self.open("g1", "Track A")
         report = self.write_report("Track A", "PASS", "d" * 40)
         self.assertEqual(self.run_cli("record", "--report", str(report))[0], 0)
-        code, records, err = self.run_cli("export", "--evidence")
+        # The first group is complete, but formal evidence waits for a fresh confirming group.
+        code, _, err = self.run_cli("export", "--evidence")
+        self.assertEqual(code, 2)
+        self.assertIn("not converged", err)
+        self.assertIn("--succeeds g1", err)
+        self.assertEqual(self.run_cli("open", "--group", "g2", "--phase", "initial", "--track", "Track A",
+                                      "--succeeds", "g1")[0], 0)
+        self.assertEqual(self.run_cli("record", "--report", str(report))[0], 0)
+        code, payload, err = self.run_cli("export", "--evidence")
         self.assertEqual(code, 0, err)
+        self.assertEqual(payload["state"], "converged")
+        self.assertIn("evidence add", payload["next"])
+        records = payload["records"]
         self.assertEqual([record["ticket"] for record in records], ["T01", "T02"])
         self.assertEqual({record["revision"] for record in records}, {"d" * 40})
         self.assertEqual({record["environment"] for record in records}, {"local"})
@@ -562,12 +568,19 @@ class ReviewRoundsTests(unittest.TestCase):
         )
         code, _, err = self.run_cli("export", "--evidence")
         self.assertEqual(code, 2)
-        self.assertIn("open round", err)
+        self.assertIn("not converged", err)
+        self.assertIn("record", err)
         report = self.write_report("Track A", head="e" * 40)
         self.assertEqual(self.run_cli("record", "--report", str(report))[0], 0)
-        code, records, err = self.run_cli("export", "--evidence")
+        code, _, err = self.run_cli("export", "--evidence")
+        self.assertEqual(code, 2)
+        self.assertIn("fresh group", err)
+        self.assertEqual(self.run_cli("open", "--group", "g2", "--phase", "initial", "--track", "Track A",
+                                      "--succeeds", "g1")[0], 0)
+        self.assertEqual(self.run_cli("record", "--report", str(report))[0], 0)
+        code, payload, err = self.run_cli("export", "--evidence")
         self.assertEqual(code, 0, err)
-        self.assertEqual(records["ticket"], "T01")
+        self.assertEqual(payload["records"][0]["ticket"], "T01")
 
     def test_export_evidence_takes_the_latest_code_round_reviewed_head(self) -> None:
         self.ledger.write_text(
@@ -575,8 +588,9 @@ class ReviewRoundsTests(unittest.TestCase):
             encoding="utf-8",
         )
         rounds = [
-            ("FAIL", "1" * 40),
-            ("PASS", "2" * 40),
+            ("g1", None, "PASS", "1" * 40),
+            ("g2", "g1", "FAIL", "2" * 40),
+            ("g2", "g1", "PASS", "3" * 40),
         ]
         state = {
             "schemaVersion": 2,
@@ -585,33 +599,48 @@ class ReviewRoundsTests(unittest.TestCase):
                 {
                     "round": index,
                     "ledger": self.ledger.name,
-                    "group": "g1",
-                    "groupRound": index,
+                    "group": group,
+                    "groupRound": 1 if group == "g1" else index - 1,
                     "phase": "initial",
                     "tracks": {"Track A": {"leaf": None, "verdict": verdict, "report": "a.md", "reviewedHead": head, "reviewRun": "r"}},
                     "closed": True,
                     "openSeq": index * 2 - 1,
                     "closeSeq": index * 2,
+                    **({"succeeds": succeeds} if succeeds else {}),
                 }
-                for index, (verdict, head) in enumerate(rounds, start=1)
+                for index, (group, succeeds, verdict, head) in enumerate(rounds, start=1)
             ],
         }
         self.ledger.with_suffix(".rounds.json").write_text(json.dumps(state), encoding="utf-8")
-        code, records, err = self.run_cli("export", "--evidence")
+        code, payload, err = self.run_cli("export", "--evidence")
         self.assertEqual(code, 0, err)
-        self.assertEqual(records["revision"], "2" * 40)
+        self.assertEqual(payload["records"][0]["revision"], "3" * 40)
 
     def test_export_default_group_does_not_cross_sibling_ledgers(self) -> None:
         other = self.ledger.with_name("2611211300-other-def5678.md")
         other.write_text("# other\n\n- Tickets: `T02`\n", encoding="utf-8")
         self.ledger.write_text("# ledger\n\n- Tickets: `T01`\n", encoding="utf-8")
-        self.write_rounds(self.ledger, "gA", "a" * 40, 1)
-        self.write_rounds(other, "gB", "b" * 40, 9)
-        code, records, err = self.run_cli("export", "--evidence")
-        self.assertEqual(code, 0, err)
-        self.assertEqual(records["revision"], "a" * 40)
 
-    def test_open_rejects_a_group_name_already_used_by_another_tickets_ledger(self) -> None:
+        def rounds(group: str, head: str, open_seq: int, succeeds: str | None = None) -> dict:
+            return {"round": open_seq, "ledger": self.ledger.name, "group": group,
+                    "groupRound": open_seq, "phase": "initial", "closed": True,
+                    "openSeq": open_seq, "closeSeq": open_seq + 1,
+                    "tracks": {"Track A": {"leaf": None, "verdict": "PASS", "report": "a.md",
+                                           "reviewedHead": head, "reviewRun": "r"}},
+                    **({"succeeds": succeeds} if succeeds else {})}
+
+        self.ledger.with_suffix(".rounds.json").write_text(json.dumps({
+            "schemaVersion": 2, "findings": [],
+            "rounds": [rounds("gA", "a" * 40, 1), rounds("gA2", "b" * 40, 3, "gA")],
+        }), encoding="utf-8")
+        other.with_suffix(".rounds.json").write_text(json.dumps({
+            "schemaVersion": 2, "findings": [], "rounds": [rounds("gB", "c" * 40, 9)],
+        }), encoding="utf-8")
+        code, payload, err = self.run_cli("export", "--evidence")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(payload["records"][0]["revision"], "b" * 40)
+
+    def test_open_rejects_a_group_name_already_used_by_another_ledger(self) -> None:
         self.ledger.write_text("# ledger\n\n- Tickets: `T01`\n", encoding="utf-8")
         other = self.ledger.with_name("2611211300-other-def5678.md")
         other.write_text("# ledger\n\n- Tickets: `T02`\n", encoding="utf-8")
@@ -620,7 +649,26 @@ class ReviewRoundsTests(unittest.TestCase):
         code, _, err = self.open("g1", "Track A")
         self.assertEqual(code, 2)
         self.assertIn("g1", err)
-        self.assertIn("different group name", err)
+        self.assertIn("already belongs", err)
+        self.assertIn("回原 ledger 续审", err)
+        self.assertIn("--succeeds g1", err)
+
+    def test_cli_outputs_carry_state_and_next_command(self) -> None:
+        code, opened, _ = self.run_cli("open", "--group", "g1", "--phase", "initial", "--track", "Track A")
+        self.assertEqual((code, opened["state"]), (0, "code-open"))
+        self.assertIn("review_rounds.py record", opened["next"])
+        code, recorded, _ = self.run_cli("record", "--track", "Track A", "--verdict", "FAIL",
+                                         "--report", str(self.write_report("Track A", "FAIL")))
+        self.assertEqual((code, recorded["state"]), (0, "code-closed"))
+        self.assertIn("--succeeds g1", recorded["next"])
+        code, added, _ = self.run_cli("triage", "add", "--group", "g1", "--source", "impl-drift",
+                                      "--class", "design", "--severity", "P1", "--summary", "x")
+        self.assertEqual(code, 0)
+        self.assertEqual(added["state"], "code-closed")
+        self.assertIn("review_rounds.py open", added["next"])
+        code, status, _ = self.run_cli("status", "--group", "g1")
+        self.assertEqual((code, status["state"]), (0, "code-closed"))
+        self.assertTrue(status["next"].startswith("review_rounds.py"))
 
     def test_temp_ledger_record_does_not_require_a_report_header(self) -> None:
         self.open("g1", "Track A")

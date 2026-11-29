@@ -54,7 +54,20 @@ allowed-tools:
 
 ## 3. Dispatch Independent Rounds
 
-0. 派发前用 `scripts/review_rounds.py open --ledger <ledger> --group <组 id> --phase <phase> --track <轨>…` 登记本轮要跑的全部轨；每条轨返回后立即 `record --report <报告>`，verdict/track/head 从报告头读（`--verdict`、`--track` 仅 Impl-Package ledger 可省，Temp ledger 必填并直接作为该轨结果；传了就与报告头比对，不一致当场报错）；最后一轨返回时本轮自动关闭，显式 `close` 仍幂等可用。有轨缺失时 `close` 拒绝并列出缺的轨；轮次关闭前不得派修复、不得写 canonical summary、不得报告本轮结论。`export` 在轮次关闭后输出本轮汇总和待分诊的报告；普通 Ticket 的正式审阅证据用 `export --evidence --ledger <ledger>`，group 默认取最新组、tickets 默认取 ledger 头、environment 默认 `local`，输出直接管道给 `impl_package_state.py --package <package> evidence add`。同一审阅组满 5 个代码轮后 `open` 拒绝，必须换新组并带 `--succeeds <旧组>`（未决问题随之转到新组）；方案审阅用 `--phase plan`。轮次关闭后按转移表用 `triage add/fixed/verify/reopen/downgrade` 登记并推进本组的问题，`status --group` 给出状态与下一步。注意：`open` 要求 ledger 已由 `review_ledger.py create` 建好；`triage add` 默认自动编号（F1、F2…），传 `--id` 则保留该 id，输出回显实际 id，后续 `fixed/verify` 用它；`verify` 只能在 `fixed` 之后关闭的轮次执行。
+0. 常规一次 Ticket 正式审阅的完整命令序列（`--package` 只在 `create` 给；后续命令从 ledger 头读包与 Tickets，`P`/`L`/`T01` 为实际路径与票号）：
+
+```text
+review_ledger.py create --package P --base B --head H --source S --slug t01 --ticket T01
+review_rounds.py open --ledger L --group g1 --phase initial --track "Track A"
+review_rounds.py record --ledger L --report a.md
+review_rounds.py close --ledger L
+review_rounds.py triage add|fixed|verify|reopen|reclassify|downgrade --ledger L --group g1 ...
+review_rounds.py export --evidence --ledger L
+impl_package_state.py --package P evidence add
+```
+
+`open / record / triage / export / status` 的输出都带 `state`（审阅组状态）与 `next`（下一条完整命令）；出错时报原因与改正命令。`record` 从报告四行头读 verdict/track/head，最后一轨返回时自动关轮，显式 `close` 仍幂等；`open` 登记本轮全部轨。轮次关闭前不得派修复、不得写 canonical summary、不得报告本轮结论。`export --evidence` 只在审阅组收敛后成功：首组完成后按 Review group continuation 用 `open --ledger L --group g2 --phase initial --track "<track>" --succeeds g1` 开全新一组，g2 收敛后才输出支持性记录（`state` 为 `converged`，`records` 为待 `evidence add` 的记录）。组未收敛时它拒绝并给出原因、`status` 的下一步与改正命令。组名在一个审阅目录内只归属一个 ledger：重名 `open` 会拒绝，续审回原 ledger，换新组带 `--succeeds`。`export` 普通模式输出已关闭轮次的汇总；`--group`/`--ticket`/`--environment` 均可省，缺省取最新组、ledger 头 Tickets、`local`。
+
 1. 先读 [subagent-briefs.md](references/subagent-briefs.md)：common block 每轮使用，closure brief 只给 Closure verification，anti-duplicate addendum 只在 round 1 后使用。派发 matching leaf，不让 generic subagent 自己拼 track brief（调用方指定了 subagent 类型时，parent 按 subagent-briefs.md 的 Caller-Assigned Leaf 补全 skill 路径和 leaf 合同）；传入 verified reviewer `SKILL.md` path、canonical ledger path 和 leaf 独占的 report artifact path。brief 由 parent 固定，避免 generic worker 临场改变 track 合同。
 
 2. Round 1 不传 prior findings；后续只传 parent 已验证的上一轮 canonical context，不传 raw reviewer output。第 2 轮起续用同一审阅组的 leaf 会话，每轮写明“重新分析”或“只核实关闭”，组内问题全部核实关闭（或降级）且最近一轮没有新的设计类问题后，换全新一组做一轮全量审阅（同组代码轮最多 5 轮为兜底），规则见 [review-topology.md](references/review-topology.md) 的 Review group continuation，普通审阅与终审都适用。按已解析 topology 与 matching leaf 执行本轮审查，逐项返回 PASS/FAIL/UNCERTAIN；canonical context 保持轮次之间的证据边界。

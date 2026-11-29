@@ -61,6 +61,9 @@ def _parse_evidence_input(payload_text: str) -> tuple[list[tuple[str, Any]], boo
         if not rows:
             raise StateError(f"evidence-add input is invalid JSON: {exc}") from exc
         return rows, True
+    # review_rounds.py export --evidence wraps records with its own state/next.
+    if isinstance(payload, dict) and isinstance(payload.get("records"), list):
+        payload = payload["records"]
     if isinstance(payload, dict):
         return [("record", payload)], False
     if isinstance(payload, list) and payload:

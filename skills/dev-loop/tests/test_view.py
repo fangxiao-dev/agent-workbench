@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
@@ -90,6 +92,23 @@ class BoardTest(unittest.TestCase):
             with self.subTest(verdict=verdict, finding=finding):
                 self.assertEqual(view.build_board(status)["tickets"][0]["status"], expected)
 
+    def test_track_pills_pass_once_the_group_is_complete_or_findings_verified(self) -> None:
+        def status(findings):
+            return {
+                "batches": [{"tickets": ["T01"], "rounds_summary": {"path": "r.rounds.json"}}],
+                "tickets": {"items": [{"id": "T01", "state": "PENDING"}]},
+                "view_extra": {"ledgers": [{
+                    "path": "r.rounds.json",
+                    "rounds": [{"round": 1, "group": "g", "closed": True,
+                                "tracks": {"A": {"verdict": "FAIL"}, "C": {"verdict": "PASS"}}},
+                               {"round": 2, "group": "g", "closed": True, "tracks": {"A": {"verdict": "FAIL"}}}],
+                    "findings": findings}]}}
+        complete = status([{"id": "F1", "group": "g", "round": 1, "status": "verified", "class": "design"}])
+        self.assertEqual({d["track"]: d["verdict"] for d in view.build_board(complete)["tickets"][0]["tracks"]},
+                         {"A": "PASS", "C": "PASS"})
+        open_finding = status([{"id": "F1", "group": "g", "round": 2, "status": "open", "class": "design"}])
+        self.assertEqual(view.build_board(open_finding)["tickets"][0]["tracks"][0]["verdict"], "FAIL")
+
     def test_superseded_batch_rounds_are_hidden(self) -> None:
         self.status["batches"][-1]["status"] = "superseded"
         self.assertEqual(view.build_board(self.status)["final"]["rounds"], [])
@@ -142,6 +161,19 @@ class ViewCliTest(unittest.TestCase):
             self.assertEqual([row["rounds"] for row in extra["ledgers"]], [[{"round": 1}]])
             self.assertEqual(extra["journey_steps"], [{"kind": "journey-step"}])
             self.assertTrue(any("bad.rounds.json" in warning for warning in extra["warnings"]))
+
+    def test_missing_review_directory_warns_with_the_current_review_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            package = Path(temp) / "pkg"
+            (package / ".impl-package").mkdir(parents=True)
+            (package / ".impl-package" / "state.json").write_text(json.dumps({
+                "attempt": {"id": "initial"}, "tickets": {},
+                "evidenceIndex": {"review:T01": [{"kind": "review", "ticket": "T01"}]}}), encoding="utf-8")
+            home = Path(temp) / "review-home"
+            with mock.patch.dict(os.environ, {"IMPL_PACKAGE_REVIEW_HOME": str(home)}):
+                extra = view.collect_extra(package)
+            self.assertTrue(any("当前审阅根" in warning and str(home) in warning
+                                for warning in extra["warnings"]), extra["warnings"])
 
     def test_unregistered_package_ledgers_are_warned_and_not_attributed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
