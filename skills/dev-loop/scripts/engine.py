@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import agents, batches
@@ -58,6 +59,21 @@ def _batch_rounds_path(row: dict, package: str | Path | None = None) -> Path | N
     return _rounds_path_key(path or row.get("rounds_file"), package)
 
 
+def _current_attempt_round(row: dict, state: dict | None, package: str | Path | None) -> bool:
+    if package is None:
+        return True
+    attempt = (state.get("attempt") or {}).get("id") if isinstance(state, dict) else None
+    path = _rounds_path_key(row.get("path"), package)
+    if not isinstance(attempt, str) or not path:
+        return False
+    expected = Path(package).expanduser().absolute() / "execution" / attempt / "reviews"
+    try:
+        path.relative_to(expected.resolve())
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return True
+
+
 def _situation_queues(facts: dict, batch_view: dict) -> dict[str, list]:
     projection = facts.get("projection") or {}
     covered_returns = {row.get("return_id") for row in batch_view.get("return_assignments", [])
@@ -97,6 +113,8 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
               if not isinstance(row, dict) or _rounds_path_key(row.get("path"), package) not in superseded_paths]
     rounds.extend(row["rounds_summary"] for row in batch_rows
                   if row.get("status") != "superseded" and isinstance(row.get("rounds_summary"), dict))
+    rounds = [round_ for round_ in rounds if isinstance(round_, dict)
+              and _current_attempt_round(round_, state, package)]
     final_rounds = [round_ for round_ in rounds if round_.get("phase") == "terminal-final"]
     final_paths = {_rounds_path_key(row.get("path"), package) for row in final_rounds}
     final_paths.discard(None)
@@ -137,7 +155,14 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
             ticket_stage = ("attention", "Ticket 状态无法归类")
     open_batches = [row for row in batch_rows if row.get("status") == "open"]
     triaged_batches = [row for row in batch_rows if row.get("status") == "triaged"]
-    if returns:
+    tickets_incomplete = facts.get("state_status") == "confirmed" and bool(ticket_states) and not all_terminal
+    early_terminal_review = tickets_incomplete and (
+        bool(final_rounds) or "attempt.review.terminal-coverage-incomplete" in slugs)
+    if ambiguous_final_source:
+        review_stage = ("attention", "多个 terminal-final 文件来源冲突或不明，请主控核对对应终审文件")
+    elif early_terminal_review:
+        review_stage = ("active", "首轮终审进行中，可与已可执行的走查并行；问题按旅程成批与已采纳 finding 合批修；最终 HEAD 仍需收敛后才算完成")
+    elif returns:
         review_stage = ("active", f"有 {len(returns)} 个未纳入有效审阅批次的 worker-return")
     elif open_batches:
         summary = open_batches[-1].get("rounds_summary")
@@ -160,9 +185,7 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
         review_stage = ("attention", f"有 {len(triaged_batches)} 个已分诊批次待关闭")
     elif "attempt.review.terminal-coverage-incomplete" in slugs:
         review_stage = ("active", "Situation 要求补齐 terminal-final coverage")
-    elif ambiguous_final_source:
-        review_stage = ("attention", "多个 terminal-final 文件来源冲突或不明，请主控核对对应终审文件")
-    elif review_converged:
+    elif all_terminal and review_converged:
         review_stage = ("done", "terminal-final 收齐 PASS 且无 open findings")
     elif review_failed:
         review_stage = ("attention", "审阅轨存在 FAIL/UNCERTAIN/INCOMPLETE")
@@ -216,17 +239,263 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
             for stage in PIPELINE["stages"]]
 
 
+def _return_id(item: object) -> str | None:
+    if not isinstance(item, dict):
+        return None
+    value = item.get("return_id") or item.get("candidate_id")
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _ticket_id(subject: object) -> str | None:
+    if isinstance(subject, str) and subject.startswith("ticket:"):
+        return subject.split(":", 1)[1]
+    return None
+
+
+def _review_batch(return_id: str, batch_view: dict) -> dict | None:
+    assignment = next((row for row in batch_view.get("return_assignments", [])
+                       if isinstance(row, dict) and row.get("return_id") == return_id), None)
+    if assignment:
+        matched = next((row for row in batch_view.get("items", [])
+                        if isinstance(row, dict) and row.get("batch_id") == assignment.get("batch_id")), None)
+        if matched:
+            return matched
+    matches = [row for row in batch_view.get("items", [])
+               if isinstance(row, dict) and row.get("status") in {"open", "triaged", "closed"}
+               and return_id in row.get("returns", [])]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _unlinked_current_rounds(facts: dict, batch_view: dict, package: str | Path,
+                             attempt: str | None) -> list[dict]:
+    state = facts.get("state")
+    references = {_rounds_path_key(row.get("rounds_file"), package)
+                  for row in batch_view.get("items", []) if row.get("rounds_file")}
+    references.discard(None)
+    return [row for row in facts.get("rounds", [])
+            if isinstance(row, dict) and _current_attempt_round(row, state, package)
+            and _rounds_path_key(row.get("path"), package) not in references]
+
+
+def _review_round_state(batch: dict | None, package: str | Path, attempt: str | None,
+                        unlinked_rounds: list[dict] | None = None) -> tuple[str, dict | None]:
+    if batch is None or not batch.get("rounds_file"):
+        if unlinked_rounds:
+            return "verify-unlinked", unlinked_rounds[-1]
+        return "start", None
+    summary = batch.get("rounds_summary")
+    if not isinstance(summary, dict) or not attempt:
+        return "verify", summary if isinstance(summary, dict) else None
+    path = Path(summary.get("path") or batch["rounds_file"]).expanduser()
+    if not path.is_absolute():
+        path = Path(package).expanduser().absolute() / path
+    expected = Path(package).expanduser().absolute() / "execution" / attempt / "reviews"
+    try:
+        path.resolve().relative_to(expected.resolve())
+    except (OSError, RuntimeError, ValueError):
+        return "verify", summary
+    if summary.get("status") == "undetermined":
+        return "verify", summary
+    if summary.get("round") is None:
+        if "没有已登记的审阅轮次" in summary.get("reasons", []):
+            return "start", summary
+        return "verify", summary
+    if summary.get("closed") is not True:
+        return "wait", summary
+    # triaged 只表示分诊做完，正式审阅是否完成以 do-review 的组收敛为准
+    if batch.get("status") == "closed" or summary.get("converged") is True:
+        return "complete", summary
+    if batch.get("status") == "triaged":
+        return "continue", summary
+    tracks = summary.get("tracks", [])
+    has_non_pass = any(isinstance(track, dict) and track.get("verdict") is not None
+                       and track.get("verdict") != "PASS" for track in tracks)
+    if summary.get("open_findings_count", 0) or has_non_pass:
+        return "triage", summary
+    return "continue", summary
+
+
+def _other_runnable_tickets(situation: dict, current: str) -> list[str]:
+    result = []
+    for item in situation.get("runnable", []):
+        ticket = _ticket_id(item.get("subject")) if isinstance(item, dict) else None
+        if ticket and ticket != current and ticket not in result:
+            result.append(ticket)
+    return result
+
+
+def _review_actions(facts: dict, batch_view: dict, situation: dict,
+                    package: str | Path) -> list[dict]:
+    pending = {}
+    situation_pending_ids = set()
+    for item in facts.get("code_returns", []):
+        return_id = _return_id(item)
+        if return_id:
+            pending[return_id] = item
+    for item in facts.get("pending_returns", []):
+        if not isinstance(item, dict):
+            continue
+        return_id = _return_id(item)
+        if return_id:
+            pending[return_id] = {**pending.get(return_id, {}), **item}
+            situation_pending_ids.add(return_id)
+    for item in situation.get("runnable", []):
+        if not isinstance(item, dict) or item.get("source") != "pending-review":
+            continue
+        return_id = _return_id(item)
+        if return_id:
+            pending[return_id] = {**pending.get(return_id, {}), **item}
+            situation_pending_ids.add(return_id)
+
+    formal_reviews = facts.get("formal_review", {})
+    state = facts.get("state") or {}
+    attempt = ((state.get("attempt") or {}).get("id") if isinstance(state, dict) else None)
+    runnable_returns = {_return_id(item): item for item in situation.get("runnable", [])
+                        if isinstance(item, dict) and item.get("source") == "pending-review"}
+    unlinked_rounds = _unlinked_current_rounds(facts, batch_view, package, attempt)
+    actions = []
+    for return_id, item in pending.items():
+        ticket = _ticket_id(item.get("subject"))
+        if not ticket:
+            continue
+        review = formal_reviews.get(ticket, {}) if isinstance(formal_reviews, dict) else {}
+        required = review.get("required") if isinstance(review, dict) else None
+        if required is not True and return_id not in situation_pending_ids:
+            continue
+        if required is False:
+            if return_id in runnable_returns or _review_batch(return_id, batch_view) is None:
+                candidate = runnable_returns.get(return_id, item)
+                candidate_actions = candidate.get("actions", []) if isinstance(candidate, dict) else []
+                command = (candidate_actions[0].get("do") if candidate_actions
+                           and isinstance(candidate_actions[0], dict) else None)
+                actions.append({"object": ticket, "return_id": return_id, "skill": "Dispatcher",
+                                "command": command or "$dispatcher mode=verify，派发该 return 的独立 delta review",
+                                "reason": (f"Required review: none；使用 Dispatcher 对 {ticket} 的返回做 delta review。"
+                                           "若实现中触及 material risk（shared seam、安全、数据完整性、并发、migration、权限、不可逆外部副作用），按 dev-with-track 改走正式审阅。"),
+                                "important": False, "kind": "pending-return"})
+            continue
+        if required is None:
+            reason = review.get("reason") if isinstance(review, dict) else None
+            actions.append({"object": ticket, "return_id": return_id,
+                            "skill": "/impl-package:dev-with-track",
+                            "command": "/impl-package:dev-with-track",
+                            "reason": f"{ticket} 的 Required review 无法判定（{reason or 'Coverage 未确认'}）；主控按 dev-with-track material risk 判定是否开正式轮次。",
+                            "important": False, "kind": "pending-return"})
+            continue
+
+        batch = _review_batch(return_id, batch_view)
+        round_state, summary = _review_round_state(batch, package, attempt, unlinked_rounds)
+        if round_state == "start":
+            reason = f"{ticket} 需要正式审阅。先用 do-review 固定审阅版本、登记本轮轨道，再派 reviewer。"
+            actions.append({"object": ticket, "return_id": return_id,
+                            "skill": "/impl-package:do-review", "command": "/impl-package:do-review",
+                            "reason": reason, "important": True, "kind": "pending-return"})
+        elif round_state == "verify-unlinked":
+            rounds_file = summary.get("path") if isinstance(summary, dict) else "当前 Attempt reviews"
+            batch_id = batch.get("batch_id") if isinstance(batch, dict) else None
+            association = (f"用 dev-loop batch update --batch-id {batch_id} --rounds-file {rounds_file} 关联"
+                           if batch_id else f"先登记 batch，再用 batch update --rounds-file {rounds_file} 关联")
+            actions.append({"object": ticket, "return_id": return_id,
+                            "skill": "/impl-package:do-review", "command": "核对已有审阅轮次",
+                            "reason": f"{ticket} 已有未关联到 batch 的审阅轮次；核对后{association}，再继续，不要重复开轮。",
+                            "important": False, "kind": "pending-return"})
+        elif round_state == "verify":
+            actions.append({"object": ticket, "return_id": return_id,
+                            "skill": "/impl-package:do-review", "command": "核对已有审阅轮次",
+                            "reason": f"{ticket} 已有关联批次，但轮次关联不明或 rounds 不可读；先核对已有轮次，不要重复开轮。",
+                            "important": True, "kind": "pending-return"})
+        elif round_state == "wait":
+            tracks = summary.get("tracks", []) if isinstance(summary, dict) else []
+            missing = [track.get("track") for track in tracks
+                       if isinstance(track, dict) and track.get("verdict") is None]
+            other = _other_runnable_tickets(situation, ticket)
+            reason = (f"{ticket} 还差 {', '.join(missing)} 轨；收齐并关轮后再统一分诊。"
+                      if missing else f"{ticket} 本轮轨道已返回；先关轮后再统一分诊。")
+            if other:
+                reason += f"{', '.join(other)} 现在可继续。"
+            actions.append({"object": ticket, "return_id": return_id,
+                            "skill": "/impl-package:do-review", "command": "等待审阅轨返回并关轮",
+                            "reason": reason, "important": bool(missing), "kind": "pending-return"})
+        elif round_state == "triage":
+            actions.append({"object": ticket, "return_id": return_id,
+                            "skill": "/impl-package:do-review", "command": "/impl-package:do-review",
+                            "reason": f"{ticket} 的审阅轮次已关闭，待统一分诊。",
+                            "important": False, "kind": "triage"})
+        elif round_state == "continue":
+            group = summary.get("group") if isinstance(summary, dict) else "unknown"
+            next_action = summary.get("group_next_action") if isinstance(summary, dict) else None
+            actions.append({"object": ticket, "return_id": return_id,
+                            "skill": "/impl-package:do-review", "command": "/impl-package:do-review",
+                            "reason": f"{ticket} 当前轮次已 PASS，但 group {group} 未收敛；do-review 下一步：{next_action or '继续确认审阅组'}。",
+                            "important": False, "kind": "pending-return"})
+
+    for item in situation.get("runnable", []):
+        if not isinstance(item, dict) or item.get("source") == "pending-review":
+            continue
+        candidate_actions = item.get("actions", [])
+        if not candidate_actions or not isinstance(candidate_actions[0], dict):
+            continue
+        candidate = candidate_actions[0]
+        command = candidate.get("do")
+        if not command:
+            continue
+        skill = candidate.get("skill") or candidate.get("by") or "Situation"
+        if skill == "dispatch":
+            skill = "Dispatcher"
+        actions.append({"object": item.get("slug") or item.get("subject") or item.get("candidate_id"),
+                        "skill": skill, "command": command,
+                        "reason": item.get("reason", item.get("candidate_id", "Situation action")),
+                        "important": False, "kind": "situation"})
+    return sorted(actions, key=lambda action: (not action["important"], str(action["object"]),
+                                               str(action.get("return_id", ""))))
+
+
+def _in_flight_view(dispatches: list[dict], timeout_minutes: int) -> list[dict]:
+    now = datetime.now(timezone.utc)
+    result = []
+    for dispatch in dispatches:
+        if dispatch.get("returned"):
+            continue
+        timestamp = dispatch.get("dispatched_at")
+        try:
+            parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00")) if isinstance(timestamp, str) else None
+            if parsed is not None and parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            waiting = max(0, int((now - parsed.astimezone(timezone.utc)).total_seconds() // 60)) if parsed else None
+        except (OverflowError, TypeError, ValueError):
+            waiting = None
+        worker = dispatch.get("worker") or "unconfirmed"
+        important = waiting is not None and waiting > timeout_minutes
+        row = {"object": dispatch.get("subject") or "attempt", "dispatch_id": dispatch.get("dispatch_id"),
+               "candidate_id": dispatch.get("candidate_id"), "worker": worker,
+               "dispatched_at": timestamp, "waiting_minutes": waiting, "important": important}
+        if important:
+            row["alert"] = (f"【重要】{worker} 派出 {waiting} 分钟未返回：核对代理是否仍在运行、消息是否送达，再决定续派或替换。")
+        result.append(row)
+    return result
+
+
+def _in_flight_timeout(profile: dict) -> int:
+    value = profile.get("in_flight_timeout_minutes", 60)
+    return value if type(value) is int and value > 0 else 60
+
+
 def _next_step(facts: dict, stages: list[dict], batch_view: dict,
-               situation: dict | None = None) -> dict:
-    if facts.get("uncovered_returns", facts.get("pending_returns", [])):
-        return {"command": "/impl-package:do-review", "reason": "派审未覆盖的 worker-return"}
+               situation: dict | None = None, actions: list[dict] | None = None) -> dict:
+    actions = actions or []
+    important = next((action for action in actions if action.get("important")), None)
+    if important:
+        return {"command": important["command"], "reason": important["reason"]}
+    pending_review = next((action for action in actions if action.get("kind") == "pending-return"), None)
+    if pending_review:
+        return {"command": pending_review["command"], "reason": pending_review["reason"]}
     for row in batch_view.get("items", []):
         if row.get("alerts"):
             return {"command": "按票执行 evidence add", "reason": "；".join(row["alerts"])}
     for item in (situation or _situation_queues(facts, batch_view)).get("runnable", []):
-        actions = item.get("actions", []) if isinstance(item, dict) else []
-        if actions and isinstance(actions[0], dict) and actions[0].get("do"):
-            return {"command": actions[0]["do"], "reason": item.get("reason", item.get("candidate_id", "Situation action"))}
+        candidate_actions = item.get("actions", []) if isinstance(item, dict) else []
+        if candidate_actions and isinstance(candidate_actions[0], dict) and candidate_actions[0].get("do"):
+            return {"command": candidate_actions[0]["do"], "reason": item.get("reason", item.get("candidate_id", "Situation action"))}
     for row in reversed(batch_view.get("items", [])):
         if row.get("status") == "open":
             summary = row.get("rounds_summary") or {}
@@ -237,7 +506,14 @@ def _next_step(facts: dict, stages: list[dict], batch_view: dict,
                         "reason": f"{row.get('batch_id')} 已收敛；逐票核对并补充 ticket_notes 后更新状态"}
             return {"command": "/impl-package:do-review", "reason": f"继续处理 open 审阅批次 {row.get('batch_id')}"}
         if row.get("status") == "triaged":
-            return {"command": "dev-loop batch close", "reason": f"{row.get('batch_id')} 已分诊，核对逐票备注后关闭批次"}
+            summary = row.get("rounds_summary") or {}
+            if not summary:
+                return {"command": "核对审阅批次 rounds 文件",
+                        "reason": f"{row.get('batch_id')} 已分诊但没有轮次摘要，无法确认审阅组是否收敛"}
+            if summary.get("converged") is not True:
+                return {"command": "/impl-package:do-review",
+                        "reason": f"{row.get('batch_id')} 已分诊，但审阅组尚未收敛：{summary.get('group_next_action') or '按 do-review 复验或开新组'}"}
+            return {"command": "dev-loop batch close", "reason": f"{row.get('batch_id')} 已分诊且审阅组收敛，核对逐票备注后关闭批次"}
     commands = {"intake": "dev-with-track：核对 intake queue", "tickets": "/impl-package:dev-with-track",
                 "final-review": "/impl-package:do-review phase=terminal-final",
                 "final-verify": "/impl-package:dev-with-track Verify", "gate": "/impl-package:dev-with-track Gate",
@@ -251,10 +527,10 @@ def status_view(package: str | Path) -> dict:
     profile, profile_error = load_profile(package)
     facts = read_facts(package)
     batch_view = batches.status_view(profile, facts.get("pending_returns", []), package)
-    facts = {**facts, "pending_returns": batch_view["uncovered_returns"],
-             "uncovered_returns": batch_view["uncovered_returns"]}
+    facts = {**facts, "uncovered_returns": batch_view["uncovered_returns"]}
     stages = derive_pipeline(facts, batch_view["items"], package)
     situation = _situation_queues(facts, batch_view)
+    actions = _review_actions(facts, batch_view, situation, package)
     state = facts.get("state")
     ticket_rows = state.get("tickets", {}) if isinstance(state, dict) else {}
     counts = {name: sum(1 for row in ticket_rows.values()
@@ -263,7 +539,12 @@ def status_view(package: str | Path) -> dict:
     warnings = list(facts["warnings"])
     if profile_error:
         warnings.append(profile_error)
-    agent_view = agents.status_view(profile)
+    agent_view = agents.status_view(profile, facts.get("dispatches", []))
+    timeout_minutes = _in_flight_timeout(profile)
+    in_flight = _in_flight_view(facts.get("dispatches", []), timeout_minutes)
+    routing_hint = "路由仅影响后续建议，不改写已有 agent 记录。"
+    if not profile["routing"].get("implementer"):
+        routing_hint += " 未配置实施代理路由时，默认回退：实施代理连续 502 停滞时可换 terra high 接手同一 worktree，并用 agent replace 登记。"
     ticket_items = []
     for key, row in sorted(ticket_rows.items()):
         if isinstance(row, dict):
@@ -275,9 +556,11 @@ def status_view(package: str | Path) -> dict:
             "pending_returns": facts["uncovered_returns"], "uncovered_returns": facts["uncovered_returns"],
             "return_assignments": batch_view["return_assignments"], "review_rounds": facts["rounds"],
             "situation": situation, "agents": agent_view, "batches": batch_view["items"],
-            "routing": profile["routing"], "routing_hint": "路由仅影响后续建议，不改写已有 agent 记录。",
+            "in_flight_dispatches": in_flight, "in_flight_timeout_minutes": timeout_minutes,
+            "routing": profile["routing"], "routing_hint": routing_hint,
             "projection_status": facts["projection_status"], "state_status": facts["state_status"],
-            "warnings": warnings, "next_step": _next_step(facts, stages, batch_view, situation)}
+            "actions": actions, "warnings": warnings,
+            "next_step": _next_step(facts, stages, batch_view, situation, actions)}
 
 
 def config_show(package: str | Path) -> dict:
@@ -306,6 +589,15 @@ def config_set_route(package: str | Path, role: str, model: str, effort: str | N
     return config_show(package)
 
 
+def config_set_in_flight_timeout(package: str | Path, minutes: int) -> dict:
+    if type(minutes) is not int or minutes < 1:
+        raise ValueError("在途超时分钟数必须是正整数")
+    profile = _writable_profile(package)
+    profile["in_flight_timeout_minutes"] = minutes
+    save_profile(package, profile)
+    return config_show(package)
+
+
 def agent_register(package: str | Path, values: dict) -> dict:
     profile = _writable_profile(package)
     record = agents.register(profile, values)
@@ -330,9 +622,12 @@ def agent_replace(package: str | Path, agent_id: str, values: dict,
 
 def agent_list(package: str | Path) -> dict:
     profile, warning = load_profile(package)
+    facts = read_facts(package)
+    trail_warnings = [message for message in facts["warnings"] if "trail" in message.lower()]
+    warnings = [message for message in [warning, *trail_warnings] if message]
     return {"package": str(Path(package).expanduser().absolute()),
-            "status": "undetermined" if warning else "confirmed", "warning": warning,
-            **agents.status_view(profile)}
+            "status": "undetermined" if warning else "confirmed", "warning": "; ".join(warnings) or None,
+            **agents.status_view(profile, facts.get("dispatches", []))}
 
 
 def batch_register(package: str | Path, values: dict) -> dict:

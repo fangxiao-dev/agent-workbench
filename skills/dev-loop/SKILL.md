@@ -68,8 +68,8 @@ DEV_LOOP diagram [--sync-md <file> [--check]]
 ```
 
 - `status`：包级主线（接入 / 恢复 → Ticket 推进 → 包级终审 → 最终验证 → Gate → 收尾）、Ticket 概览、活跃审阅批次与轮次、未派审 return、可续用 agent 与模型路由提示、下一步推荐命令。只读现有权威事实自动推导，不要求手动 `advance`。
-- `config`：查看 / 设置本包按职责的模型路由建议（`implementer`、`reviewer`、`fixer` 等），只影响后续推荐，不改写已有 agent 记录。
-- `agent`：登记、补录、替代 agent 与本次自填的模型 / 强度；宿主未返回可恢复 ID 时记 `unconfirmed`，续用推荐优先原实现者与原审阅者。
+- `config`：查看 / 设置本包按职责的模型路由建议（`implementer`、`reviewer`、`fixer` 等），只影响后续推荐，不改写已有 agent 记录；`set-inflight-timeout` 设置在途无返回的提醒阈值（默认 60 分钟）。
+- `agent`：agent 池由 trail 里的真实派发自动推导（宿主无关）；`agent register|update|replace` 只补充 trail 没有的信息：宿主 agent ID、自填模型 / 强度、主题、替代关系。trail 有派发但缺宿主 ID 的显示“待补登记”；未走 trail 的临时派发可手工登记兜底。派发超过阈值仍无返回时出现 `【重要】`，先核对代理是否在运行、消息是否送达，再续派或替换。
 - `batch`：登记 / 更新 / 关闭跨 Ticket 的多返回组合审阅批次，记录受审版本、快照类型与逐票备注；未纳入任何批次的 return 继续显示欠审。
 
 本包只额外保存 `.impl-package/development-pipeline.json`（routing、agents、batches）；Ticket、Evidence、Gate 与审阅轮次仍读原处。写入成功后直接输出刷新后的状态。
@@ -88,8 +88,8 @@ flowchart TD
 
     intake -->|"state.json 与 Ticket 可读"| tickets
     tickets -->|"派发 → 返回 → 组合审阅 → 修复复验"| tickets
-    tickets -->|"全部 Ticket SATISFIED / RETIRED"| final-review
-    final-review -->|"分诊 → 修复 → 复验"| final-review
+    tickets -->|"首轮终审可提前开始；完成需全部 Ticket 收口"| final-review
+    final-review -->|"分诊 → 合批修 → 复验 / 新组确认"| final-review
     final-review -->|"terminal-final 收敛"| final-verify
     final-verify -->|"无 acceptance / evidence 缺口"| gate
     gate -->|"Gate pass 且无缺口冲突"| closeout
@@ -116,13 +116,16 @@ flowchart TD
 - **package engine（`impl_package_state.py` / `situation.py`）**：Ticket、依赖、Evidence、Gate 的权威状态与校验；pipeline 不复制、不重算验收条件。
 - **`dev-loop`**：流程状态聚合、缺失标注与下一步命令指引；是否推进、派谁、如何分诊仍由主控决定。
 
-### 使用节奏
+### 执行循环
 
-1. `status` 看主线位置、可推进 Ticket、欠审项与可续用 agent。
-2. 按提示派发或续用 agent；返回后登记 return，或把多个返回纳入同一 `batch` 组合审阅。
-3. 本轮审阅轨收齐并关轮后再统一分诊；修复交回原执行者，复验交原审阅组。轨道未收齐不提前分诊；出现 `UNCERTAIN` / `INCOMPLETE` 或缺少有效 verdict 时明确标为未收敛，不以“无 finding”冒充 PASS。
-4. `isolated` 快照或 `reviewed_head` 与当前 HEAD 不一致时，先核对影响范围并按票补 `evidence add`。
-5. 记录缺失、`.rounds.json` 损坏或事实不可推导时标 `unconfirmed`，只限制受影响的收口，其他 Ticket 照常推进。
+实施包内每一步都按同一循环走：**读 `status` → 选一个可行动作 → 到动作所属工具登记并执行 → 带返回结果重读 `status`**。Plan 获批交接、会话恢复、收到执行或审阅返回，都是重读的时点；无关 Ticket 继续并行。
+
+1. `status` 给出可行动作、对象、应调用的 skill 和理由。标有 `【重要】` 的是当前事实下容易走错的一步，先处理它。
+2. 正式审阅（Ticket 要求或主控判定 material risk）走 `/impl-package:do-review`：先固定 ReviewRun、开轮登记轨道，再派 reviewer；普通代码增量的 delta review 走 Dispatcher。直接派出的 reviewer 回复没有正式轮次关联时，不算正式审阅完成。
+3. 返回后登记 return，或把多个真实返回纳入同一 `batch`；batch 说明合审范围，不替代开轮。
+4. 本轮轨道收齐并关轮后再统一分诊；修复交回原执行者，复验交原审阅组。`UNCERTAIN` / `INCOMPLETE` 或缺有效 verdict 时标未收敛，不以“无 finding”冒充 PASS。
+5. `isolated` 快照或 `reviewed_head` 与当前 HEAD 不一致时，先核对影响范围并按票补 `evidence add`。
+6. 记录缺失或事实不可推导时标 `unconfirmed`，只限制受影响的收口，可补登记。
 
 ## 升级规则
 

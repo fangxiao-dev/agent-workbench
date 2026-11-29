@@ -37,7 +37,7 @@ Ticket 与 Task 引用 Decision/Spec/contract-design/Plan 中的合同或验收�
 2. impl-planning 创建 plan 并选择 Composition。
 3. Plan 冻结后只创建 Draft Ticket；联合检查 coverage、typed dependency、证据可行性与集成顺序后取得一次 bundle approval。
 4. `init` 发布当前 Attempt 的 Ticket，初始化 state 和完整 Progress 层，进入执行。
-5. dev-with-track 从 `progress.md` 与 active checkpoint 恢复，根据 Ticket canonical dependency 选择下一动作，通过 CAS 更新状态并写 checkpoint/judgment。
+5. 执行与恢复都从 `dev-loop status` 开始：它读取 `progress.md`、active checkpoint、Ticket canonical dependency 与审阅事实，列出可行动作；主控选择后到对应工具执行，dev-with-track 负责业务判断，通过 CAS 更新状态并写 checkpoint/judgment。
 6. dev-with-track 的 Verify and Gate 审计 completion claim。
 7. gate 写入当前判决；`pass` 才支持默认的 merge-ready 结论。
 8. durable delta 按需回刷稳定文档。

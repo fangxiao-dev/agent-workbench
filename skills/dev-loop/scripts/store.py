@@ -17,7 +17,8 @@ def profile_path(package: str | Path) -> tuple[Path, Path]:
 
 
 def default_profile() -> dict:
-    return {"version": 1, "routing": {}, "agents": [], "batches": []}
+    return {"version": 1, "routing": {}, "agents": [], "batches": [],
+            "in_flight_timeout_minutes": 60}
 
 
 def _symlinked(root: Path, directory: Path, path: Path) -> bool:

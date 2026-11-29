@@ -18,8 +18,40 @@ def _queue_item_label(item: object) -> str:
                or item.get("return_id") or item.get("subject") or "项目")
 
 
+def _agent_lines(row: dict) -> list[str]:
+    dispatch_detail = (f" dispatch_id={row.get('dispatch_id')} candidate_id={row.get('candidate_id')} "
+                       f"subject={row.get('subject')} mode={row.get('mode')} worker={row.get('worker')} "
+                       f"returned={row.get('returned')}") if row.get("source") == "trail" else ""
+    lines = [f"- {row.get('id')}: {row.get('role')} scope={_scope_text(row.get('scope'))} "
+             f"host={row.get('host')} agent_id={row.get('agent_id') or 'unconfirmed'} "
+             f"model={row.get('model') or '未登记'} effort={row.get('effort') or '未登记'} "
+             f"status={row.get('status')}{dispatch_detail}"]
+    if row.get("source") == "trail" and row.get("registration_status") == "unconfirmed":
+        lines.append("  host agent_id 未确认 / 待补登记")
+    if row.get("replaced_by"):
+        lines.append(f"  replaced_by={row['replaced_by']}; handoff={row.get('handoff_note') or '未登记'}")
+    return lines
+
+
 def status_text(snapshot: dict) -> str:
-    lines = [f"Package: {snapshot['package']}", "Pipeline:"]
+    lines = [f"Package: {snapshot['package']}"]
+    actions = snapshot.get("actions", [])
+    lines.append("Actions:")
+    if actions:
+        for action in sorted(actions, key=lambda row: not row.get("important")):
+            target = f"【重要】{action.get('object')}" if action.get("important") else f"- {action.get('object')}"
+            lines.append(f"{target}: {action.get('skill')} — {action.get('reason')}")
+    else:
+        lines.append("- 暂无")
+    in_flight = snapshot.get("in_flight_dispatches", [])
+    lines.append(f"在途无返回: {len(in_flight)}（超时提示阈值 {snapshot.get('in_flight_timeout_minutes', 60)} 分钟）")
+    for row in in_flight:
+        waiting = f"{row['waiting_minutes']} 分钟" if row.get("waiting_minutes") is not None else "时长未知"
+        lines.append(f"- {row.get('object')}: worker={row.get('worker')} dispatch_id={row.get('dispatch_id')} "
+                     f"派发时间={row.get('dispatched_at') or '未确认'} 已等待={waiting}")
+        if row.get("important"):
+            lines.append(row["alert"])
+    lines.append("Pipeline:")
     lines.extend(
         f"- {stage['label']} ({stage['id']}): {stage['status']} — {stage['reason']}"
         for stage in snapshot["pipeline"]
@@ -54,12 +86,7 @@ def status_text(snapshot: dict) -> str:
     active_agents = agent_view.get("active", [])
     lines.append(f"Agent 池: {len(active_agents)} 个活跃 / {len(agent_view.get('items', []))} 条记录")
     for row in agent_view.get("items", []):
-        lines.append(f"- {row.get('id')}: {row.get('role')} scope={_scope_text(row.get('scope'))} "
-                     f"host={row.get('host')} agent_id={row.get('agent_id') or 'unconfirmed'} "
-                     f"model={row.get('model') or '未登记'} effort={row.get('effort') or '未登记'} "
-                     f"status={row.get('status')}")
-        if row.get("replaced_by"):
-            lines.append(f"  replaced_by={row['replaced_by']}; handoff={row.get('handoff_note') or '未登记'}")
+        lines.extend(_agent_lines(row))
     lines.append("续用推荐:")
     recommendations = agent_view.get("reuse_recommendations", [])
     lines.extend(f"- {item['scope']} / {item['role']}: "
@@ -113,6 +140,7 @@ def config_text(result: dict) -> str:
     lines.extend(f"- {role}: {route}" for role, route in sorted(routes.items()))
     if not routes:
         lines.append("尚未配置模型路由。")
+    lines.append(f"在途超时提醒：{result['profile'].get('in_flight_timeout_minutes', 60)} 分钟")
     if result.get("warning"):
         lines.append(f"读取提示: {result['warning']}")
     return "\n".join(lines)
@@ -121,10 +149,7 @@ def config_text(result: dict) -> str:
 def agent_text(result: dict) -> str:
     lines = [f"Package: {result['package']} (profile {result.get('status', 'unconfirmed')})", "Agents:"]
     for row in result.get("items", []):
-        lines.append(f"- {row.get('id')}: {row.get('role')} scope={_scope_text(row.get('scope'))} "
-                     f"host={row.get('host')} agent_id={row.get('agent_id') or 'unconfirmed'} "
-                     f"status={row.get('status')} model={row.get('model') or '未登记'} "
-                     f"effort={row.get('effort') or '未登记'}")
+        lines.extend(_agent_lines(row))
     if not result.get("items"):
         lines.append("- 暂无 agent 记录")
     if result.get("warning"):

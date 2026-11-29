@@ -99,6 +99,7 @@
         "写 Plan 前先核实上游合同与代码/工具链现实（首稿写法与防线见 impl-planning）。",
         "送审前先在隔离环境跑通确定性校验（如 check-spec / package init / package validate），清零格式与覆盖错误再进审阅。",
         "按 plan-review 派发独立 plan-reviewer（大包可分轨并行），并保持 PE 参与根部裁剪；审阅意见先四类分诊再批量修订。",
+        "每张 Ticket 的 Coverage 写明 Required review：命中 material risk 时写要求与原因，否则写 none；实施阶段由 dev-loop 据此把正式审阅路由到 do-review。",
         "拆票时若发现上游合同导致双轨页面或重复组件，优先走 --touched-upstream 退回简化；多入口共享能力须声明复用的共享组件。",
         "若修订回改了上游合同（Decision / Spec / contract-design），记轮次时加 --touched-upstream，并重跑确定性校验与受影响合同复验。",
         "修订 material findings 后须走 focused-closure-verification 复验清零，记 --verdict clean 后过门进入 ready。"
@@ -116,7 +117,7 @@
         "标出关键决定，PE 拍板项单独标注。",
         "给出计划分块与顺序。",
         "列出仍待 Owner 定事项（在哪 / 现状 / 为什么 / 建议），一句话结论：可以开工 / 还差什么。",
-        "交接实施主控时标明干净基线分支、单票局部 vs 包级门禁边界，以及票据是否保持 Draft 由实施主控初始化。"
+        "交接实施主控时标明干净基线分支、单票局部 vs 包级门禁边界，以及票据是否保持 Draft 由实施主控初始化；实施从 `dev-loop status` 开始，按其列出的动作推进。"
       ]
     }
   ],

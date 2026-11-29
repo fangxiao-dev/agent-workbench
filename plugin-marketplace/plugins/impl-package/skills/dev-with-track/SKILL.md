@@ -9,17 +9,17 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 
 本 Skill 按 3.6（Journey 验收）书写；`formatVersion` 不是 3.6 的旧 package 不再支持。
 
-流程状态与推进视图由 `dev-loop` 统一提供（`dev-loop status`）；本 Skill 保留业务裁决、Ticket 合同、Evidence 与 Gate。视图提示不替代本 Skill 的判断。
+**执行顺序由 `$dev-loop` 驱动**：开工、恢复和每次收到返回后先运行 `dev-loop status`，从它列出的可行动作中选择，到动作所属工具（正式审阅归 `/impl-package:do-review`）登记并执行，再重读状态。本 Skill 提供这些动作所需的业务裁决、Ticket 合同、Evidence 与 Gate 判断；直接调用本 Skill 恢复时同样先回到 `dev-loop status`。
 
-## 业务控制循环
+## 业务判断点
 
-1. **刷新业务事实。** 优先消费匹配当前 session/package 的 `Impl-Package Resume Capsule v1`；缺失或失配时执行 Restore，取得 current Attempt、canonical Ticket state、blocker、候选与 situation。
-2. **确定重点和候选范围。** 根据 typed dependency、批准合同与 evidence 选定当前交付重点，同时把范围内相关剩余工作交给 Dispatcher 看见。`implementation` edge 阻止绑定未稳定语义的实现；`acceptance` edge 只阻止正式验收与状态宣称；`release` edge 在 Gate 前复核。Decision/Spec 能唯一裁决时按 implementation defect 处理；存在多个合理业务结果时请求 Owner。
-3. **应用 `$dispatcher`。** 形成第一份 brief 前先读 `$dispatcher` 的执行原则（角色≠载体、载体可有 worktree、先 foundation 再 fan-out、ready≠执行 dependency），再提供业务目标、事实、授权、候选 subject、dependency、acceptance 和禁改范围，由 Dispatcher 完成候选选择、brief、资源隔离、dispatch/receipt、worker return、delta review 与 idle。工作无需预登记；资源与授权由主控按当前事实判断。主控直接实现时遵守相同 write ownership、自证和独立 delta review 要求。Progress/checkpoint 不授权 dispatch。
-4. **消费并记录。** 核对可归因 diff、evidence、residue、cleanup 和 review 状态；局部 `DONE`、`PASSED` 或 checkpoint PASS 只释放对应候选。随后用 package CLI 写 State、Evidence、Execution Record、Checkpoint 与 Trail；finding 的等级、disposition、影响范围和解决期限由本 Skill 判断。
-5. **判断继续或收口。** Dispatcher idle 后仍按 canonical State、Evidence、required review、manual acceptance、findings closure 与 Gate 判断继续、blocked 或 closure。每轮记录当前交付重点、可推进候选、局部 blocker 与恢复入口；局部等待不自动关闭 package。
+`dev-loop status` 给出候选动作；主控选定动作时，本 Skill 回答其中需要判断的部分：
 
-完成标准：业务范围与候选没有被单一恢复 next 缩窄；每个状态变化有直接 evidence；Dispatcher 的局部结果没有被误报为 Ticket/package 完成；Gate 只由 current Attempt 的 canonical facts 决定。
+- **依赖与重点**：`implementation` edge 阻止绑定未稳定语义的实现；`acceptance` edge 只阻止正式验收与状态宣称；`release` edge 在 Gate 前复核。Decision/Spec 能唯一裁决时按 implementation defect 处理；存在多个合理业务结果时请求 Owner。
+- **派发**：交给 `$dispatcher` 时提供业务目标、事实、授权、候选 subject、dependency、acceptance 与禁改范围；主控直接实现时遵守相同 write ownership、自证与独立 delta review。Progress/checkpoint 不授权 dispatch。
+- **消费返回**：核对可归因 diff、evidence、residue、cleanup 与 review 状态；局部 `DONE`、`PASSED` 或 checkpoint PASS 只释放对应候选，不等于 Ticket/package 完成。finding 的等级、disposition、影响范围与期限由本 Skill 判断，结果用 package CLI 写入。
+
+完成标准：每个状态变化有直接 evidence；局部结果没有被误报为 Ticket/package 完成；Gate 只由 current Attempt 的 canonical facts 决定。
 
 ## Owner 边界
 
@@ -31,9 +31,9 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 
 ## Restore
 
-首次确认 package anchor 后，宿主（Codex/ZCode/Claude Code）从当前已加载 Skill 解析 plugin root，并调用 `python <plugin-root>/hooks/impl_package_hooks.py activate --package <package>` 绑定当前 session；Codex 与 Claude Code 经 session 环境变量绑定，ZCode 拿不到 session id 时自动落为仓库级 default 绑定；其他宿主跳过。匹配 Capsule 只提供恢复事实，仍复核 package、HEAD 与 initial approval，不把 Capsule 当 acceptance、Gate evidence 或 dispatch credential。
+首次确认 package anchor 后，宿主（Codex/ZCode/Claude Code）从当前已加载 Skill 解析 plugin root，并调用 `python <plugin-root>/hooks/impl_package_hooks.py activate --package <package>` 绑定当前 session；Codex 与 Claude Code 经 session 环境变量绑定，ZCode 拿不到 session id 时自动落为仓库级 default 绑定；其他宿主跳过。匹配当前 session/package 的 `Impl-Package Resume Capsule v1` 只提供恢复事实，仍复核 package、HEAD 与 initial approval，不把 Capsule 当 acceptance、Gate evidence 或 dispatch credential。
 
-已知 CLI 成功更新后按 delta 更新当前事实；Capsule 缺失或失配、Hook 未信任/禁用、读取 warning、未知外部状态变化或状态更新失败时，按 [Runtime Protocol](references/runtime-protocol.md) 执行完整恢复。真正 dispatch 前运行 `situation.py render` 刷新当前投影（`trail append` 会自行检查全局 blocking）；偏离建议或表外行动使用 `escape` 记录理由。
+已知 CLI 成功更新后按 delta 更新当前事实；Capsule 缺失或失配、Hook 未信任/禁用、读取 warning、未知外部状态变化或状态更新失败时，按 [Runtime Protocol](references/runtime-protocol.md) 执行完整恢复。下一步由 `dev-loop status` 给出（`trail append` 会自行检查全局 blocking）；偏离建议或表外行动使用 `escape` 记录理由。
 
 显式离开 package 工作时，同一宿主调用同一脚本的 `deactivate`。Restore 只恢复范围与事实，不推进 Gate。
 
