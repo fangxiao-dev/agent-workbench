@@ -23,6 +23,7 @@ ledger for a new head does not restart the count.
 from __future__ import annotations
 
 import argparse
+import re
 import json
 import os
 import sys
@@ -124,7 +125,7 @@ def next_seq(ledger: Path) -> int:
 
 
 def next_finding_id(ledger: Path, group: str) -> str:
-    numbers = [int(f["id"][1:]) for _, _, f in group_findings(ledger, group)]
+    numbers = [int(f["id"][1:]) for _, _, f in group_findings(ledger, group) if re.fullmatch(r"F\d+", f["id"])]
     return f"F{max(numbers, default=0) + 1}"
 
 
@@ -202,7 +203,8 @@ def group_status(ledger: Path, group: str, chain: bool = True) -> dict:
         action = "record every track and close the open round"
     elif state == "plan-open":
         action = (
-            "revise the plan, `triage fixed --commit <plan commit>`, then open a plan round: a PASS verifies the fix"
+            f"plan-gap findings {', '.join(gaps)}: revise the plan, `triage fixed --commit <plan commit>`, then open a plan round: a PASS verifies the fix"
+            " (if a finding only needs a code fix, `triage reclassify --id <id> --source impl-drift` instead)"
             if gaps
             else "open a plan round and fix its findings until one passes"
         )
@@ -456,8 +458,11 @@ def triage(args: argparse.Namespace) -> int:
         path = state_path(ledger)
         state = load(path)
         round_ = chosen()
+        finding_id = (args.id or "").strip() or next_finding_id(ledger, args.group)
+        if any(f["id"] == finding_id for _, _, f in group_findings(ledger, args.group)):
+            raise ValueError(f"group {args.group} already has finding {finding_id!r}")
         finding = {
-            "id": next_finding_id(ledger, args.group),
+            "id": finding_id,
             "group": args.group,
             "ledger": round_.get("ledger", ledger.name),
             "round": round_["round"],
@@ -505,6 +510,14 @@ def triage(args: argparse.Namespace) -> int:
         finding["reopens"], finding["status"] = reopens, "open"
         if args.root_cut and args.root_cut.strip():
             finding["rootCut"] = args.root_cut.strip()
+    elif action == "reclassify":
+        changes = {k: v for k, v in (("source", args.source), ("class", args.klass), ("severity", args.severity)) if v}
+        if not changes:
+            raise ValueError("reclassify needs at least one of --source, --class, --severity")
+        if finding["status"] == "verified" and finding.get("selfVerified") and changes.get("class") == "design":
+            raise ValueError(f"{finding['id']} was self-verified as control; reopen it before reclassifying to design")
+        finding.setdefault("reclassified", []).append({k: finding[k] for k in changes})
+        finding.update(changes)
     elif action == "downgrade":
         if finding["status"] == "downgraded":
             raise ValueError(f"{finding['id']} is already downgraded")
@@ -543,9 +556,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=close)
 
     p = common(sub.add_parser("triage", help="record and track the group's accepted findings"))
-    p.add_argument("action", choices=("add", "fixed", "verify", "reopen", "downgrade"))
+    p.add_argument("action", choices=("add", "fixed", "verify", "reopen", "reclassify", "downgrade"))
     p.add_argument("--group", required=True)
-    p.add_argument("--id")
+    p.add_argument("--id", help="add: optional explicit id (default F<n>); others: the finding to change")
     p.add_argument("--round", type=int, help="closed round of this ledger; default: the group's latest closed round")
     p.add_argument("--source", choices=SOURCES)
     p.add_argument("--class", dest="klass", choices=CLASSES)

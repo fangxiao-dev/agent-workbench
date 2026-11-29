@@ -382,6 +382,18 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertIn("g1", err)
         self.assertEqual(self.run_cli("close", "--group", "g1")[0], 0)
 
+    def test_triage_add_keeps_explicit_id_and_reclassify_changes_source(self) -> None:
+        self.run_round("g1", "initial", "FAIL")
+        code, finding, _ = self.triage("add", "--group", "g1", "--id", "T08-F1", "--source", "plan-gap", "--class", "design", "--severity", "P1", "--summary", "x")
+        self.assertEqual((code, finding["id"]), (0, "T08-F1"))
+        self.assertEqual(self.triage("add", "--group", "g1", "--id", "T08-F1", "--source", "impl-drift", "--class", "design", "--severity", "P1", "--summary", "y")[0], 2)
+        self.assertEqual(self.triage("add", "--group", "g1", "--source", "impl-drift", "--class", "control", "--severity", "P2", "--summary", "z")[1]["id"], "F1")
+        self.assertEqual(self.run_cli("status", "--group", "g1")[1]["state"], "plan-open")
+        code, finding, _ = self.triage("reclassify", "--group", "g1", "--id", "T08-F1", "--source", "impl-drift")
+        self.assertEqual((code, finding["source"], finding["reclassified"]), (0, "impl-drift", [{"source": "plan-gap"}]))
+        self.assertEqual(self.run_cli("status", "--group", "g1")[1]["state"], "code-closed")
+        self.assertEqual(self.triage("reclassify", "--group", "g1", "--id", "T08-F1")[0], 2)
+
     def test_ledger_accepts_package_relative_and_repo_relative_paths(self) -> None:
         with TemporaryDirectory() as tmp:
             repo = Path(tmp).resolve()
@@ -408,6 +420,10 @@ class ReviewRoundsTests(unittest.TestCase):
                     code = self.module.main(["status", "--package", "docs/pkg", "--ledger", "elsewhere/2611211200-demo-abc1234.md", "--group", "g1"])
                 self.assertEqual(code, 2)
                 self.assertIn("ledger path must be in", err.getvalue())
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = self.module.main(["status", "--ledger", str(reviews / "2611211200-demo-abc1234.md"), "--group", "g1"])
+                self.assertIn("no rounds", err.getvalue())  # package-local ledger accepted without --package
             finally:
                 os.chdir(previous)
 

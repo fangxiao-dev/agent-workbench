@@ -62,6 +62,9 @@ def validate_ledger_path(value: str, package: Path | None = None) -> Path:
     candidate = Path(value)
     if package is None:
         path = candidate.resolve()
+        # a package-local ledger (execution/<attempt>/reviews/) identifies its package by itself
+        if len(path.parents) > 3 and path.parent.name == "reviews" and path.parents[2].name == "execution":
+            return validate_ledger_path(str(path), path.parents[3])
         directory = ledger_directory()
         if path.parent != directory or not LEDGER_NAME.fullmatch(path.name):
             raise ValueError(f"ledger path must be a do-review temp ledger: {directory}\\<YYMMDDHHMM>-<slug>-<shortsha>.md")

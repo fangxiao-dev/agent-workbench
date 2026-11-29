@@ -58,7 +58,7 @@ A group runs at most 5 code rounds: once it has used them and is still incomplet
 
 | State | Set by | Next |
 | --- | --- | --- |
-| `open` | `triage add --source plan-gap\|impl-drift --class design\|control --severity P0\|P1\|P2 --summary …` (`--round` defaults to the group's latest closed round), or `triage reopen` | the original implementer fixes, resumed: `triage fixed --commit`. The parent fixes control-type findings itself with `--self-verified` (→ `verified`) |
+| `open` | `triage add --source plan-gap\|impl-drift --class design\|control --severity P0\|P1\|P2 --summary …` (`--round` defaults to the group's latest closed round; `--id` keeps an explicit id, default `F<n>`; the output echoes the stored id), or `triage reopen`. A wrong source/class/severity is corrected with `triage reclassify --id <id> --source …\|--class …\|--severity …`, not by editing `rounds.json` | the original implementer fixes, resumed: `triage fixed --commit`. The parent fixes control-type findings itself with `--self-verified` (→ `verified`) |
 | `fixed` | `triage fixed` | the same group's next round: `triage verify` (round defaults to the group's latest closed round), or `triage reopen` back to `open` (the second reopen of one finding needs `--root-cut "<one sentence>"`) |
 | `verified` | `triage verify`, `--self-verified`, or a passing plan round for a plan-gap | closed |
 | `downgraded` | `triage downgrade --reason "<why>"`, parent only | backlog; no longer blocks. P2 is not downgraded by default: fix it in passing when it costs almost nothing, downgrade only the P2 that cannot be fixed in passing |

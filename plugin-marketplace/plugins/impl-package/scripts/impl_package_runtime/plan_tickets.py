@@ -206,8 +206,10 @@ def _arrival_paths(text: str, ticket_id: str, path: Path) -> list[dict[str, Any]
                     f"Ticket {ticket_id} arrival path in {path.name}:{line} has an unmarked segment: {segment!r}; use EXISTS: or NEW:"
                 )
             symbol = marked.group(2).strip()
-            if symbol.startswith("`") and symbol.endswith("`"):
-                symbol = symbol[1:-1].strip()
+            if symbol.startswith("`") and "`" in symbol[1:]:
+                symbol = symbol[1:].split("`", 1)[0].strip()
+            # annotations like "foo (note)" are prose, not part of the grep symbol
+            symbol = re.sub(r"\s*[（(][^()（）]*[)）]\s*$", "", symbol).strip()
             if not symbol:
                 raise StateError(f"Ticket {ticket_id} arrival path in {path.name}:{line} has an empty symbol")
             nodes.append({"kind": marked.group(1), "symbol": symbol})
@@ -429,6 +431,7 @@ def _arrival_findings(repo: Path, package: Path, summary: dict[str, Any], compar
                         "line": route["line"],
                         "symbol": symbol,
                         "comparisonCommit": comparison_commit,
+                        "hint": "EXISTS symbol is matched literally with git grep at the comparison commit outside the package and *.md; write the bare identifier, put notes in backticks-free parentheses after it",
                     }
                 )
     return findings

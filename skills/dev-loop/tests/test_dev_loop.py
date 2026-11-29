@@ -549,6 +549,25 @@ class BatchCoverageTest(_PackageMixin, unittest.TestCase):
         self.assertIn("blocking=1", text)
         self.assertIn("undetermined=1", text)
 
+    def test_situation_actions_merge_same_slug_and_flag_important(self) -> None:
+        situation = {"runnable": [
+            {"slug": "ticket.investigate.no-carrier", "subject": "TKT-1", "reason": "TKT-1 无 carrier",
+             "actions": [{"do": "dispatch(TKT-1)"}]},
+            {"slug": "ticket.investigate.no-carrier", "subject": "TKT-2", "reason": "TKT-2 无 carrier",
+             "actions": [{"do": "dispatch(TKT-2)"}]},
+            {"slug": "ticket.investigate.no-carrier", "subject": "TKT-2", "reason": "重复对象",
+             "actions": [{"do": "dispatch(TKT-2)"}]},
+        ]}
+
+        actions = engine._review_actions({}, {}, situation, "pkg")
+
+        self.assertEqual(len(actions), 1)
+        action = actions[0]
+        self.assertTrue(action["important"])
+        self.assertEqual(action["subjects"], ["TKT-1", "TKT-2"])
+        self.assertTrue(action["reason"].startswith("【重要】"))
+        self.assertEqual(action["command"], "dispatch(TKT-1)")
+
 
 class RoundsReadingTest(_PackageMixin, unittest.TestCase):
     def _with_round(self, rounds: dict) -> dict:
