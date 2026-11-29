@@ -71,3 +71,24 @@ do-review `SKILL.md`、`references/review-topology.md`、`references/output-temp
 - 旧包内 review evidence 与 Gate 行为不变。
 
 跑：`plugin-marketplace/plugins/impl-package` 下全部 tests、`skills/dev-loop/tests`、根目录 `tests/test_impl_package*.py` 与 `tests/test_situation_render.py`。测试全部用临时 `IMPL_PACKAGE_REVIEW_HOME`。
+
+## 第二轮修订（包一副本验证后，Owner 2026-11-29）
+
+不做迁移工具：旧记录不迁，新包直接按新规则开始。
+
+### CLI 原则（硬标准）
+
+调用者只关心三件事：**当前状态、下一步做什么（给出完整可执行命令）、出错时的原因**。每条命令的输出都必须带这三项；复杂逻辑放在内部，不让调用者感知。一个步骤只需一条命令，不要求调用者组合多条命令或手填能从已有记录推出的字段。
+
+- 审阅批次不再需要手工 `batch register`：dev-loop 直接读审阅目录里的 ledger，票号取 ledger 头的 `Tickets`，被审版本取轮次记录。`batch register` 只保留给确有额外信息时可选使用，不出现在常规流程里。
+- `review_rounds.py` 的 `open / record / triage / export / status` 输出统一带 `state`、`next`（下一条完整命令）字段；报错写明原因和改正命令。
+- `view` 读不到审阅目录（例如 `IMPL_PACKAGE_REVIEW_HOME` 与建 ledger 时不同）时，在页面告警区写明当前审阅根和原因，不静默显示空。
+
+### 语义更正
+
+- **正式审阅证据只在审阅组收敛后导出。** “初批开发完成”不等于“审阅完成可以 satisfy”。`export --evidence` 在组未收敛（包括 do-review 要求的新组确认尚未完成）时拒绝，输出原因与 `status` 的下一步命令；收敛后才给出 `supporting`。
+- **组名在审阅目录内唯一归属一个 ledger。** `open` 时组名已被同目录另一 ledger 用过即拒绝（不再只比较 Tickets）；续审回到原 ledger，换新组用 `--succeeds`。
+
+### 看板
+
+- 卡片轨道标签颜色不得误导：组已完成（finding 全部核实或降级、最后一轮无新设计问题）时全部显示为通过；否则每轨取该轨最新结论，若该轨 FAIL 提出的 finding 已全部核实，显示为通过。
