@@ -141,7 +141,6 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--package")
     source.add_argument("--json", metavar="FILE", help="从已保存的 status JSON 渲染")
     board.add_argument("--out", help="输出 HTML 路径，默认写到系统 temp")
-    board.add_argument("--reviews", metavar="DIR", help="追加读取旧的 Temp ledger 目录，按文件名中的票号归属")
     board.add_argument("--serve", type=int, metavar="PORT", help="起本地服务，每次请求重新生成，页面每 5 分钟自动刷新")
     return parser
 
@@ -207,9 +206,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "view":
             if args.serve:
-                view.serve(args.package, args.json, args.reviews, args.serve)
+                view.serve(args.package, args.json, args.serve)
                 return 0
-            print(view.write_view(args.package, args.json, args.out, args.reviews))
+            print(view.write_view(args.package, args.json, args.out))
             return 0
         if args.command == "status":
             return _output(engine.status_view(args.package), args.json, render.status_text)

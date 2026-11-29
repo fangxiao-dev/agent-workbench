@@ -427,6 +427,15 @@ class ReviewRoundsTests(unittest.TestCase):
             finally:
                 os.chdir(previous)
 
+    def test_finding_tickets_add_and_reclassify(self) -> None:
+        self.open("g1", "Track A")
+        self.record("Track A")
+        self.run_cli("close")
+        code, finding, _ = self.triage("add", "--group", "g1", "--source", "impl-drift", "--class", "design", "--severity", "P1", "--summary", "x", "--ticket", "T01", "--ticket", "T02")
+        self.assertEqual((code, finding["tickets"]), (0, ["T01", "T02"]))
+        code, finding, _ = self.triage("reclassify", "--group", "g1", "--id", finding["id"], "--ticket", "T03")
+        self.assertEqual((code, finding["tickets"], finding["reclassified"][-1]), (0, ["T03"], {"tickets": ["T01", "T02"]}))
+
     def test_old_state_without_findings_still_loads(self) -> None:
         self.open("g1", "Track A")
         path = self.ledger.with_suffix(".rounds.json")

@@ -47,11 +47,6 @@ def _natural(value: str) -> list:
     return [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", value)]
 
 
-def _mentions(text: str, tickets: list[str]) -> list[str]:
-    return [ticket for ticket in tickets
-            if re.search(rf"(?<![A-Za-z0-9]){re.escape(ticket)}(?![0-9])", text, re.IGNORECASE)]
-
-
 def _read_ledgers(paths: list[Path], warnings: list[str]) -> list[dict]:
     result = []
     for path in paths:
@@ -157,14 +152,14 @@ def _journeys(records: list[dict]) -> list[dict]:
                     note += f"；{carried[step]}"
                 cells.append({"kind": "pass" if passed else "fail", "note": note,
                               "forwarded": passed and isinstance(forward, dict)})
-            # A run's type is the re-verification route of its evidence; no route means a full walk.
+            # A run's type is the registered re-verification route of its evidence.
             routes = sorted({r["route"] for r in rows if r["runId"] == run and isinstance(r.get("route"), str)})
-            runs.append({"id": run, "type": "、".join(routes) or "完整走查", "cells": cells})
+            runs.append({"id": run, "type": "、".join(routes) or "未登记", "cells": cells})
         result.append({"id": journey, "steps": steps, "runs": runs})
     return result
 
 
-def _groups(status: dict, ids: list[str]) -> list[dict]:
+def _groups(status: dict) -> list[dict]:
     """Review groups of every usable ledger, oldest first, each with its owning Tickets."""
     extra = status.get("view_extra") or {}
     batch_tickets: dict[str, set[str]] = {}
@@ -179,22 +174,12 @@ def _groups(status: dict, ids: list[str]) -> list[dict]:
             batch_tickets.setdefault(_key(path), set()).update(batch.get("tickets") or [])
 
     ledgers = list(extra.get("ledgers") or _latest_only_ledgers(status))
-    for ledger in extra.get("external_ledgers") or []:
-        # Temp ledgers are attributed only by the "-t02-" part of the file name.
-        # shortcut: another package's ledger with the same number would match; point --reviews at one package's files.
-        name = Path(ledger["path"]).name.lower()
-        owners = [ticket for ticket in ids if f"-{ticket.lower()}-" in name]
-        if owners:
-            ledgers.append({**ledger, "owners": owners})
-
     groups: dict[tuple, dict] = {}
     for ledger in ledgers:
         key = _key(ledger["path"])
         if key in superseded:
             continue
-        # A batch names its Tickets; an unlinked ledger is matched by its file name.
-        owners = (ledger.get("owners") or batch_tickets.get(key)
-                  or _mentions(Path(ledger["path"]).name, ids))
+        owners = batch_tickets.get(key, set())
         for row in sorted(ledger.get("rounds") or [], key=lambda r: r.get("round") or 0):
             group = groups.setdefault((key, row.get("group")), {
                 "id": row.get("group"), "order": (row.get("openSeq") or 0, key), "tickets": sorted(owners),
@@ -208,12 +193,8 @@ def _groups(status: dict, ids: list[str]) -> list[dict]:
             group = groups.get((key, finding.get("group")))
             if group is None:
                 continue
-            targets = _mentions(str(finding.get("summary") or ""), ids)
-            if not targets:
-                reports = " ".join(t["report"] or "" for r in group["rounds"]
-                                   if r["n"] == finding.get("round") for t in r["tracks"])
-                found = _mentions(reports, ids)
-                targets = found if len(found) == 1 else []
+            targets = finding.get("tickets")
+            targets = targets if isinstance(targets, list) and all(isinstance(t, str) for t in targets) else []
             group["findings"].append({**{k: finding.get(k) for k in FINDING_FIELDS}, "tickets": targets})
     return sorted(groups.values(), key=lambda g: g["order"])
 
@@ -289,7 +270,7 @@ def build_board(status: dict) -> dict:
     extra = status.get("view_extra") or {}
     items = (status.get("tickets") or {}).get("items") or []
     ids = [item["id"] for item in items]
-    groups = _groups(status, ids)
+    groups = _groups(status)
     final_groups = [g for g in groups if g["final"]]
     agents = (status.get("agents") or {}).get("items") or []
 
@@ -347,11 +328,15 @@ def build_board(status: dict) -> dict:
     counts = [[name, sum(t["status"] == name for t in tickets)]
               for name in ("已通过", "审阅中", "修复中", "开发中", "未开始", "阻塞", "已退役")]
     path = status.get("package") or ""
+    registered = {_key((b.get("rounds_summary") or {}).get("path")) for b in status.get("batches") or []
+                  if (b.get("rounds_summary") or {}).get("path")}
+    unregistered = [f"未登记批次的审阅记录：{Path(ledger['path']).name}"
+                    for ledger in extra.get("ledgers") or [] if _key(ledger["path"]) not in registered]
     return {
         "package": path, "name": re.split(r"[\\/]", path.rstrip("\\/"))[-1],
         "counts": [row for row in counts if row[1] or row[0] not in ("阻塞", "已退役")],
         "summary": _summary_line(tickets, final), "nextStep": status.get("next_step") or {},
-        "warnings": list(status.get("warnings") or []) + list(extra.get("warnings") or []),
+        "warnings": list(status.get("warnings") or []) + list(extra.get("warnings") or []) + unregistered,
         "tickets": tickets, "final": final, "journeys": journeys, "journeyStatus": journey_status,
         "gate": {"status": gate.get("status") or "pending", "reason": gate.get("reason") or ""},
     }
@@ -363,9 +348,7 @@ def render_html(status: dict) -> str:
     return TEMPLATE.replace("__BOARD_DATA__", data)
 
 
-def _load(package, status_file, reviews) -> tuple[dict, Path, str]:
-    if reviews and not Path(reviews).expanduser().is_dir():
-        raise ValueError(f"--reviews 不是目录：{reviews}")
+def _load(package, status_file) -> tuple[dict, Path, str]:
     if status_file:
         source = Path(status_file)
         status = json.loads(source.read_text(encoding="utf-8-sig"))
@@ -377,16 +360,12 @@ def _load(package, status_file, reviews) -> tuple[dict, Path, str]:
         status = engine.status_view(source)
         status["view_extra"] = collect_extra(source)
         name = source.name
-    if reviews:
-        extra = status.setdefault("view_extra", {})
-        paths = sorted(Path(reviews).expanduser().absolute().glob("*.rounds.json"))
-        extra["external_ledgers"] = _read_ledgers(paths, extra.setdefault("warnings", []))
     return status, source, name
 
 
 def write_view(package: str | Path | None = None, status_file: str | Path | None = None,
-               out: str | Path | None = None, reviews: str | Path | None = None) -> Path:
-    status, source, name = _load(package, status_file, reviews)
+               out: str | Path | None = None) -> Path:
+    status, source, name = _load(package, status_file)
     if out:
         target = Path(out).expanduser().absolute()
     else:
@@ -404,7 +383,7 @@ REFRESH_BAR = """<div style="position:fixed;right:20px;bottom:20px;z-index:20;di
 """
 
 
-def serve(package: str | Path | None, status_file: str | Path | None, reviews: str | Path | None,
+def serve(package: str | Path | None, status_file: str | Path | None,
           port: int) -> None:
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -414,7 +393,7 @@ def serve(package: str | Path | None, status_file: str | Path | None, reviews: s
                 self.send_error(404)
                 return
             try:
-                page = render_html(_load(package, status_file, reviews)[0]).replace("</body>", REFRESH_BAR + "</body>")
+                page = render_html(_load(package, status_file)[0]).replace("</body>", REFRESH_BAR + "</body>")
                 code = 200
             except Exception as error:  # keep serving; show why this refresh failed
                 page, code = f"<pre>生成失败：{html.escape(str(error))}</pre>", 500
@@ -623,7 +602,8 @@ function openFinal(from){
  show(from,'包级终审',h('div',{style:'margin-top:8px'},tag(B.final.status,COL[B.final.status]||IDLE),hint(B.final.reason)),
   section('轮次',B.final.rounds.slice().reverse().map(r=>h('div',{class:'round'},h('b',null,'R'+r.n),' ',hint(r.group+(r.closed?'':' · 未关闭')),verdicts(r),
    r.returned.length?h('div',{style:'margin-top:8px;color:#b91c1c'},'打回 ',r.returned.map(id=>h('button',{class:'dep',onclick:()=>openTicket(byId.get(id))},id))):null,
-   r.findings.map(finding))),'尚未开始'));
+   r.findings.filter(f=>f.tickets.length).map(finding),
+   r.findings.some(f=>!f.tickets.length)?[h('div',{class:'hint'},'未归属 · finding 未登记 --ticket'),r.findings.filter(f=>!f.tickets.length).map(finding)]:null)),'尚未开始'));
 }
 const CELL={pass:['#10b981','走通'],fail:['#ef4444','失败'],carried:['#93c5fd','沿用'],none:['#e2e8f0','未走']};
 function openJourney(from){

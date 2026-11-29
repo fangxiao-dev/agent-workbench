@@ -473,6 +473,8 @@ def triage(args: argparse.Namespace) -> int:
             "status": "open",
             "reopens": 0,
         }
+        if args.ticket:
+            finding["tickets"] = args.ticket
         state["findings"].append(finding)
         save(path, state)
         return emit(finding)
@@ -512,11 +514,13 @@ def triage(args: argparse.Namespace) -> int:
             finding["rootCut"] = args.root_cut.strip()
     elif action == "reclassify":
         changes = {k: v for k, v in (("source", args.source), ("class", args.klass), ("severity", args.severity)) if v}
+        if args.ticket is not None:
+            changes["tickets"] = args.ticket
         if not changes:
-            raise ValueError("reclassify needs at least one of --source, --class, --severity")
+            raise ValueError("reclassify needs at least one of --source, --class, --severity, --ticket")
         if finding["status"] == "verified" and finding.get("selfVerified") and changes.get("class") == "design":
             raise ValueError(f"{finding['id']} was self-verified as control; reopen it before reclassifying to design")
-        finding.setdefault("reclassified", []).append({k: finding[k] for k in changes})
+        finding.setdefault("reclassified", []).append({k: finding.get(k) for k in changes})
         finding.update(changes)
     elif action == "downgrade":
         if finding["status"] == "downgraded":
@@ -564,6 +568,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--class", dest="klass", choices=CLASSES)
     p.add_argument("--severity", choices=SEVERITIES)
     p.add_argument("--summary")
+    p.add_argument("--ticket", action="append", help="owning ticket; repeat for multiple tickets")
     p.add_argument("--commit")
     p.add_argument("--self-verified", action="store_true")
     p.add_argument("--root-cut")

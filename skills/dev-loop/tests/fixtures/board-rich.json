@@ -513,7 +513,10 @@
       "class": "design",
       "severity": "P1",
       "status": "verified",
-      "summary": "示例问题：空输入未处理"
+      "summary": "示例问题：空输入未处理",
+      "tickets": [
+       "T01"
+      ]
      }
     ]
    },
@@ -570,7 +573,10 @@
       "class": "design",
       "severity": "P0",
       "status": "open",
-      "summary": "示例问题：写入缺少幂等保护"
+      "summary": "示例问题：写入缺少幂等保护",
+      "tickets": [
+       "T03"
+      ]
      },
      {
       "id": "F2",
@@ -580,7 +586,10 @@
       "class": "control",
       "severity": "P2",
       "status": "downgraded",
-      "summary": "示例问题：命名建议"
+      "summary": "示例问题：命名建议",
+      "tickets": [
+       "T03"
+      ]
      }
     ]
    },
@@ -660,7 +669,10 @@
       "class": "design",
       "severity": "P1",
       "status": "verified",
-      "summary": "T01 示例问题：边界日期归属错误"
+      "summary": "T01 示例问题：边界日期归属错误",
+      "tickets": [
+       "T01"
+      ]
      },
      {
       "id": "F2",
@@ -670,7 +682,10 @@
       "class": "design",
       "severity": "P0",
       "status": "verified",
-      "summary": "T04 示例问题：越权读取"
+      "summary": "T04 示例问题：越权读取",
+      "tickets": [
+       "T04"
+      ]
      },
      {
       "id": "F3",
@@ -690,7 +705,10 @@
       "class": "design",
       "severity": "P1",
       "status": "fixed",
-      "summary": "T04 示例问题：修复引入回归"
+      "summary": "T04 示例问题：修复引入回归",
+      "tickets": [
+       "T04"
+      ]
      }
     ]
    }

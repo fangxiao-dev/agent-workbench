@@ -59,13 +59,15 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(tickets["T03"]["openFindings"], 1)
         self.assertEqual([f["id"] for f in tickets["T04"]["bounced"]], ["F2", "F4"])
         final = board["final"]
+        self.assertEqual(next(f for f in final["rounds"][0]["findings"] if f["id"] == "F3")["tickets"], [])
+        self.assertIn("未归属 · finding 未登记 --ticket", view.render_html(self.status))
         self.assertEqual((final["status"], final["round"]), ("审阅中", 3))
         self.assertEqual([r["returned"] for r in final["rounds"]], [["T01", "T04"], ["T04"], []])
         runs = {run["id"]: run for run in board["journeys"][0]["runs"]}
         self.assertEqual([c["kind"] for c in runs["r2-R1"]["cells"]],
                          ["carried", "carried", "pass", "pass", "none"])
         self.assertEqual([c["kind"] for c in runs["r3-R3"]["cells"]], ["pass"] * 5)
-        self.assertEqual((runs["r1"]["type"], runs["r2-R1"]["type"]), ("完整走查", "R1"))
+        self.assertEqual((runs["r1"]["type"], runs["r2-R1"]["type"]), ("未登记", "R1"))
 
     def test_longest_path_layers_follow_every_dependency_kind(self) -> None:
         board = view.build_board(self.status)
@@ -81,7 +83,7 @@ class BoardTest(unittest.TestCase):
     def test_open_finding_or_failed_latest_round_means_fixing(self) -> None:
         for verdict, finding, expected in (("FAIL", "verified", "修复中"), ("PASS", "open", "修复中"),
                                            ("PASS", "verified", "审阅中")):
-            status = {"tickets": {"items": [{"id": "T01", "state": "PENDING"}]}, "view_extra": {"ledgers": [{
+            status = {"batches": [{"tickets": ["T01"], "rounds_summary": {"path": "x-T01-y.rounds.json"}}], "tickets": {"items": [{"id": "T01", "state": "PENDING"}]}, "view_extra": {"ledgers": [{
                 "path": "x-T01-y.rounds.json",
                 "rounds": [{"round": 1, "group": "g", "closed": True, "tracks": {"A": {"verdict": verdict}}}],
                 "findings": [{"id": "F1", "group": "g", "round": 1, "status": finding}]}]}}
@@ -141,7 +143,7 @@ class ViewCliTest(unittest.TestCase):
             self.assertEqual(extra["journey_steps"], [{"kind": "journey-step"}])
             self.assertTrue(any("bad.rounds.json" in warning for warning in extra["warnings"]))
 
-    def test_dependencies_and_temp_ledgers_are_attributed_by_ticket_number(self) -> None:
+    def test_unregistered_package_ledgers_are_warned_and_not_attributed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             package = Path(temp) / "pkg"
             (package / "tickets").mkdir(parents=True)
@@ -154,19 +156,20 @@ class ViewCliTest(unittest.TestCase):
                     f"# {ticket} — 合成票\n\nTicket ID: {ticket}\nPublication Status: Approved\n"
                     f"Attempt ID: initial\n\n## 阻塞依赖\n\n{dependencies}\n\n## Coverage\n\n"
                     "- Journey steps: none\n- Suites: S-synthetic\n- Required review: none\n", encoding="utf-8")
-            ledgers = Path(temp) / "do-review"
-            ledgers.mkdir()
+            ledgers = package / "execution" / "initial" / "reviews"
+            ledgers.mkdir(parents=True)
             for name in ("260101-t02-abc", "260101-t09-abc", "260101-terminal-abc"):
                 (ledgers / f"{name}.rounds.json").write_text(json.dumps({"rounds": [
                     {"round": 1, "group": name, "phase": "initial", "closed": False,
                      "tracks": {"Track A": {"verdict": None}}}], "findings": []}), encoding="utf-8")
-            out = self._view("--package", str(package), "--reviews", str(ledgers),
+            out = self._view("--package", str(package),
                              "--out", str(Path(temp) / "board.html"))
             board = _embedded(out.read_text(encoding="utf-8"))
             tickets = {row["id"]: row for row in board["tickets"]}
             self.assertEqual(tickets["T02"]["deps"], [{"on": "T01", "kind": "acceptance"}])
             self.assertEqual(tickets["T02"]["title"], "合成票")
-            self.assertEqual([group["id"] for group in tickets["T02"]["groups"]], ["260101-t02-abc"])
+            self.assertEqual(tickets["T02"]["groups"], [])
+            self.assertIn("未登记批次的审阅记录：260101-t02-abc.rounds.json", board["warnings"])
             self.assertEqual((tickets["T01"]["groups"], board["final"]["rounds"]), ([], []))
             self.assertEqual(engine.status_view(package)["tickets"]["items"][1]["edges"],
                              [{"on": "T01", "kind": "acceptance"}])
