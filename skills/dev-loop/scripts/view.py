@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import re
@@ -362,8 +363,7 @@ def render_html(status: dict) -> str:
     return TEMPLATE.replace("__BOARD_DATA__", data)
 
 
-def write_view(package: str | Path | None = None, status_file: str | Path | None = None,
-               out: str | Path | None = None, reviews: str | Path | None = None) -> Path:
+def _load(package, status_file, reviews) -> tuple[dict, Path, str]:
     if reviews and not Path(reviews).expanduser().is_dir():
         raise ValueError(f"--reviews 不是目录：{reviews}")
     if status_file:
@@ -381,6 +381,12 @@ def write_view(package: str | Path | None = None, status_file: str | Path | None
         extra = status.setdefault("view_extra", {})
         paths = sorted(Path(reviews).expanduser().absolute().glob("*.rounds.json"))
         extra["external_ledgers"] = _read_ledgers(paths, extra.setdefault("warnings", []))
+    return status, source, name
+
+
+def write_view(package: str | Path | None = None, status_file: str | Path | None = None,
+               out: str | Path | None = None, reviews: str | Path | None = None) -> Path:
+    status, source, name = _load(package, status_file, reviews)
     if out:
         target = Path(out).expanduser().absolute()
     else:
@@ -389,6 +395,42 @@ def write_view(package: str | Path | None = None, status_file: str | Path | None
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(render_html(status), encoding="utf-8")
     return target
+
+
+# Served pages re-read the package on every request; the bar reloads every 5 minutes or on click.
+REFRESH_BAR = """<div style="position:fixed;right:20px;bottom:20px;z-index:20;display:flex;gap:10px;align-items:center;background:#0f172a;color:#fff;border-radius:999px;padding:8px 16px;font-size:13px;box-shadow:0 6px 20px #0f172a40">
+<span id="dlv-at"></span><button onclick="location.reload()" style="border:0;border-radius:999px;padding:4px 12px;cursor:pointer">刷新</button></div>
+<script>document.getElementById("dlv-at").textContent="生成于 "+new Date().toLocaleTimeString()+" · 每 5 分钟自动刷新";setTimeout(()=>location.reload(),300000)</script>
+"""
+
+
+def serve(package: str | Path | None, status_file: str | Path | None, reviews: str | Path | None,
+          port: int) -> None:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if self.path.split("?")[0] not in ("/", "/index.html"):
+                self.send_error(404)
+                return
+            try:
+                page = render_html(_load(package, status_file, reviews)[0]).replace("</body>", REFRESH_BAR + "</body>")
+                code = 200
+            except Exception as error:  # keep serving; show why this refresh failed
+                page, code = f"<pre>生成失败：{html.escape(str(error))}</pre>", 500
+            body = page.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    print(f"dev-loop 看板：http://127.0.0.1:{port}/", flush=True)
+    server.serve_forever()
 
 
 TEMPLATE = r"""<!doctype html>
