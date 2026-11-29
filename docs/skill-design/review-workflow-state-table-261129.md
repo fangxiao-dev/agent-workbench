@@ -100,3 +100,9 @@
 7. control 自验完成。
 
 拒绝测试：FAIL 未分诊导出被拒；非 converged 导出被拒；重复 apply 幂等；错误状态下 open/triage 被拒并给出 next。
+
+## 9. 接入看板与主链图
+
+- **局面名**：`derive_next` 输出的 `state` 改为局面名（与 `review-workflow-state-diagram-261129.md` 一致）：`no-group / round-open / needs-triage / needs-verify / plan-fixing / plan-recheck / capped / fixing / needs-closure / plan-pass / complete / converged / exported`。main 的组状态名移到 `groupState` 字段保留。
+- **看板**：每张票的卡片状态和抽屉“下一步”直接取该票 ledger 的 `derive_next`，不再自行推导。映射：round-open → 审阅中；needs-triage / needs-verify / fixing / needs-closure / plan-fixing / plan-recheck / capped → 修复中；plan-pass → 方案已通过；complete → 待新组确认；converged / exported → 已通过；无 ledger 时沿用现有开发状态推导。抽屉显示局面名、`next`、`alternatives`。
+- **主链图**：状态图的 mermaid 从状态表单一来源生成（表或常量放在 review_rounds 旁，`dev-loop diagram` 读取），挂在主链 tickets 与 final-review 节点下作为子流程；`--check` 能发现图与表不一致。看板页加一个“审阅流程”入口展示该图，当前局面高亮。
