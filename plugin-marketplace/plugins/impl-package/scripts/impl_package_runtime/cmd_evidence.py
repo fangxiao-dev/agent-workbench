@@ -102,7 +102,7 @@ def _v36_ticket_satisfy_gaps(package: Path, state: dict[str, Any], summary: dict
         ):
             gaps.append(
                 f"Ticket {identifier} 缺少有效的 supporting review（需无未关闭 blocker）；补登："
-                "review_rounds.py export --evidence --package <package> --ledger L | impl_package_state.py --package <package> evidence add"
+                "review_rounds.py export --evidence --ledger L | impl_package_state.py --package <package> evidence add"
             )
     return gaps
 
