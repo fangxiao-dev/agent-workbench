@@ -198,6 +198,19 @@ def _package_engine_module():
     raise FileNotFoundError("同仓库未找到 impl-package runtime engine")
 
 
+def read_ticket_dependencies(package: str | Path, state: dict | None) -> tuple[dict[str, list], str | None]:
+    """Typed `(kind, ticket)` edges from the current Attempt's Ticket files, parsed by the package engine."""
+    root = Path(package).expanduser().absolute()
+    attempt = (state.get("attempt") or {}).get("id") if isinstance(state, dict) else None
+    if not isinstance(attempt, str) or not (root / "tickets").is_dir():
+        return {}, None
+    try:
+        engine = _package_engine_module()
+        return engine._ticket_dependencies(engine._ticket_documents(root, attempt)), None
+    except Exception as error:
+        return {}, f"Ticket 依赖无法读取：{error}"
+
+
 def _formal_review_facts(package: Path, state: dict | None) -> dict[str, dict]:
     tickets = state.get("tickets", {}) if isinstance(state, dict) else {}
     identifiers = [ticket for ticket, row in tickets.items() if isinstance(row, dict)]

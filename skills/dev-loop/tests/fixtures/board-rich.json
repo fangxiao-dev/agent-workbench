@@ -42,31 +42,80 @@
   "items": [
    {
     "id": "T01",
-    "state": "SATISFIED"
+    "state": "SATISFIED",
+    "edges": []
    },
    {
     "id": "T02",
-    "state": "PENDING"
+    "state": "PENDING",
+    "edges": [
+     {
+      "on": "T01",
+      "kind": "implementation"
+     }
+    ]
    },
    {
     "id": "T03",
-    "state": "PENDING"
+    "state": "PENDING",
+    "edges": [
+     {
+      "on": "T01",
+      "kind": "implementation"
+     }
+    ]
    },
    {
     "id": "T04",
-    "state": "NEEDS-REVALIDATION"
+    "state": "NEEDS-REVALIDATION",
+    "edges": [
+     {
+      "on": "T02",
+      "kind": "implementation"
+     },
+     {
+      "on": "T03",
+      "kind": "acceptance"
+     }
+    ]
    },
    {
     "id": "T05",
-    "state": "PENDING"
+    "state": "PENDING",
+    "edges": [
+     {
+      "on": "T03",
+      "kind": "implementation"
+     }
+    ]
    },
    {
     "id": "T06",
-    "state": "BLOCKED"
+    "state": "BLOCKED",
+    "edges": [
+     {
+      "on": "T02",
+      "kind": "implementation"
+     },
+     {
+      "on": "T05",
+      "kind": "implementation"
+     }
+    ]
    },
    {
     "id": "T07",
-    "state": "PENDING"
+    "state": "PENDING",
+    "edges": [
+     {
+      "on": "T04",
+      "kind": "acceptance"
+     },
+     {
+      "on": "T06",
+      "kind": "acceptance"
+     }
+    ]
    }
   ]
  },
@@ -700,7 +749,8 @@
     "stepId": "J1-S3",
     "recordedAt": "2026-01-02T10:00:00Z",
     "conclusion": "supporting",
-    "revision": "2222222222222222222222222222222222222222"
+    "revision": "2222222222222222222222222222222222222222",
+    "route": "R1"
    },
    {
     "kind": "journey-step",
@@ -709,12 +759,14 @@
     "stepId": "J1-S4",
     "recordedAt": "2026-01-02T10:00:00Z",
     "conclusion": "supporting",
-    "revision": "2222222222222222222222222222222222222222"
+    "revision": "2222222222222222222222222222222222222222",
+    "route": "R1"
    },
    {
     "kind": "journey-step",
     "journeyId": "J1",
     "runId": "r3-R3",
+    "route": "R3",
     "stepId": "J1-S1",
     "recordedAt": "2026-01-03T10:00:00Z",
     "conclusion": "supporting",
@@ -724,6 +776,7 @@
     "kind": "journey-step",
     "journeyId": "J1",
     "runId": "r3-R3",
+    "route": "R3",
     "stepId": "J1-S2",
     "recordedAt": "2026-01-03T10:00:00Z",
     "conclusion": "supporting",
@@ -733,6 +786,7 @@
     "kind": "journey-step",
     "journeyId": "J1",
     "runId": "r3-R3",
+    "route": "R3",
     "stepId": "J1-S3",
     "recordedAt": "2026-01-03T10:00:00Z",
     "conclusion": "supporting",
@@ -742,6 +796,7 @@
     "kind": "journey-step",
     "journeyId": "J1",
     "runId": "r3-R3",
+    "route": "R3",
     "stepId": "J1-S4",
     "recordedAt": "2026-01-03T10:00:00Z",
     "conclusion": "supporting",
@@ -751,6 +806,7 @@
     "kind": "journey-step",
     "journeyId": "J1",
     "runId": "r3-R3",
+    "route": "R3",
     "stepId": "J1-S5",
     "recordedAt": "2026-01-03T10:00:00Z",
     "conclusion": "supporting",
@@ -797,6 +853,7 @@
     "kind": "journey-step",
     "journeyId": "J2",
     "runId": "r2-R2",
+    "route": "R2",
     "stepId": "J2-S3",
     "recordedAt": "2026-01-02T10:00:00Z",
     "conclusion": "supporting",

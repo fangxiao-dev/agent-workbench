@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import agents, batches
-from .facts import BAD_VERDICTS, read_facts
+from .facts import BAD_VERDICTS, read_facts, read_ticket_dependencies
 from .store import load_profile, save_profile
 
 STATUS_VALUES = {"done", "active", "pending", "blocked", "attention"}
@@ -537,6 +537,16 @@ def _next_step(facts: dict, stages: list[dict], batch_view: dict,
     return {"command": commands[current["id"]], "reason": current["reason"]}
 
 
+def _ticket_edges(row: dict, declared: list) -> list[dict]:
+    """State-resolved dependencies win; otherwise the ones declared by the Ticket file."""
+    typed = row.get("dependencies")
+    pairs = [(kind, target) for kind, targets in typed.items() if isinstance(targets, list)
+             for target in targets] if isinstance(typed, dict) else []
+    if not pairs and isinstance(row.get("depends_on"), list):
+        pairs = [("implementation", target) for target in row["depends_on"]]
+    return [{"on": target, "kind": kind} for kind, target in pairs or declared if isinstance(target, str)]
+
+
 def status_view(package: str | Path) -> dict:
     """Return the complete read-only package snapshot for either renderer."""
     profile, profile_error = load_profile(package)
@@ -560,11 +570,13 @@ def status_view(package: str | Path) -> dict:
     routing_hint = "路由仅影响后续建议，不改写已有 agent 记录。"
     if not profile["routing"].get("implementer"):
         routing_hint += " 未配置实施代理路由时，默认回退：实施代理连续 502 停滞时可换 terra high 接手同一 worktree，并用 agent replace 登记。"
+    declared = read_ticket_dependencies(package, state)[0]
     ticket_items = []
     for key, row in sorted(ticket_rows.items()):
         if isinstance(row, dict):
             item = {"id": key, "state": row.get("state")}
             item.update({name: row[name] for name in ("depends_on", "dependencies") if name in row})
+            item["edges"] = _ticket_edges(row, declared.get(key, []))
             ticket_items.append(item)
     return {"package": str(Path(package).expanduser().absolute()), "pipeline": stages,
             "tickets": {"counts": counts, "items": ticket_items},
