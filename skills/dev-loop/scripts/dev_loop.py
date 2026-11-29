@@ -35,6 +35,7 @@ _register_local_package()
 engine = importlib.import_module(f"{_PACKAGE_NAME}.engine")
 render = importlib.import_module(f"{_PACKAGE_NAME}.render")
 diagram = importlib.import_module(f"{_PACKAGE_NAME}.diagram")
+view = importlib.import_module(f"{_PACKAGE_NAME}.view")
 
 
 def _add_agent_fields(parser: argparse.ArgumentParser, required: bool = False) -> None:
@@ -135,6 +136,11 @@ def build_parser() -> argparse.ArgumentParser:
     graph = commands.add_parser("diagram", help="从 pipeline.json 生成 Mermaid 主链图")
     graph.add_argument("--sync-md", help="写回该 Markdown 的图表标记区")
     graph.add_argument("--check", action="store_true", help="配合 --sync-md，只检查是否过时")
+    board = commands.add_parser("view", help="生成静态 HTML 看板")
+    source = board.add_mutually_exclusive_group(required=True)
+    source.add_argument("--package")
+    source.add_argument("--json", metavar="FILE", help="从已保存的 status JSON 渲染")
+    board.add_argument("--out", help="输出 HTML 路径，默认写到系统 temp")
     return parser
 
 
@@ -196,6 +202,9 @@ def main(argv: list[str] | None = None) -> int:
             elif not diagram.sync_markdown(args.sync_md, mermaid, args.check):
                 print(f"dev-loop: {args.sync_md} 中的流程图已过时", file=sys.stderr)
                 return 1
+            return 0
+        if args.command == "view":
+            print(view.write_view(args.package, args.json, args.out))
             return 0
         if args.command == "status":
             return _output(engine.status_view(args.package), args.json, render.status_text)

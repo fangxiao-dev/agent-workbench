@@ -1,0 +1,807 @@
+{
+ "package": "/synthetic/board-rich",
+ "pipeline": [
+  {
+   "id": "intake",
+   "label": "接入",
+   "status": "done",
+   "reason": "示例理由"
+  },
+  {
+   "id": "tickets",
+   "label": "Ticket 并行推进",
+   "status": "active",
+   "reason": "示例理由"
+  },
+  {
+   "id": "final-review",
+   "label": "包级终审",
+   "status": "active",
+   "reason": "示例理由"
+  },
+  {
+   "id": "final-verify",
+   "label": "最终验证",
+   "status": "pending",
+   "reason": "示例理由"
+  },
+  {
+   "id": "gate",
+   "label": "Gate",
+   "status": "pending",
+   "reason": "示例理由"
+  },
+  {
+   "id": "closeout",
+   "label": "收尾",
+   "status": "pending",
+   "reason": "示例理由"
+  }
+ ],
+ "tickets": {
+  "items": [
+   {
+    "id": "T01",
+    "state": "SATISFIED"
+   },
+   {
+    "id": "T02",
+    "state": "PENDING"
+   },
+   {
+    "id": "T03",
+    "state": "PENDING"
+   },
+   {
+    "id": "T04",
+    "state": "NEEDS-REVALIDATION"
+   },
+   {
+    "id": "T05",
+    "state": "PENDING"
+   },
+   {
+    "id": "T06",
+    "state": "BLOCKED"
+   },
+   {
+    "id": "T07",
+    "state": "PENDING"
+   }
+  ]
+ },
+ "review_rounds": [
+  {
+   "path": "/synthetic/pkg/execution/initial/reviews/t01.rounds.json",
+   "round": 3,
+   "group": "g2",
+   "phase": "initial",
+   "open_seq": 5,
+   "closed": true,
+   "tracks": [
+    {
+     "track": "A",
+     "verdict": "PASS"
+    },
+    {
+     "track": "C",
+     "verdict": "PASS"
+    },
+    {
+     "track": "Safety",
+     "verdict": "PASS"
+    }
+   ],
+   "open_findings": [],
+   "converged": true,
+   "group_state": "converged",
+   "group_next_action": "review converged"
+  },
+  {
+   "path": "/synthetic/pkg/execution/initial/reviews/t02.rounds.json",
+   "round": 1,
+   "group": "g3",
+   "phase": "initial",
+   "open_seq": 7,
+   "closed": false,
+   "tracks": [
+    {
+     "track": "A",
+     "verdict": "PASS"
+    },
+    {
+     "track": "C",
+     "verdict": null
+    }
+   ],
+   "open_findings": [],
+   "converged": false,
+   "group_state": "code-open",
+   "group_next_action": "record every track and close the open round"
+  },
+  {
+   "path": "/synthetic/pkg/execution/initial/reviews/t03.rounds.json",
+   "round": 1,
+   "group": "g4",
+   "phase": "initial",
+   "open_seq": 9,
+   "closed": true,
+   "tracks": [
+    {
+     "track": "A",
+     "verdict": "FAIL"
+    },
+    {
+     "track": "C",
+     "verdict": "UNCERTAIN"
+    }
+   ],
+   "open_findings": [],
+   "converged": false,
+   "group_state": "code-closed",
+   "group_next_action": "fix the open findings, then verify them in the next round (只核实关闭)"
+  },
+  {
+   "path": "/synthetic/pkg/execution/initial/reviews/terminal.rounds.json",
+   "round": 3,
+   "group": "tf2",
+   "phase": "terminal-final",
+   "open_seq": 15,
+   "closed": false,
+   "tracks": [
+    {
+     "track": "A",
+     "verdict": null
+    },
+    {
+     "track": "C",
+     "verdict": "PASS"
+    },
+    {
+     "track": "Safety",
+     "verdict": null
+    }
+   ],
+   "open_findings": [],
+   "converged": false,
+   "group_state": "code-open",
+   "group_next_action": "record every track and close the open round"
+  }
+ ],
+ "batches": [
+  {
+   "batch_id": "b-t01",
+   "status": "open",
+   "tickets": [
+    "T01"
+   ],
+   "rounds_summary": {
+    "path": "/synthetic/pkg/execution/initial/reviews/t01.rounds.json",
+    "round": 3,
+    "group": "g2",
+    "phase": "initial",
+    "open_seq": 5,
+    "closed": true,
+    "tracks": [
+     {
+      "track": "A",
+      "verdict": "PASS"
+     },
+     {
+      "track": "C",
+      "verdict": "PASS"
+     },
+     {
+      "track": "Safety",
+      "verdict": "PASS"
+     }
+    ],
+    "open_findings": [],
+    "converged": true,
+    "group_state": "converged",
+    "group_next_action": "review converged"
+   }
+  },
+  {
+   "batch_id": "b-t02",
+   "status": "open",
+   "tickets": [
+    "T02"
+   ],
+   "rounds_summary": {
+    "path": "/synthetic/pkg/execution/initial/reviews/t02.rounds.json",
+    "round": 1,
+    "group": "g3",
+    "phase": "initial",
+    "open_seq": 7,
+    "closed": false,
+    "tracks": [
+     {
+      "track": "A",
+      "verdict": "PASS"
+     },
+     {
+      "track": "C",
+      "verdict": null
+     }
+    ],
+    "open_findings": [],
+    "converged": false,
+    "group_state": "code-open",
+    "group_next_action": "record every track and close the open round"
+   }
+  },
+  {
+   "batch_id": "b-t03",
+   "status": "open",
+   "tickets": [
+    "T03"
+   ],
+   "rounds_summary": {
+    "path": "/synthetic/pkg/execution/initial/reviews/t03.rounds.json",
+    "round": 1,
+    "group": "g4",
+    "phase": "initial",
+    "open_seq": 9,
+    "closed": true,
+    "tracks": [
+     {
+      "track": "A",
+      "verdict": "FAIL"
+     },
+     {
+      "track": "C",
+      "verdict": "UNCERTAIN"
+     }
+    ],
+    "open_findings": [],
+    "converged": false,
+    "group_state": "code-closed",
+    "group_next_action": "fix the open findings, then verify them in the next round (只核实关闭)"
+   }
+  },
+  {
+   "batch_id": "b-final",
+   "status": "open",
+   "tickets": [
+    "T01",
+    "T02",
+    "T03",
+    "T04",
+    "T05",
+    "T06",
+    "T07"
+   ],
+   "rounds_summary": {
+    "path": "/synthetic/pkg/execution/initial/reviews/terminal.rounds.json",
+    "round": 3,
+    "group": "tf2",
+    "phase": "terminal-final",
+    "open_seq": 15,
+    "closed": false,
+    "tracks": [
+     {
+      "track": "A",
+      "verdict": null
+     },
+     {
+      "track": "C",
+      "verdict": "PASS"
+     },
+     {
+      "track": "Safety",
+      "verdict": null
+     }
+    ],
+    "open_findings": [],
+    "converged": false,
+    "group_state": "code-open",
+    "group_next_action": "record every track and close the open round"
+   }
+  }
+ ],
+ "agents": {
+  "items": [
+   {
+    "id": "d1",
+    "subject": "ticket:T01",
+    "scope": "T01",
+    "mode": "implement",
+    "returned": true,
+    "role": "implementer",
+    "status": "active",
+    "host": "claude",
+    "agent_id": "agent-d1",
+    "model": "example-model",
+    "effort": "high",
+    "dispatched_at": "2026-01-02T09:00:00Z"
+   },
+   {
+    "id": "d2",
+    "subject": "ticket:T02",
+    "scope": "T02",
+    "mode": "implement",
+    "returned": true,
+    "role": "implementer",
+    "status": "active",
+    "host": "claude",
+    "agent_id": "agent-d2",
+    "model": "example-model",
+    "effort": "high",
+    "dispatched_at": "2026-01-02T09:00:00Z"
+   },
+   {
+    "id": "d3",
+    "subject": "ticket:T04",
+    "scope": "T04",
+    "mode": "fix",
+    "returned": false,
+    "role": "fixer",
+    "status": "active",
+    "host": "claude",
+    "agent_id": "agent-d3",
+    "model": "example-model",
+    "effort": "high",
+    "dispatched_at": "2026-01-02T09:00:00Z"
+   },
+   {
+    "id": "d4",
+    "subject": "ticket:T05",
+    "scope": "T05",
+    "mode": "implement",
+    "returned": false,
+    "role": "implementer",
+    "status": "active",
+    "host": "claude",
+    "agent_id": "agent-d4",
+    "model": "example-model",
+    "effort": "high",
+    "dispatched_at": "2026-01-02T09:00:00Z"
+   }
+  ]
+ },
+ "pending_returns": [],
+ "actions": [
+  {
+   "important": true
+  },
+  {
+   "important": true
+  },
+  {
+   "important": false
+  }
+ ],
+ "next_step": {
+  "command": "/impl-package:do-review",
+  "reason": "示例：终审第 3 轮还差 2 条轨道返回。"
+ },
+ "warnings": [],
+ "view_extra": {
+  "titles": {
+   "T01": "占位 Ticket 01",
+   "T02": "占位 Ticket 02",
+   "T03": "占位 Ticket 03",
+   "T04": "占位 Ticket 04",
+   "T05": "占位 Ticket 05",
+   "T06": "占位 Ticket 06",
+   "T07": "占位 Ticket 07"
+  },
+  "ledgers": [
+   {
+    "path": "/synthetic/pkg/execution/initial/reviews/t01.rounds.json",
+    "rounds": [
+     {
+      "round": 1,
+      "group": "g1",
+      "phase": "initial",
+      "openSeq": 1,
+      "closed": true,
+      "tracks": {
+       "A": {
+        "verdict": "FAIL",
+        "report": "reports/A.md"
+       },
+       "C": {
+        "verdict": "PASS",
+        "report": "reports/C.md"
+       },
+       "Safety": {
+        "verdict": "PASS",
+        "report": "reports/Safety.md"
+       }
+      }
+     },
+     {
+      "round": 2,
+      "group": "g1",
+      "phase": "followup",
+      "openSeq": 3,
+      "closed": true,
+      "tracks": {
+       "A": {
+        "verdict": "PASS",
+        "report": "reports/A.md"
+       },
+       "C": {
+        "verdict": "PASS",
+        "report": "reports/C.md"
+       },
+       "Safety": {
+        "verdict": "PASS",
+        "report": "reports/Safety.md"
+       }
+      }
+     },
+     {
+      "round": 3,
+      "group": "g2",
+      "phase": "initial",
+      "openSeq": 5,
+      "closed": true,
+      "tracks": {
+       "A": {
+        "verdict": "PASS",
+        "report": "reports/A.md"
+       },
+       "C": {
+        "verdict": "PASS",
+        "report": "reports/C.md"
+       },
+       "Safety": {
+        "verdict": "PASS",
+        "report": "reports/Safety.md"
+       }
+      }
+     }
+    ],
+    "findings": [
+     {
+      "id": "F1",
+      "group": "g1",
+      "round": 1,
+      "source": "impl-drift",
+      "class": "design",
+      "severity": "P1",
+      "status": "verified",
+      "summary": "示例问题：空输入未处理"
+     }
+    ]
+   },
+   {
+    "path": "/synthetic/pkg/execution/initial/reviews/t02.rounds.json",
+    "rounds": [
+     {
+      "round": 1,
+      "group": "g3",
+      "phase": "initial",
+      "openSeq": 7,
+      "closed": false,
+      "tracks": {
+       "A": {
+        "verdict": "PASS",
+        "report": "reports/A.md"
+       },
+       "C": {
+        "verdict": null,
+        "report": null
+       }
+      }
+     }
+    ],
+    "findings": []
+   },
+   {
+    "path": "/synthetic/pkg/execution/initial/reviews/t03.rounds.json",
+    "rounds": [
+     {
+      "round": 1,
+      "group": "g4",
+      "phase": "initial",
+      "openSeq": 9,
+      "closed": true,
+      "tracks": {
+       "A": {
+        "verdict": "FAIL",
+        "report": "reports/A.md"
+       },
+       "C": {
+        "verdict": "UNCERTAIN",
+        "report": "reports/C.md"
+       }
+      }
+     }
+    ],
+    "findings": [
+     {
+      "id": "F1",
+      "group": "g4",
+      "round": 1,
+      "source": "impl-drift",
+      "class": "design",
+      "severity": "P0",
+      "status": "open",
+      "summary": "示例问题：写入缺少幂等保护"
+     },
+     {
+      "id": "F2",
+      "group": "g4",
+      "round": 1,
+      "source": "impl-drift",
+      "class": "control",
+      "severity": "P2",
+      "status": "downgraded",
+      "summary": "示例问题：命名建议"
+     }
+    ]
+   },
+   {
+    "path": "/synthetic/pkg/execution/initial/reviews/terminal.rounds.json",
+    "rounds": [
+     {
+      "round": 1,
+      "group": "tf1",
+      "phase": "terminal-final",
+      "openSeq": 11,
+      "closed": true,
+      "tracks": {
+       "A": {
+        "verdict": "FAIL",
+        "report": "reports/A.md"
+       },
+       "C": {
+        "verdict": "PASS",
+        "report": "reports/C.md"
+       },
+       "Safety": {
+        "verdict": "FAIL",
+        "report": "reports/Safety.md"
+       }
+      }
+     },
+     {
+      "round": 2,
+      "group": "tf1",
+      "phase": "terminal-final",
+      "openSeq": 13,
+      "closed": true,
+      "tracks": {
+       "A": {
+        "verdict": "FAIL",
+        "report": "reports/A.md"
+       },
+       "C": {
+        "verdict": "PASS",
+        "report": "reports/C.md"
+       },
+       "Safety": {
+        "verdict": "PASS",
+        "report": "reports/Safety.md"
+       }
+      }
+     },
+     {
+      "round": 3,
+      "group": "tf2",
+      "phase": "terminal-final",
+      "openSeq": 15,
+      "closed": false,
+      "tracks": {
+       "A": {
+        "verdict": null,
+        "report": null
+       },
+       "C": {
+        "verdict": "PASS",
+        "report": "reports/C.md"
+       },
+       "Safety": {
+        "verdict": null,
+        "report": null
+       }
+      }
+     }
+    ],
+    "findings": [
+     {
+      "id": "F1",
+      "group": "tf1",
+      "round": 1,
+      "source": "impl-drift",
+      "class": "design",
+      "severity": "P1",
+      "status": "verified",
+      "summary": "T01 示例问题：边界日期归属错误"
+     },
+     {
+      "id": "F2",
+      "group": "tf1",
+      "round": 1,
+      "source": "impl-drift",
+      "class": "design",
+      "severity": "P0",
+      "status": "verified",
+      "summary": "T04 示例问题：越权读取"
+     },
+     {
+      "id": "F3",
+      "group": "tf1",
+      "round": 1,
+      "source": "impl-drift",
+      "class": "design",
+      "severity": "P2",
+      "status": "verified",
+      "summary": "示例问题：日志缺少上下文"
+     },
+     {
+      "id": "F4",
+      "group": "tf1",
+      "round": 2,
+      "source": "impl-drift",
+      "class": "design",
+      "severity": "P1",
+      "status": "fixed",
+      "summary": "T04 示例问题：修复引入回归"
+     }
+    ]
+   }
+  ],
+  "journey_steps": [
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r1",
+    "stepId": "J1-S1",
+    "recordedAt": "2026-01-01T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "1111111111111111111111111111111111111111",
+    "carriedForward": {
+     "to": "ffffffffffffffffffffffffffffffffffffffff",
+     "reason": "本次改动未触及该步骤",
+     "judgedBy": "主控"
+    }
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r1",
+    "stepId": "J1-S2",
+    "recordedAt": "2026-01-01T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "1111111111111111111111111111111111111111",
+    "carriedForward": {
+     "to": "ffffffffffffffffffffffffffffffffffffffff",
+     "reason": "本次改动未触及该步骤",
+     "judgedBy": "主控"
+    }
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r1",
+    "stepId": "J1-S3",
+    "recordedAt": "2026-01-01T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "1111111111111111111111111111111111111111"
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r1",
+    "stepId": "J1-S4",
+    "recordedAt": "2026-01-01T10:00:00Z",
+    "conclusion": "contradictory",
+    "revision": "1111111111111111111111111111111111111111"
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r2-R1",
+    "stepId": "J1-S3",
+    "recordedAt": "2026-01-02T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "2222222222222222222222222222222222222222"
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r2-R1",
+    "stepId": "J1-S4",
+    "recordedAt": "2026-01-02T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "2222222222222222222222222222222222222222"
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r3-R3",
+    "stepId": "J1-S1",
+    "recordedAt": "2026-01-03T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "3333333333333333333333333333333333333333"
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r3-R3",
+    "stepId": "J1-S2",
+    "recordedAt": "2026-01-03T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "3333333333333333333333333333333333333333"
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r3-R3",
+    "stepId": "J1-S3",
+    "recordedAt": "2026-01-03T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "3333333333333333333333333333333333333333"
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r3-R3",
+    "stepId": "J1-S4",
+    "recordedAt": "2026-01-03T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "3333333333333333333333333333333333333333"
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J1",
+    "runId": "r3-R3",
+    "stepId": "J1-S5",
+    "recordedAt": "2026-01-03T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "3333333333333333333333333333333333333333"
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J2",
+    "runId": "r1",
+    "stepId": "J2-S1",
+    "recordedAt": "2026-01-01T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "1111111111111111111111111111111111111111",
+    "carriedForward": {
+     "to": "ffffffffffffffffffffffffffffffffffffffff",
+     "reason": "本次改动未触及该步骤",
+     "judgedBy": "主控"
+    }
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J2",
+    "runId": "r1",
+    "stepId": "J2-S2",
+    "recordedAt": "2026-01-01T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "1111111111111111111111111111111111111111",
+    "carriedForward": {
+     "to": "ffffffffffffffffffffffffffffffffffffffff",
+     "reason": "本次改动未触及该步骤",
+     "judgedBy": "主控"
+    }
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J2",
+    "runId": "r1",
+    "stepId": "J2-S3",
+    "recordedAt": "2026-01-01T10:00:00Z",
+    "conclusion": "inconclusive",
+    "revision": "1111111111111111111111111111111111111111"
+   },
+   {
+    "kind": "journey-step",
+    "journeyId": "J2",
+    "runId": "r2-R2",
+    "stepId": "J2-S3",
+    "recordedAt": "2026-01-02T10:00:00Z",
+    "conclusion": "supporting",
+    "revision": "2222222222222222222222222222222222222222"
+   }
+  ]
+ }
+}
