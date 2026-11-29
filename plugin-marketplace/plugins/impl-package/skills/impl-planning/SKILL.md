@@ -26,7 +26,7 @@ description: 当已有批准的 Decision/Spec，需要创建 initial/patch plan�
 5. 执行本 Skill 的“Ticket 拆分”子流程。
 6. 初始 bundle 冻结 plan candidate 前先在隔离临时目录/临时仓试跑 `check-spec`、`package init` 与 `package validate`（不污染工作区 `Draft` 状态），清零机械错误并冻结 plan candidate 后再调用 `/impl-package:plan-review` 的 `bundle-admission`；返回 `full-review` 时继续同一 skill 的完整审查（按 `plan-review/references/subagent-prompts.md` 并行派三位独立评审），处理 material findings，并联合校验 coverage、typed dependency、ownership、证据可行性、Gate 边界与集成顺序，然后请求一次完整 bundle approval；后续 patch/update 直接沿用该 approval。
 7. 获批后，主 thread 使用当前已加载插件的 `impl_package_state.py` 语义 CLI 执行 `package init --attempt <id> --plan <repo-relative-plan>`，再执行 `package validate`。插件根目录以当前已加载 skill 所属的插件根目录为准，不假设 workbench 仓库路径或宿主缓存路径。误判提醒见 [State 与发布边界](references/common-misjudgments.md#state-与发布边界)。
-8. 交给 `/impl-package:dev-with-track`。
+8. 交给 `$dev-loop`：执行从 `dev-loop status` 开始，按其列出的可行动作推进；业务裁决、Evidence 与 Gate 仍由 `/impl-package:dev-with-track` 判断。
 
 状态写入走语义 CLI，被拒就按错误信息处理。主 thread 写 Plan/Ticket 并执行 `package init`/`package validate`；completion evidence audit 归 `dev-with-track` 的 Verify and Gate。初始 bundle approval 的复用规则以 Composition Contract 为准。
 

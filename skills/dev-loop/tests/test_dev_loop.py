@@ -272,7 +272,9 @@ class MainlineTest(_PackageMixin, unittest.TestCase):
         self.assertEqual(view["tickets"]["counts"], {
             "PENDING": 1, "BLOCKED": 1, "NEEDS-REVALIDATION": 0, "SATISFIED": 0, "RETIRED": 0})
         self.assertEqual(view["routing"], {})
-        self.assertEqual(view["agents"]["items"], [])
+        self.assertEqual(len(view["agents"]["items"]), 1)
+        self.assertEqual(view["agents"]["items"][0]["dispatch_id"], "dispatch-1")
+        self.assertEqual(view["agents"]["items"][0]["registration_status"], "unconfirmed")
         self.assertEqual(view["batches"], [])
         self.assertEqual(sorted(path.relative_to(root) for path in root.rglob("*")), before)
         self.assertEqual(engine.config_show(root)["status"], "confirmed")
@@ -332,6 +334,35 @@ class MainlineTest(_PackageMixin, unittest.TestCase):
 
 
 class TerminalReviewPriorityTest(unittest.TestCase):
+    def test_first_terminal_review_can_start_before_all_tickets_close(self) -> None:
+        scenarios = (
+            _pipeline_facts(rounds=[_terminal_summary(
+                "execution/attempt-1/reviews/open.rounds.json", closed=False, converged=False,
+                tracks=[{"track": "Track A", "verdict": None}])]),
+            _pipeline_facts(rounds=[_terminal_summary(
+                "execution/attempt-1/reviews/first.rounds.json")]),
+            _pipeline_facts(slugs=("attempt.review.terminal-coverage-incomplete",)),
+        )
+        expected = "首轮终审进行中，可与已可执行的走查并行；问题按旅程成批与已采纳 finding 合批修；最终 HEAD 仍需收敛后才算完成"
+        for facts_ in scenarios:
+            with self.subTest(rounds=bool(facts_["rounds"])):
+                facts_["state"] = _state({"TKT-1": "PENDING"})
+                stage = _stage({"pipeline": engine.derive_pipeline(facts_)}, "final-review")
+                self.assertEqual(stage["status"], "active")
+                self.assertEqual(stage["reason"], expected)
+                self.assertNotEqual(stage["status"], "done")
+
+    def test_previous_attempt_terminal_round_does_not_start_current_review(self) -> None:
+        facts_ = _pipeline_facts(rounds=[_terminal_summary(
+            "execution/previous/reviews/final.rounds.json")])
+        facts_["state"] = _state({"TKT-1": "PENDING"}, attempt="current")
+        package = Path(tempfile.gettempdir()) / "dev-loop-attempt-scope"
+
+        stage = _stage({"pipeline": engine.derive_pipeline(facts_, package=package)}, "final-review")
+
+        self.assertEqual(stage["status"], "pending")
+        self.assertEqual(stage["reason"], "Ticket 尚未全部收口")
+
     def test_situation_terminal_coverage_incomplete_overrides_converged_round(self) -> None:
         summary = _terminal_summary("reviews/final.rounds.json")
 
@@ -420,7 +451,8 @@ class BatchCoverageTest(_PackageMixin, unittest.TestCase):
         self.assertEqual(after["return_assignments"], [{"return_id": "return-01", "batch_id": "b1"}])
         self.assertEqual(after["batches"][0]["covered_returns"], ["return-01"])
         self.assertIn("1 个", _stage(after, "final-review")["reason"])
-        self.assertEqual(after["next_step"]["command"], "/impl-package:do-review")
+        self.assertEqual(after["next_step"]["command"], "/impl-package:dev-with-track")
+        self.assertIn("Required review 无法判定", after["next_step"]["reason"])
 
     def test_superseded_batch_stops_covering_returns(self) -> None:
         root = self._two_returns()
@@ -439,7 +471,7 @@ class BatchCoverageTest(_PackageMixin, unittest.TestCase):
     def test_closed_batch_with_open_findings_prompts_triage(self) -> None:
         root = self.build({"TKT-1": "PENDING"}, rounds={
             "execution/attempt-1/reviews/r1.rounds.json": _rounds(
-                [_closed_round("g", {"code": "PASS"})], [_finding()])})
+                [_closed_round("g", {"code": "PASS"}, phase="initial")], [_finding()])})
         engine.batch_register(root, {
             "batch_id": "b1", "tickets": ["TKT-1"], "status": "open",
             "rounds_file": "execution/attempt-1/reviews/r1.rounds.json"})
@@ -536,7 +568,8 @@ class RoundsReadingTest(_PackageMixin, unittest.TestCase):
         self.assertIn("当前轮次尚未关闭", summary["reasons"])
         self.assertIn("safety 尚未返回", summary["reasons"])
         self.assertEqual(_stage(view, "final-review")["status"], "active")
-        self.assertIn("尚未关闭", _stage(view, "final-review")["reason"])
+        self.assertEqual(_stage(view, "final-review")["reason"],
+                         "首轮终审进行中，可与已可执行的走查并行；问题按旅程成批与已采纳 finding 合批修；最终 HEAD 仍需收敛后才算完成")
         self.assertIn("未收敛", render.status_text(view))
 
     def test_closed_round_with_open_findings_is_not_converged(self) -> None:
@@ -547,8 +580,9 @@ class RoundsReadingTest(_PackageMixin, unittest.TestCase):
         self.assertFalse(summary["converged"])
         self.assertEqual(summary["open_findings_count"], 1)
         self.assertIn("仍有 1 个 open/fixed finding", summary["reasons"])
-        self.assertEqual(_stage(view, "final-review")["status"], "attention")
-        self.assertEqual(_stage(view, "final-review")["reason"], "仍有未闭合 findings")
+        self.assertEqual(_stage(view, "final-review")["status"], "active")
+        self.assertEqual(_stage(view, "final-review")["reason"],
+                         "首轮终审进行中，可与已可执行的走查并行；问题按旅程成批与已采纳 finding 合批修；最终 HEAD 仍需收敛后才算完成")
 
     def test_uncertain_or_incomplete_without_findings_is_not_pass(self) -> None:
         for verdict in ("UNCERTAIN", "INCOMPLETE"):
@@ -560,8 +594,9 @@ class RoundsReadingTest(_PackageMixin, unittest.TestCase):
                 self.assertFalse(summary["converged"])
                 self.assertEqual(summary["status"], "unconfirmed")
                 self.assertIn(f"safety verdict 为 {verdict}", summary["reasons"])
-                self.assertEqual(_stage(view, "final-review")["status"], "attention")
-                self.assertNotIn("terminal-final 收齐 PASS", _stage(view, "final-review")["reason"])
+                self.assertEqual(_stage(view, "final-review")["status"], "active")
+                self.assertEqual(_stage(view, "final-review")["reason"],
+                                 "首轮终审进行中，可与已可执行的走查并行；问题按旅程成批与已采纳 finding 合批修；最终 HEAD 仍需收敛后才算完成")
                 self.assertIn("未收敛", render.status_text(view))
 
 
@@ -869,6 +904,28 @@ class DiagramTest(unittest.TestCase):
         result = self._run("--sync-md", str(skill), "--check")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("flowchart TD", self._run().stdout)
+
+
+
+class TriagedBatchTest(unittest.TestCase):
+    def test_triaged_batch_with_unconverged_group_keeps_routing_to_do_review(self) -> None:
+        summary = {"status": "unconfirmed", "closed": True, "converged": False,
+                   "group_next_action": "open a fresh group --succeeds g1", "tracks": []}
+        batch_view = {"items": [{"batch_id": "b1", "status": "triaged", "rounds_summary": summary, "alerts": []}]}
+        step = engine._next_step({"projection": {"runnable": []}}, engine.derive_pipeline({}), batch_view, {"runnable": []})
+        self.assertEqual(step["command"], "/impl-package:do-review")
+        self.assertIn("fresh group", step["reason"])
+
+    def test_triaged_batch_without_summary_asks_to_verify(self) -> None:
+        batch_view = {"items": [{"batch_id": "b1", "status": "triaged", "rounds_summary": None, "alerts": []}]}
+        step = engine._next_step({"projection": {"runnable": []}}, engine.derive_pipeline({}), batch_view, {"runnable": []})
+        self.assertEqual(step["command"], "核对审阅批次 rounds 文件")
+
+    def test_triaged_batch_with_converged_group_suggests_close(self) -> None:
+        summary = {"status": "confirmed", "closed": True, "converged": True, "tracks": []}
+        batch_view = {"items": [{"batch_id": "b1", "status": "triaged", "rounds_summary": summary, "alerts": []}]}
+        step = engine._next_step({"projection": {"runnable": []}}, engine.derive_pipeline({}), batch_view, {"runnable": []})
+        self.assertEqual(step["command"], "dev-loop batch close")
 
 
 if __name__ == "__main__":

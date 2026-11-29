@@ -9,7 +9,7 @@
 - do-review 拥有 formal review topology、coverage 和 finding closure；dev-with-track 判断业务 requirement 并消费报告。
 - `$dispatcher` 是唯一通用执行协作入口；本 Skill 提供业务重点、相关剩余工作范围、typed dependency、授权与 acceptance，并消费其局部结果。
 - Dispatcher idle、worker `DONE` 与 review `PASSED` 是局部事实；本 Skill依据 canonical Ticket/State/Evidence/Gate 判断 closure。
-- 业务控制循环先恢复 canonical facts 和候选范围，再调用 Dispatcher，随后消费结果并写 package 权威状态。
+- 执行顺序由 dev-loop status 驱动；本 Skill 只保留依赖、派发与消费返回时需要的业务判断，不再自带一套控制循环。
 - 已知 CLI 成功更新后按 delta 更新当前事实；失配、未知变化或状态更新失败才触发完整恢复，普通成功 mutation 不重跑恢复流程。
 - finding 的等级、disposition、影响范围和期限归本 Skill；修复安排由 Dispatcher 按影响与资源选择。
 - shared seam、安全、数据完整性、并发、migration、权限、不可逆外部副作用七类 material risk 产生 formal review requirement。

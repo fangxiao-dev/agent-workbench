@@ -14,10 +14,9 @@ Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘
 
 1. 运行 `package validate`；projection drift 时运行 `package refresh-progress`。
 2. 打开 `progress.md`，确认 current Attempt、lifecycle、Gate、blocker、active checkpoint 和恢复入口。
-3. 根据 typed Ticket dependency 与批准范围恢复业务重点和全部相关候选；Progress/checkpoint 不授权 dispatch。
-4. 把候选交给 `$dispatcher`；Dispatcher 负责资源 admission、receipt、return、review pacing、补派与 idle，idle 不等于 package closed。
-5. 只打开当前候选需要的 Plan/Ticket/Execution Record/evidence。
-6. 准备派发、记录返回或恢复待派审增量时，读取 [Situation Inputs](../../../references/situation-inputs.md) 的 trail 合同。按当前业务事实、dependency、授权、资源与 in-flight 选择工作；派发前用 `situation.py render` 刷新当前投影，取得真实 receipt 后记录 dispatch。投影只展示派生业务动作，不替代主控扫描剩余工作。消费结果后用语义 Ticket/evidence/recovery/trail 命令写权威事实。
+3. 运行 `dev-loop status` 取得候选动作与下一步（它内部读取 `situation.py render` 投影）；Progress/checkpoint 不授权 dispatch，投影不替代主控扫描剩余工作。
+4. 只打开当前候选需要的 Plan/Ticket/Execution Record/evidence。
+5. 记录派发、返回或恢复待派审增量时，读取 [Situation Inputs](../../../references/situation-inputs.md) 的 trail 合同；取得真实 receipt 后记录 dispatch，消费结果后用语义 Ticket/evidence/recovery/trail 命令写权威事实。
 
 ## Evidence 与 Execution Record
 

@@ -155,9 +155,68 @@ def active_for_scope_role(profile: dict, scope: str, role: str) -> list[dict]:
             if row.get("status") == "active" and row.get("role") == role and scope in _scope_ids(row.get("scope"))]
 
 
-def reuse_recommendations(profile: dict) -> list[dict]:
+def _role_for_mode(mode: object) -> str | None:
+    if not isinstance(mode, str):
+        return None
+    return {"implement": "implementer", "fix": "fixer", "investigate": "investigator",
+            "review": "reviewer", "verify": "reviewer"}.get(mode)
+
+
+def _scope_for_subject(subject: object) -> str | None:
+    if isinstance(subject, str) and subject.startswith("ticket:"):
+        return subject.split(":", 1)[1]
+    if isinstance(subject, str) and subject.strip():
+        return subject
+    return None
+
+
+def _profile_dispatch_match(rows: list[dict], dispatch: dict, used: set[int]) -> int | None:
+    identifiers = {value for value in (dispatch.get("dispatch_id"), dispatch.get("candidate_id"))
+                   if isinstance(value, str)}
+    exact = [index for index, row in enumerate(rows)
+             if index not in used and isinstance(row.get("id"), str) and row.get("id") in identifiers]
+    if len(exact) == 1:
+        return exact[0]
+    worker = dispatch.get("worker")
+    by_worker = [index for index, row in enumerate(rows)
+                 if index not in used and worker and row.get("agent_id") == worker]
+    return by_worker[0] if len(by_worker) == 1 else None
+
+
+def _merged_rows(profile: dict, dispatches: list[dict] | None = None) -> list[dict]:
+    stored = list_agents(profile)
+    used: set[int] = set()
+    result = []
+    for dispatch in dispatches or []:
+        dispatch_id = dispatch.get("dispatch_id")
+        if not isinstance(dispatch_id, str) or not dispatch_id:
+            continue
+        index = _profile_dispatch_match(stored, dispatch, used)
+        saved = stored[index] if index is not None else {}
+        if index is not None:
+            used.add(index)
+        result.append({**saved,
+                       "id": saved.get("id") or dispatch_id,
+                       "dispatch_id": dispatch_id,
+                       "candidate_id": dispatch.get("candidate_id"),
+                       "subject": dispatch.get("subject"),
+                       "mode": dispatch.get("mode"),
+                       "worker": dispatch.get("worker"),
+                       "returned": bool(dispatch.get("returned")),
+                       "dispatched_at": dispatch.get("dispatched_at"),
+                       "scope": _scope_for_subject(dispatch.get("subject")) or saved.get("scope"),
+                       "role": _role_for_mode(dispatch.get("mode")) or saved.get("role"),
+                       "host": saved.get("host") or "unconfirmed",
+                       "agent_id": saved.get("agent_id") or None,
+                       "registration_status": "confirmed" if saved.get("agent_id") else "unconfirmed",
+                       "status": saved.get("status", "active"), "source": "trail"})
+    result.extend({**row, "source": "profile"} for index, row in enumerate(stored) if index not in used)
+    return result
+
+
+def _reuse_recommendations(rows: list[dict]) -> list[dict]:
     grouped: dict[tuple[str, str], list[dict]] = {}
-    for row in list_agents(profile):
+    for row in rows:
         role = row.get("role")
         if row.get("status") != "active" or not isinstance(role, str) or role.lower() not in {"implementer", "reviewer"}:
             continue
@@ -167,22 +226,27 @@ def reuse_recommendations(profile: dict) -> list[dict]:
             for (scope, role), agents_ in grouped.items()]
 
 
+def reuse_recommendations(profile: dict) -> list[dict]:
+    return _reuse_recommendations(list_agents(profile))
+
+
 def previous_reviewers(profile: dict) -> list[dict]:
     return [row for row in list_agents(profile)
             if isinstance(row.get("role"), str) and row["role"].lower() == "reviewer"]
 
 
-def status_view(profile: dict) -> dict:
-    items = list_agents(profile)
+def status_view(profile: dict, dispatches: list[dict] | None = None) -> dict:
+    items = _merged_rows(profile, dispatches)
     display = [{**row, "agent_id": row.get("agent_id") or "unconfirmed"} for row in items]
-    recommendations = reuse_recommendations(profile)
     recommendation_display = [
-        {**item, "agents": [{**row, "agent_id": row.get("agent_id") or "unconfirmed"}
-                             for row in item["agents"]]}
-        for item in recommendations
+        {"scope": item["scope"], "role": item["role"],
+         "agents": [{**row, "agent_id": row.get("agent_id") or "unconfirmed"}
+                    for row in item["agents"]]}
+        for item in _reuse_recommendations(items)
     ]
     reviewers = [{**row, "agent_id": row.get("agent_id") or "unconfirmed"}
-                 for row in previous_reviewers(profile)]
+                 for row in items
+                 if isinstance(row.get("role"), str) and row["role"].lower() == "reviewer"]
     return {"items": display,
             "active": [row for row in display if row.get("status") == "active"],
             "reuse_recommendations": recommendation_display,

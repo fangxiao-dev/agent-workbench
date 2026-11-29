@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib
 import importlib.util
 import io
 import json
@@ -40,6 +41,7 @@ def _rounds_failure(path: Path, status: str, reason: str) -> dict:
     return {"path": str(path), "status": status, "group": None, "round": None,
             "phase": None, "open_seq": 0, "closed": False, "tracks": [],
             "open_findings": [], "open_findings_count": 0, "converged": False,
+            "group_state": None, "group_complete": False, "group_next_action": None,
             "reasons": [reason]}
 
 
@@ -105,6 +107,7 @@ def read_rounds_summary(path: str | Path) -> dict:
         return {"path": str(ledger), "status": "undetermined", "group": group, "round": number,
                 "phase": phase, "open_seq": latest.get("openSeq", 0), "closed": latest.get("closed") is True,
                 "tracks": tracks, "open_findings": [], "open_findings_count": 0, "converged": False,
+                "group_state": None, "group_complete": False, "group_next_action": None,
                 "reasons": [*reasons, f"无法确认 do-review group 收敛：{error}"]}
     if findings:
         reasons.append(f"仍有 {len(findings)} 个 open/fixed finding")
@@ -119,7 +122,9 @@ def read_rounds_summary(path: str | Path) -> dict:
             "group": group, "round": number, "phase": phase, "open_seq": latest.get("openSeq", 0),
             "closed": latest.get("closed") is True, "tracks": tracks, "open_findings": findings,
             "open_findings_count": len(findings), "group_state": group_summary.get("state"),
-            "group_complete": bool(group_summary.get("complete")), "converged": converged, "reasons": reasons}
+            "group_complete": bool(group_summary.get("complete")),
+            "group_next_action": group_summary.get("nextAction"),
+            "converged": converged, "reasons": reasons}
 
 
 def _situation_path() -> Path:
@@ -172,6 +177,109 @@ def _round_files(package: Path) -> list[Path]:
                   if ".git" not in path.parts and not path.is_symlink())
 
 
+def _package_engine_module():
+    for parent in Path(__file__).resolve().parents:
+        scripts = parent / "plugin-marketplace" / "plugins" / "impl-package" / "scripts"
+        source = scripts / "impl_package_runtime" / "engine.py"
+        if not source.is_file():
+            continue
+        scripts_text = str(scripts)
+        inserted = scripts_text not in sys.path
+        if inserted:
+            sys.path.insert(0, scripts_text)
+        try:
+            module = importlib.import_module("impl_package_runtime.engine")
+            if Path(module.__file__).resolve() != source.resolve():
+                raise ImportError(f"impl-package engine 已从其他路径加载：{module.__file__}")
+            return module
+        finally:
+            if inserted:
+                sys.path.remove(scripts_text)
+    raise FileNotFoundError("同仓库未找到 impl-package runtime engine")
+
+
+def _formal_review_facts(package: Path, state: dict | None) -> dict[str, dict]:
+    tickets = state.get("tickets", {}) if isinstance(state, dict) else {}
+    identifiers = [ticket for ticket, row in tickets.items() if isinstance(row, dict)]
+    attempt = (state.get("attempt") or {}).get("id") if isinstance(state, dict) else None
+    if not isinstance(attempt, str) or not attempt:
+        reason = "当前 Attempt 未确认，无法读取 Ticket Coverage"
+        return {ticket: {"required": None, "reason": reason} for ticket in identifiers}
+    try:
+        documents = _package_engine_module()._ticket_documents(package, attempt)
+    except Exception as error:
+        reason = f"Ticket Coverage 无法读取：{error}"
+        return {ticket: {"required": None, "reason": reason} for ticket in identifiers}
+
+    result = {}
+    for document in documents:
+        ticket = document.get("id")
+        coverage = document.get("coverage")
+        value = coverage.get("requiredReview") if isinstance(coverage, dict) else None
+        if not isinstance(ticket, str):
+            continue
+        if not isinstance(value, str) or not value.strip():
+            result[ticket] = {"required": None, "reason": "Ticket Coverage 缺少 Required review"}
+            continue
+        reason = value.strip()
+        result[ticket] = {"required": reason.casefold() != "none", "reason": reason}
+    for ticket in identifiers:
+        result.setdefault(ticket, {"required": None, "reason": "当前 Attempt 中缺少可读 Ticket Coverage"})
+    return result
+
+
+def _dispatches_from_trail(rows: list[dict]) -> list[dict]:
+    dispatches = {}
+    returned = set()
+    for row in rows:
+        if row.get("kind") == "dispatch":
+            dispatch_id = row.get("dispatch_id")
+            if isinstance(dispatch_id, str) and dispatch_id.strip():
+                dispatches.setdefault(dispatch_id, row)
+        elif row.get("kind") == "worker-return":
+            dispatch_id = row.get("of")
+            if isinstance(dispatch_id, str) and dispatch_id.strip():
+                returned.add(dispatch_id)
+    return [{"dispatch_id": dispatch_id, "candidate_id": row.get("candidate_id"),
+             "subject": row.get("subject"), "mode": row.get("mode"), "worker": row.get("worker"),
+             "returned": dispatch_id in returned,
+             "dispatched_at": row.get("ts") if isinstance(row.get("ts"), str) else None,
+             "seq": row.get("seq")}
+            for dispatch_id, row in sorted(dispatches.items(),
+                                           key=lambda item: (item[1].get("seq")
+                                                             if type(item[1].get("seq")) is int else 0,
+                                                             item[0]))]
+
+
+def _code_returns_from_trail(rows: list[dict]) -> list[dict]:
+    returns = {}
+    for row in rows:
+        return_id = row.get("return_id")
+        dispatch_id = row.get("of")
+        if (row.get("kind") == "worker-return" and isinstance(return_id, str) and return_id.strip()
+                and isinstance(dispatch_id, str) and isinstance(row.get("code_delta"), dict)):
+            returns.setdefault(return_id, {"return_id": return_id, "dispatch_id": dispatch_id,
+                                           "subject": row.get("subject"), "code_delta": row["code_delta"],
+                                           "consumption_id": row.get("consumption_id"),
+                                           "returned_at": row.get("ts")})
+    return list(returns.values())
+
+
+def _current_attempt_dispatches(package: Path, state: dict | None) -> tuple[list[dict], list[dict], str | None]:
+    attempt = (state.get("attempt") or {}).get("id") if isinstance(state, dict) else None
+    if not isinstance(attempt, str) or not attempt:
+        error = None if state is None else "当前 Attempt 未确认，无法读取 trail"
+        return [], [], error
+    attempt_path = Path(attempt)
+    if attempt_path.is_absolute() or attempt_path.name != attempt or attempt in {".", ".."}:
+        return [], [], "当前 Attempt ID 无效，无法读取 trail"
+    try:
+        rows = _package_engine_module()._active_trail_rows(package, attempt)
+    except Exception as error:
+        return [], [], f"当前 Attempt trail 无法读取：{error}"
+    return _dispatches_from_trail(rows), _code_returns_from_trail(rows), None
+
+
 def read_facts(package: str | Path) -> dict:
     """Read current package facts; a failed projection degrades to state.json."""
     root = Path(package).expanduser().absolute()
@@ -197,9 +305,15 @@ def read_facts(package: str | Path) -> dict:
     except OSError as error:
         rounds = []
         warnings.append(f"无法发现 rounds 文件：{error}")
+    dispatches, code_returns, trail_error = _current_attempt_dispatches(root, state)
+    if trail_error:
+        warnings.append(trail_error)
     return {"projection": projection,
             "projection_status": "confirmed" if projection is not None else "undetermined",
             "state": state, "state_status": state_status, "rounds": rounds,
+            "formal_review": _formal_review_facts(root, state), "dispatches": dispatches,
+            "code_returns": code_returns,
+            "trail_status": "undetermined" if trail_error else "confirmed",
             "pending_returns": [item for item in (projection or {}).get("runnable", [])
                                 if isinstance(item, dict) and item.get("source") == "pending-review"],
             "warnings": warnings}

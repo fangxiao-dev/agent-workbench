@@ -70,6 +70,7 @@ A group runs at most 5 code rounds: once it has used them and is still incomplet
 - **Round brief**: the first line says `重新分析` (review the fixed input again) or `只核实关闭` (only check that the findings marked `fixed` are closed), and lists fixed items and registered backlog so they are not reported again. A `只核实关闭` PASS is not convergence.
 - **Fix**: the original implementer fixes, resumed. The brief names the rule behavior as the basis; test names carry the rule-case ID; the receipt ends with a rule → test table. Design-type fixes change the plan document first.
 - **Class**: design-type (behavior, data, permissions, pay calculation, contract) or control-type (commands, gate order, evidence registration, wording); the parent judges severity and class and does not copy the reviewer's rating.
+- **Fresh group brief**: always carries the ruled boundaries and root-cut classes ([Fresh-Group Addendum](subagent-briefs.md#fresh-group-addendum)).
 - **Fresh group on a large diff**: reports P0/P1 and the P2 that cost almost nothing to fix; the remaining P2 go to the backlog and the journey walkthrough covers them.
 
 Completion criterion: the ledger explains every group completion, fresh-group handover and downgrade, and the evidence/classification that caused it. Incomplete, timeout, `PARTIAL`, `UNCERTAIN`, or an evidence gap never counts toward completion. `N rounds` and `Closure verification` run their fixed rounds and do not track convergence.

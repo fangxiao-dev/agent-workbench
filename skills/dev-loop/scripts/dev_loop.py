@@ -74,6 +74,10 @@ def build_parser() -> argparse.ArgumentParser:
     show = actions.add_parser("show", help="显示本包 Pipeline 配置")
     show.add_argument("--package", required=True)
     show.add_argument("--json", action="store_true")
+    timeout = actions.add_parser("set-inflight-timeout", help="设置在途派发超时提醒分钟数")
+    timeout.add_argument("--package", required=True)
+    timeout.add_argument("--minutes", type=int, required=True)
+    timeout.add_argument("--json", action="store_true")
     route = actions.add_parser("set-route", help="设置后续派发的模型路由建议")
     route.add_argument("--package", required=True)
     route.add_argument("--role", required=True)
@@ -198,7 +202,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "config":
             if args.config_command == "show":
                 return _output(engine.config_show(args.package), args.json, render.config_text)
-            engine.config_set_route(args.package, args.role, args.model, args.effort)
+            if args.config_command == "set-inflight-timeout":
+                engine.config_set_in_flight_timeout(args.package, args.minutes)
+            else:
+                engine.config_set_route(args.package, args.role, args.model, args.effort)
             return _output(engine.status_view(args.package), args.json, render.status_text)
         if args.command == "agent":
             if args.agent_action == "list":

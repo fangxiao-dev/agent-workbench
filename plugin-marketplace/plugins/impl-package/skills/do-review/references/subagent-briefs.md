@@ -120,3 +120,14 @@ Report a related finding only if it:
 
 Otherwise mark it duplicate/refinement and keep it short.
 ```
+
+## Fresh-Group Addendum
+
+A fresh group starts with new leaves and no prior sessions, but the parent always passes two fixed inputs so the group does not re-litigate settled decisions:
+
+```text
+Ruled boundaries: <behavior boundaries the parent already accepted, each with its reason, e.g. "theoretical races below the render cycle that cause no display or persistence change are out of scope">.
+Root-cut classes: <issue classes already fixed at the root, each with the mechanism, e.g. "cross-identity residue: unified identity boundary resets component state, in-flight effects and org-switch cleanup">.
+
+Review the full scope independently. A finding inside a ruled boundary is not reported. A finding in a root-cut class is reported only as a concrete gap in that mechanism, with the observable consequence; otherwise it is a duplicate.
+```

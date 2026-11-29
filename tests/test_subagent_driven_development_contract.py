@@ -46,9 +46,9 @@ def test_material_review_requirement_moved_to_business_owner() -> None:
 
 def test_dev_uses_business_focus_and_candidate_scope() -> None:
     dev = (PLUGIN / "skills" / "dev-with-track" / "SKILL.md").read_text(encoding="utf-8")
-    loop = dev.split("## 业务控制循环", 1)[1].split("## Owner 边界", 1)[0]
+    loop = dev.split("## 业务判断点", 1)[1].split("## Owner 边界", 1)[0]
 
-    for marker in ("刷新业务事实", "确定重点和候选范围", "应用 `$dispatcher`", "消费并记录", "判断继续或收口"):
+    for marker in ("dev-loop status", "依赖与重点", "`$dispatcher`", "消费返回"):
         assert marker in loop
     assert "唯一业务下一动作" not in dev
     assert "/impl-package:subagent-driven-development" not in dev
