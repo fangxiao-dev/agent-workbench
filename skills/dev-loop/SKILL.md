@@ -116,6 +116,8 @@ flowchart TD
         rv-round_open -->|"最后一轨 record，非 PASS"| rv-needs_triage
         rv-round_open -->|"closure 轮关闭"| rv-needs_verify
         rv-round_open -->|"全范围轮 PASS，无未决 finding"| rv-complete
+        rv-round_open -->|"record（接替组仍有未决 finding）"| rv-fixing
+        rv-round_open -->|"最后一轨 record（本组接替完成组且未提出 design finding）"| rv-converged
         rv-round_open -->|"plan 轮 PASS"| rv-plan_pass
         rv-needs_triage -->|"triage add（impl-drift）"| rv-fixing
         rv-needs_triage -->|"triage add（plan-gap）"| rv-plan_fixing
@@ -125,15 +127,14 @@ flowchart TD
         rv-fixing -->|"fixed --self-verified / downgrade（最后一条）"| rv-complete
         rv-needs_closure -->|"open --phase finding-closure"| rv-round_open
         rv-needs_verify -->|"verify（该条 PASS，且无其他未决）"| rv-complete
+        rv-needs_verify -->|"verify（接替组最后一条，且无其他未决）"| rv-converged
         rv-needs_verify -->|"reopen（该条 FAIL/UNCERTAIN）"| rv-fixing
+        rv-needs_verify -->|"reopen / verify 后已达 5 个代码轮"| rv-capped
         rv-plan_fixing -->|"triage fixed --commit"| rv-plan_recheck
         rv-plan_recheck -->|"open --phase plan"| rv-round_open
         rv-plan_pass -->|"open（initial）"| rv-round_open
-        rv-fixing -->|"已用满 5 个代码轮"| rv-capped
-        rv-needs_closure -->|"已用满 5 个代码轮"| rv-capped
         rv-capped -->|"open --succeeds（新组，未决 finding 迁入）"| rv-round_open
         rv-complete -->|"open --succeeds（新组全范围确认）"| rv-round_open
-        rv-complete -->|"本组接替完成组，且自己未提出 design finding"| rv-converged
         rv-converged -->|"export --apply（链上 FAIL 轮都有分诊记录）"| rv-exported
     end
     tickets -.-> review

@@ -349,6 +349,8 @@ OPEN_EDGES = {
     ("round-open", "needs-triage"): ("ro-initial", "ro-plan"),
     ("round-open", "needs-verify"): ("ro-closure",),
     ("round-open", "complete"): ("ro-initial",),
+    ("round-open", "fixing"): ("ro-initial",),
+    ("round-open", "converged"): ("ro-initial", "ro-closure"),
     ("round-open", "plan-pass"): ("ro-plan",),
     ("needs-triage", "round-open"): ("ro-initial", "ro-plan"),
     ("needs-closure", "round-open"): ("ro-closure",),
@@ -759,7 +761,7 @@ function copyButton(full,label){const b=h('button',{class:'chip',title:full},lab
 // [column x, row]: plan branch left, main path down the middle, the cap right.
 const WF_POS={'no-group':[500,0],'ro-initial':[500,1],'needs-triage':[500,2],'fixing':[500,3],'needs-closure':[500,4],'ro-closure':[500,5],'needs-verify':[500,6],'complete':[500,7],'converged':[500,8],'exported':[500,9],
  'ro-plan':[130,0],'plan-pass':[130,1],'plan-fixing':[130,2],'plan-recheck':[130,3],'capped':[760,3.5]};
-const WF_MAIN=['no-group>ro-initial','ro-initial>needs-triage','needs-triage>fixing','fixing>needs-closure','needs-closure>ro-closure','ro-closure>needs-verify','needs-verify>complete','complete>converged','converged>exported','complete>ro-initial'];
+const WF_MAIN=['no-group>ro-initial','ro-initial>needs-triage','needs-triage>fixing','fixing>needs-closure','needs-closure>ro-closure','ro-closure>needs-verify','needs-verify>complete','converged>exported','complete>ro-initial'];
 // Hand-routed curves (row r is at y=40+76r, nodes are 144x40); other edges are straight.
 const WF_PATH={
  'ro-initial>ro-initial':'M524,96 C524,68 580,68 560,94',
@@ -777,8 +779,11 @@ const WF_PATH={
  'fixing>complete':'M428,262 C311,262 311,564 426,564',
  'needs-verify>fixing':'M428,496 C364,496 364,278 426,278',
  'needs-triage>ro-initial':'M572,186 C620,186 620,128 574,128',
- 'fixing>capped':'M572,268 C630,268 630,300 686,300',
- 'needs-closure>capped':'M572,344 C630,344 630,312 686,312',
+ 'ro-initial>fixing':'M574,120 C700,120 700,272 574,272',
+ 'ro-initial>converged':'M574,100 C1030,100 1030,648 574,648',
+ 'ro-closure>converged':'M574,400 C980,400 980,648 574,648',
+ 'needs-verify>converged':'M574,496 L574,628',
+ 'needs-verify>capped':'M572,500 C640,500 640,310 686,310',
  'capped>ro-initial':'M760,286 C760,117 690,117 574,117',
  'ro-initial>complete':'M572,109 C996,109 996,568 574,568',
  'complete>ro-initial':'M572,582 C1076,582 1076,100 574,100'};

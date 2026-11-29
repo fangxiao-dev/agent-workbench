@@ -192,10 +192,12 @@ class Driver:
     """Executes only the printed next command; placeholders come from the scenario."""
 
     def __init__(self, module, repo: Path, package: Path, ledger: Path, head: str,
-                 verdicts: list[str], findings: list[str | None]):
+                 verdicts: list[str], findings: list[str | None], path: str):
         self.module, self.repo, self.package, self.ledger, self.head = module, repo, package, ledger, head
         self.verdicts, self.findings = list(verdicts), list(findings)
+        self.path = path
         self.steps: list[dict] = []
+        self.transitions: list[dict] = []
 
     def decision(self) -> dict:
         return self.module.payload(self.ledger)
@@ -207,7 +209,8 @@ class Driver:
             return decision
         return self.run_command(command)
 
-    def run_command(self, command: str) -> dict:
+    def run_command(self, command: str, record: bool = True) -> dict:
+        before = self.decision()["state"]
         out = io.StringIO()
         errors = io.StringIO()
         try:
@@ -218,7 +221,10 @@ class Driver:
         if code:
             raise AssertionError(f"next failed: {command}\n{errors.getvalue()}")
         payload = json.loads(out.getvalue())
+        after = self.decision()["state"]
         self.steps.append({"command": command, "state": payload.get("state"), "next": payload.get("next")})
+        if record:
+            self.transitions.append({"path": self.path, "command": command, "src": before, "dst": after})
         return payload
 
     def args(self, command: str) -> list[str]:
@@ -333,10 +339,22 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         ledger = Path(json.loads(created.stdout)["ledgerPath"])
         return self.package_dir, ledger, head
 
-    def driver(self, verdicts: list[str], findings: list[str | None]) -> Driver:
+    PATHS: dict[str, list[dict]] = {}
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.PATHS = {}
+
+    def driver(self, verdicts: list[str], findings: list[str | None], path: str) -> Driver:
         _package, ledger, head = self.package()
         self.package_dir, self.ledger, self.head = _package, ledger, head
-        return Driver(self.module, self.repo, self.package_dir, ledger, head, verdicts, findings)
+        return Driver(self.module, self.repo, self.package_dir, ledger, head, verdicts, findings, path)
+
+    def record_path(self, driver: Driver) -> None:
+        edges = {(source, target) for source, target, _label in self.module.SITUATION_EDGES}
+        invalid = [row for row in driver.transitions if (row["src"], row["dst"]) not in edges]
+        self.assertFalse(invalid, "transitions outside SITUATION_EDGES:" + chr(10) + json.dumps(invalid, ensure_ascii=False, indent=1))
+        self.PATHS[driver.path] = driver.transitions
 
     def assert_satisfies(self) -> None:
         satisfied = subprocess.run(
@@ -351,13 +369,14 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
                          f"{satisfied.stderr or satisfied.stdout}\nreview evidence: {evidence}")
 
     def test_scenario_1_initial_pass_then_fresh_group_pass(self) -> None:
-        driver = self.driver(["PASS", "PASS", "PASS", "PASS"], [None, None, None, None])
+        driver = self.driver(["PASS", "PASS", "PASS", "PASS"], [None, None, None, None], "scenario-1")
         steps = driver.run_until_done()
+        self.record_path(driver)
         self.assertLessEqual(steps, 40)
         self.assertTrue(driver.decision()["state"] == "exported")
         self.assert_satisfies()
         # Re-applying the same export is idempotent: no second review record appears.
-        driver.run_command(driver.module.command(driver.ledger, "export", "--apply"))
+        driver.run_command(driver.module.command(driver.ledger, "export", "--apply"), record=False)
         state = json.loads((self.package_dir / ".impl-package" / "state.json").read_text(encoding="utf-8"))
         self.assertEqual(len(state["evidenceIndex"]["review:TKT-01"]), 1)
 
@@ -366,8 +385,10 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         driver = self.driver(
             ["FAIL", "PASS", "FAIL", "PASS", "PASS", "PASS"],
             [two, None, "- F1 | FAIL | still broken", "- F1 | PASS | closed", None, None],
+            "scenario-2",
         )
         steps = driver.run_until_done()
+        self.record_path(driver)
         state = json.loads(driver.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
         self.assertEqual([row["id"] for row in state["findings"]], ["F1"])
         self.assertLessEqual(steps, 40)
@@ -377,9 +398,10 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
 
     def test_scenario_3_zero_finding_fail_reruns_the_round(self) -> None:
         driver = self.driver(["FAIL", "PASS", "PASS", "PASS", "PASS", "PASS"],
-                             [None, None, None, None, None, None])
+                             [None, None, None, None, None, None], "scenario-3")
         rerun = lambda decision: 1 if decision["next"] and "--summary <summary>" in decision["next"] else None
         steps = driver.run_until_done(alternative=rerun)
+        self.record_path(driver)
         self.assertLessEqual(steps, 40)
         self.assertTrue(any("--phase initial" in row["command"] and "triage" not in row["command"]
                             for row in driver.steps))
@@ -392,8 +414,10 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
             ["PASS", "PASS", "FAIL", "PASS", "PASS", "PASS", "PASS"],
             [None, None, "- gamma | c.py:3 | P2 | gamma drifts", None,
              "- F1 | PASS | closed", None, None],
+            "scenario-4",
         )
         steps = driver.run_until_done()
+        self.record_path(driver)
         self.assertLessEqual(steps, 40)
         self.assertIn("g3", driver.decision()["group"])
         self.assert_satisfies()
@@ -402,10 +426,12 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         driver = self.driver(
             ["FAIL", "PASS", "PASS", "PASS", "PASS", "PASS"],
             ["- gap | plan.md:1 | P1 | plan misses a rule", None, None, None, None, None],
+            "scenario-5",
         )
         driver.run_command(driver.module.command(driver.ledger, "open", "--phase", "plan",
                                                  "--track", '"Track C"'))
         steps = driver.run_until_done()
+        self.record_path(driver)
         self.assertLessEqual(steps, 40)
         self.assertTrue(any("--phase plan" in row["command"] for row in driver.steps))
         self.assert_satisfies()
@@ -417,8 +443,10 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
              "- F1 | FAIL | still broken", "- F1 | FAIL | still broken",
              "- F1 | FAIL | still broken", "- F1 | FAIL | still broken",
              None, None, "- F1 | PASS | closed"],
+            "scenario-6",
         )
         steps = driver.run_until_done()
+        self.record_path(driver)
         self.assertLessEqual(steps, 40)
         self.assertTrue(any("--succeeds g1" in row["command"] for row in driver.steps),
                         json.dumps([row["command"].split(" review_rounds.py ")[-1] for row in driver.steps], indent=1))
@@ -427,7 +455,7 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         self.assert_satisfies()
 
     def test_scenario_7_control_finding_self_verifies(self) -> None:
-        driver = self.driver(["FAIL", "PASS", "PASS"], [None, None, None])
+        driver = self.driver(["FAIL", "PASS", "PASS"], [None, None, None], "scenario-7")
 
         def reclassify(current: Driver) -> None:
             state = json.loads(current.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
@@ -443,9 +471,26 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
                 reclassify(current)
 
         steps = driver.run_until_done(alternative=alternative, after=after)
+        self.record_path(driver)
         self.assertLessEqual(steps, 40)
         self.assertTrue(any("--self-verified" in row["command"] for row in driver.steps))
         self.assert_satisfies()
+
+
+    def test_scenario_8_triage_done_completes_the_group(self) -> None:
+        driver = self.driver(["FAIL", "PASS", "PASS", "PASS"], [None, None, None, None], "scenario-8")
+        done = lambda decision: 0 if decision["next"] and "--summary <summary>" in decision["next"] else None
+        steps = driver.run_until_done(alternative=done)
+        self.record_path(driver)
+        self.assertLessEqual(steps, 40)
+        self.assertTrue(any("triage done" in row["command"] for row in driver.steps))
+        self.assert_satisfies()
+
+    def test_z_situation_edges_are_all_exercised(self) -> None:
+        edges = [(source, target) for source, target, _label in self.module.SITUATION_EDGES]
+        covered = {(row["src"], row["dst"]) for rows in self.PATHS.values() for row in rows}
+        missing = [edge for edge in edges if edge not in covered]
+        self.assertFalse(missing, "SITUATION_EDGES never exercised:" + chr(10) + json.dumps(missing, ensure_ascii=False, indent=1))
 
 
 if __name__ == "__main__":
