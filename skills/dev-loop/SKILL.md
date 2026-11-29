@@ -95,6 +95,49 @@ flowchart TD
     final-review -->|"terminal-final 收敛"| final-verify
     final-verify -->|"无 acceptance / evidence 缺口"| gate
     gate -->|"Gate pass 且无缺口冲突"| closeout
+
+    subgraph review["正式审阅子流程"]
+        direction TB
+        rv-no_group["无组 (1)"]
+        rv-round_open["轮次进行中 (2)"]
+        rv-needs_triage["待分诊 (3)"]
+        rv-needs_verify["待核实 (4)"]
+        rv-plan_fixing["方案修订中 (5)"]
+        rv-plan_recheck["待方案复审 (6)"]
+        rv-capped["封顶 (7)"]
+        rv-fixing["修复中 (8)"]
+        rv-needs_closure["待复审 (9)"]
+        rv-plan_pass["方案通过 (10)"]
+        rv-complete["组完成 (11)"]
+        rv-converged["已收敛 (12)"]
+        rv-exported["已导出 (13)"]
+        rv-no_group -->|"open（A/C，可加 Safety；或 plan）"| rv-round_open
+        rv-round_open -->|"record（还有轨未回）"| rv-round_open
+        rv-round_open -->|"最后一轨 record，非 PASS"| rv-needs_triage
+        rv-round_open -->|"closure 轮关闭"| rv-needs_verify
+        rv-round_open -->|"全范围轮 PASS，无未决 finding"| rv-complete
+        rv-round_open -->|"plan 轮 PASS"| rv-plan_pass
+        rv-needs_triage -->|"triage add（impl-drift）"| rv-fixing
+        rv-needs_triage -->|"triage add（plan-gap）"| rv-plan_fixing
+        rv-needs_triage -->|"triage done（候选不成立）"| rv-complete
+        rv-needs_triage -->|"证据不足，同 phase 重跑"| rv-round_open
+        rv-fixing -->|"triage fixed --commit"| rv-needs_closure
+        rv-fixing -->|"fixed --self-verified / downgrade（最后一条）"| rv-complete
+        rv-needs_closure -->|"open --phase finding-closure"| rv-round_open
+        rv-needs_verify -->|"verify（该条 PASS，且无其他未决）"| rv-complete
+        rv-needs_verify -->|"reopen（该条 FAIL/UNCERTAIN）"| rv-fixing
+        rv-plan_fixing -->|"triage fixed --commit"| rv-plan_recheck
+        rv-plan_recheck -->|"open --phase plan"| rv-round_open
+        rv-plan_pass -->|"open（initial）"| rv-round_open
+        rv-fixing -->|"已用满 5 个代码轮"| rv-capped
+        rv-needs_closure -->|"已用满 5 个代码轮"| rv-capped
+        rv-capped -->|"open --succeeds（新组，未决 finding 迁入）"| rv-round_open
+        rv-complete -->|"open --succeeds（新组全范围确认）"| rv-round_open
+        rv-complete -->|"本组接替完成组，且自己未提出 design finding"| rv-converged
+        rv-converged -->|"export --apply（链上 FAIL 轮都有分诊记录）"| rv-exported
+    end
+    tickets -.-> review
+    final-review -.-> review
 ```
 <!-- END:PIPELINE_DIAGRAM -->
 

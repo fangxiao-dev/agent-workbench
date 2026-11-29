@@ -445,6 +445,7 @@
       "group": "g1",
       "phase": "initial",
       "openSeq": 1,
+      "closeSeq": 2,
       "closed": true,
       "tracks": {
        "A": {
@@ -466,6 +467,7 @@
       "group": "g1",
       "phase": "followup",
       "openSeq": 3,
+      "closeSeq": 4,
       "closed": true,
       "tracks": {
        "A": {
@@ -487,7 +489,9 @@
       "group": "g2",
       "phase": "initial",
       "openSeq": 5,
+      "closeSeq": 6,
       "closed": true,
+      "succeeds": "g1",
       "tracks": {
        "A": {
         "verdict": "PASS",

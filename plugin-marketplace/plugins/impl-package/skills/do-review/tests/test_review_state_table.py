@@ -78,6 +78,8 @@ class StateTableRowTests(unittest.TestCase):
         row = round_row("g1", 1, closed=False)
         row["tracks"]["Track A"]["verdict"] = None
         decision = self.decide([row])
+        self.assertEqual(decision["state"], "round-open")
+        self.assertEqual(decision["groupState"], "code-open")
         self.assertIn(" record ", decision["next"])
         self.assertIn("--report <报告>", decision["next"])
         self.assertEqual(decision["missing"], ["Track A"])
@@ -87,6 +89,7 @@ class StateTableRowTests(unittest.TestCase):
         facts = {("r1", 1): {"candidates": [{"slug": "a", "summary": "first", "track": "Track A"}],
                              "conclusions": {}}}
         decision = self.decide(rows, facts=facts)
+        self.assertEqual(decision["state"], "needs-triage")
         self.assertIn("--candidate 1", decision["next"])
         self.assertIn("--group g1", decision["next"])
         self.assertIn("--round 1", decision["next"])
@@ -114,7 +117,9 @@ class StateTableRowTests(unittest.TestCase):
         rows = [round_row("g1", 1, verdict="FAIL"), round_row("g1", 2, verdict="PASS")]
         findings = [finding_row("F1", "g1", 1, status="fixed", fixed_seq=3)]
         pass_facts = {("r1", 2): {"candidates": [], "conclusions": {"F1": "PASS"}}}
-        self.assertIn("triage verify --id F1", self.decide(rows, findings, pass_facts)["next"])
+        verify = self.decide(rows, findings, pass_facts)
+        self.assertEqual(verify["state"], "needs-verify")
+        self.assertIn("triage verify --id F1", verify["next"])
         fail_facts = {("r1", 2): {"candidates": [], "conclusions": {"F1": "FAIL"}}}
         self.assertIn("triage reopen --id F1", self.decide(rows, findings, fail_facts)["next"])
         missing = self.decide(rows, findings, {})
@@ -126,18 +131,21 @@ class StateTableRowTests(unittest.TestCase):
         rows = [round_row("g1", 1, verdict="FAIL")]
         findings = [finding_row("F1", "g1", 1, source="plan-gap")]
         decision = self.decide(rows, findings)
+        self.assertEqual(decision["state"], "plan-fixing")
         self.assertIn("triage fixed --id F1", decision["next"])
         self.assertIn("triage downgrade", decision["alternatives"][0])
 
     def test_row_6_fixed_plan_gap_opens_the_plan(self) -> None:
         rows = [round_row("g1", 1, verdict="FAIL")]
         findings = [finding_row("F1", "g1", 1, status="fixed", source="plan-gap", fixed_seq=9)]
+        self.assertEqual(self.decide(rows, findings)["state"], "plan-recheck")
         self.assertIn("--phase plan", self.decide(rows, findings)["next"])
 
     def test_row_7_cap_opens_a_fresh_group(self) -> None:
         rows = [round_row("g1", number, verdict="FAIL") for number in range(1, 6)]
         findings = [finding_row(f"F{number}", "g1", number) for number in range(1, 6)]
         decision = self.decide(rows, findings)
+        self.assertEqual(decision["state"], "capped")
         self.assertIn("--succeeds g1", decision["next"])
         self.assertIn("--group g2", decision["next"])
 
@@ -145,23 +153,26 @@ class StateTableRowTests(unittest.TestCase):
         rows = [round_row("g1", 1, verdict="FAIL")]
         findings = [finding_row("F1", "g1", 1)]
         decision = self.decide(rows, findings)
+        self.assertEqual(decision["state"], "fixing")
         self.assertIn("triage fixed --id F1", decision["next"])
         self.assertIn("--commit <修复提交>", decision["next"])
 
     def test_row_9_fixed_finding_opens_closure(self) -> None:
         rows = [round_row("g1", 1, verdict="FAIL")]
         findings = [finding_row("F1", "g1", 1, status="fixed", fixed_seq=9)]
+        self.assertEqual(self.decide(rows, findings)["state"], "needs-closure")
         self.assertIn("--phase finding-closure", self.decide(rows, findings)["next"])
         self.assertIn('--track "Closure"', self.decide(rows, findings)["next"])
 
     def test_row_10_plan_pass_opens_code(self) -> None:
         decision = self.decide([round_row("g1", 1, phase="plan", verdict="PASS")])
+        self.assertEqual(decision["state"], "plan-pass")
         self.assertIn("--phase initial", decision["next"])
 
     def test_row_11_complete_group_opens_a_fresh_group(self) -> None:
         decision = self.decide([round_row("g1", 1)])
         self.assertIn("--succeeds g1", decision["next"])
-        self.assertEqual(decision["state"], "code-closed")
+        self.assertEqual((decision["state"], decision["groupState"]), ("complete", "code-closed"))
 
     def test_row_12_converged_exports_and_row_13_stops(self) -> None:
         rows = [round_row("g1", 1), round_row("g2", 2, succeeds="g1")]
@@ -171,8 +182,10 @@ class StateTableRowTests(unittest.TestCase):
         self.assertIn("--apply", decision["next"])
         self.assertIn("export", decision["alternatives"][0])
         self.assertEqual(decision["state"], "converged")
+        self.assertEqual(decision["groupState"], "converged")
         with mock.patch.object(self.module, "exported", return_value=True):
             self.assertIsNone(self.decide(rows)["next"])
+            self.assertEqual(self.decide(rows)["state"], "exported")
 
 
 class Driver:
@@ -341,7 +354,7 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         driver = self.driver(["PASS", "PASS", "PASS", "PASS"], [None, None, None, None])
         steps = driver.run_until_done()
         self.assertLessEqual(steps, 40)
-        self.assertTrue(driver.decision()["state"] == "converged")
+        self.assertTrue(driver.decision()["state"] == "exported")
         self.assert_satisfies()
         # Re-applying the same export is idempotent: no second review record appears.
         driver.run_command(driver.module.command(driver.ledger, "export", "--apply"))

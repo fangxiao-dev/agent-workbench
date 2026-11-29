@@ -189,6 +189,8 @@ def _rounds(package: Path, rounds_file: str) -> dict:
         return {"path": str(path), "status": "undetermined", "group": None, "round": None,
                 "phase": None, "open_seq": 0, "closed": False, "tracks": [],
                 "open_findings": [], "open_findings_count": 0, "converged": False,
+                "review_state": None, "review_group_state": None, "review_next": None,
+                "review_alternatives": [],
                 "reasons": [f"无法读取批次 rounds 摘要：{error}"]}
 
 

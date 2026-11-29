@@ -42,7 +42,49 @@ def _rounds_failure(path: Path, status: str, reason: str) -> dict:
             "phase": None, "open_seq": 0, "closed": False, "tracks": [],
             "open_findings": [], "open_findings_count": 0, "converged": False,
             "group_state": None, "group_complete": False, "group_next_action": None,
+            "review_state": None, "review_group_state": None, "review_next": None,
+            "review_alternatives": [],
             "reviewed_head": None, "reasons": [reason]}
+
+
+def _ledger_for_rounds(path: Path) -> Path:
+    name = path.name
+    return path.with_name(name[: -len(".rounds.json")] + ".md") if name.endswith(".rounds.json") else path.with_suffix(".md")
+
+
+def review_decision(rounds_path: str | Path, state: dict | None = None) -> dict | None:
+    """do-review's `derive_next` result for one ledger; None when it cannot be derived."""
+    try:
+        path = Path(rounds_path)
+        ledger = _ledger_for_rounds(path)
+        module = _review_rounds_module(ledger)
+        if state is None:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            return None
+        rounds = state.get("rounds") if isinstance(state.get("rounds"), list) else []
+        decision = module.derive_next(
+            ledger, rounds,
+            state.get("findings") if isinstance(state.get("findings"), list) else [],
+            module.build_report_facts(ledger, rounds),
+            state.get("triageDone") if isinstance(state.get("triageDone"), list) else [])
+        return decision if isinstance(decision, dict) else None
+    except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError):
+        return None
+
+
+def review_workflow() -> dict:
+    """Situation names, Chinese labels and transition edges from the state table."""
+    module = _review_rounds_module(Path(__file__))
+    return {"situations": [{"name": name, "label": label, "row": row}
+                           for name, (label, row) in module.SITUATIONS.items()],
+            "edges": [list(edge) for edge in module.SITUATION_EDGES]}
+
+
+def _review_fields(decision: dict | None) -> dict:
+    decision = decision or {}
+    return {"review_state": decision.get("state"), "review_group_state": decision.get("groupState"),
+            "review_next": decision.get("next"), "review_alternatives": decision.get("alternatives") or []}
 
 
 def _review_rounds_module(ledger: Path):
@@ -93,6 +135,7 @@ def read_rounds_summary(path: str | Path) -> dict:
     reviewed_head = heads.pop() if len(heads) == 1 else None
     if any(not isinstance(item, dict) for item in state["findings"]):
         return _rounds_failure(ledger, "undetermined", "findings 中存在无效记录")
+    decision = review_decision(ledger, state)
     reasons = []
     if latest.get("closed") is not True:
         reasons.append("当前轮次尚未关闭")
@@ -117,7 +160,7 @@ def read_rounds_summary(path: str | Path) -> dict:
                 "closed": latest.get("closed") is True,
                 "tracks": tracks, "open_findings": [], "open_findings_count": 0, "converged": False,
                 "group_state": None, "group_complete": False, "group_next_action": None,
-                "reviewed_head": reviewed_head,
+                "reviewed_head": reviewed_head, **_review_fields(decision),
                 "reasons": [*reasons, f"无法确认 do-review group 收敛：{error}"]}
     if findings:
         reasons.append(f"仍有 {len(findings)} 个 open/fixed finding")
@@ -135,7 +178,7 @@ def read_rounds_summary(path: str | Path) -> dict:
             "open_findings_count": len(findings), "group_state": group_summary.get("state"),
             "group_complete": bool(group_summary.get("complete")),
             "group_next_action": group_summary.get("nextAction"),
-            "reviewed_head": reviewed_head,
+            "reviewed_head": reviewed_head, **_review_fields(decision),
             "converged": converged, "reasons": reasons}
 
 

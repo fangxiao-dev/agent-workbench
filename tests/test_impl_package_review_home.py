@@ -81,7 +81,7 @@ def test_review_evidence_waits_for_a_fresh_converged_group_then_satisfies(tmp_pa
     exported = _run_script(REVIEW_ROUNDS, "export", *common, "--apply", cwd=repo)
     assert exported.returncode == 0, exported.stderr
     payload = json.loads(exported.stdout)
-    assert payload["state"] == "converged"
+    assert payload["state"] == "exported"
     assert [record["conclusion"] for record in payload["records"]] == ["supporting"]
 
     assert payload["applied"]

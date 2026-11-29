@@ -97,7 +97,7 @@ class ReviewRoundsTests(unittest.TestCase):
         return self.run_cli(*args)
 
     def state_of(self, group: str = "g1") -> str:
-        return self.run_cli("status", "--group", group)[1]["state"]
+        return self.run_cli("status", "--group", group)[1]["groupState"]
 
     # --- lifecycle ---------------------------------------------------------------
 
@@ -134,7 +134,7 @@ class ReviewRoundsTests(unittest.TestCase):
                              "--reason", "insufficient evidence")
         self.add("g1")
         status = self.run_cli("status", "--group", "g1")[1]
-        self.assertEqual((status["state"], status["capReached"]), ("code-closed", True))
+        self.assertEqual((status["groupState"], status["capReached"]), ("code-closed", True))
         code, _, err = self.open("g1", "Track A")
         self.assertEqual(code, 2)
         self.assertIn("fresh group", err)
@@ -360,7 +360,7 @@ class ReviewRoundsTests(unittest.TestCase):
         _, payload, _ = self.run_cli("status", "--group", "g2")
         self.assertIn("triage add", payload["next"])
         self.assertIn("triage done", payload["alternatives"][0])
-        self.assertEqual(payload["state"], "converged")
+        self.assertEqual((payload["state"], payload["groupState"]), ("needs-triage", "converged"))
 
 
 if __name__ == "__main__":

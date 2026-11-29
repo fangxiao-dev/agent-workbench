@@ -83,14 +83,44 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(len(view.build_board(self.status)["tickets"]), 7)
 
     def test_open_finding_or_failed_latest_round_means_fixing(self) -> None:
-        for verdict, finding, expected in (("FAIL", "verified", "修复中"), ("PASS", "open", "修复中"),
-                                           ("PASS", "verified", "审阅中")):
+        for verdict, finding, expected in (("FAIL", "verified", "待新组确认"),
+                                           ("PASS", "open", "修复中"),
+                                           ("PASS", "verified", "待新组确认")):
             status = {"batches": [{"tickets": ["T01"], "rounds_summary": {"path": "x-T01-y.rounds.json"}}], "tickets": {"items": [{"id": "T01", "state": "PENDING"}]}, "view_extra": {"ledgers": [{
                 "path": "x-T01-y.rounds.json",
-                "rounds": [{"round": 1, "group": "g", "closed": True, "tracks": {"A": {"verdict": verdict}}}],
-                "findings": [{"id": "F1", "group": "g", "round": 1, "status": finding}]}]}}
+                "rounds": [{"round": 1, "group": "g", "phase": "initial", "closed": True,
+                            "tracks": {"A": {"verdict": verdict}}}],
+                "findings": [{"id": "F1", "group": "g", "round": 1, "status": finding,
+                              "source": "impl-drift", "class": "design"}]}]}}
             with self.subTest(verdict=verdict, finding=finding):
                 self.assertEqual(view.build_board(status)["tickets"][0]["status"], expected)
+
+    def test_situation_status_mapping(self) -> None:
+        cases = {
+            "round-open": "审阅中",
+            "needs-triage": "修复中", "needs-verify": "修复中", "fixing": "修复中",
+            "needs-closure": "修复中", "plan-fixing": "修复中", "plan-recheck": "修复中",
+            "capped": "修复中",
+            "plan-pass": "方案已通过", "complete": "待新组确认",
+            "converged": "已通过", "exported": "已通过",
+        }
+        for situation, expected in cases.items():
+            with self.subTest(situation=situation):
+                self.assertEqual(view.SITUATION_STATUS[situation], expected)
+
+    def test_card_status_and_drawer_take_derive_next(self) -> None:
+        status = {
+            "batches": [{"tickets": ["T01"], "rounds_summary": {"path": "p-T01-x.rounds.json"}}],
+            "tickets": {"items": [{"id": "T01", "state": "PENDING"}]},
+            "view_extra": {"ledgers": [{
+                "path": "p-T01-x.rounds.json",
+                "rounds": [{"round": 1, "group": "g1", "phase": "plan", "closed": True,
+                            "tracks": {"C": {"verdict": "PASS"}}}],
+                "findings": []}]}}
+        ticket = view.build_board(status)["tickets"][0]
+        self.assertEqual(ticket["status"], "方案已通过")
+        self.assertEqual(ticket["review"]["state"], "plan-pass")
+        self.assertIn("--phase initial", ticket["review"]["next"])
 
     def test_track_pills_pass_once_the_group_is_complete_or_findings_verified(self) -> None:
         def status(findings):

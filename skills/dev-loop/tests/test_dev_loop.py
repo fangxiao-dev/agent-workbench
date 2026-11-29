@@ -922,7 +922,17 @@ class DiagramTest(unittest.TestCase):
         skill = SCRIPT.parents[1] / "SKILL.md"
         result = self._run("--sync-md", str(skill), "--check")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("flowchart TD", self._run().stdout)
+        stdout = self._run().stdout
+        self.assertIn("flowchart TD", stdout)
+        self.assertIn("正式审阅子流程", stdout)
+        self.assertIn("tickets -.-> review", stdout)
+
+    def test_review_subflow_matches_the_state_table(self) -> None:
+        review = dev_loop.facts.review_workflow()
+        self.assertEqual(len(review["situations"]), 13)
+        self.assertEqual(dev_loop.diagram.review_conflicts(review), [])
+        broken = {**review, "edges": review["edges"] + [["missing", "round-open", "x"]]}
+        self.assertTrue(dev_loop.diagram.review_conflicts(broken))
 
 
 

@@ -50,6 +50,50 @@ FINDING_STATES = ("open", "fixed", "verified", "downgraded")
 VERDICTS = ("PASS", "FAIL", "UNCERTAIN", "INCOMPLETE")
 SCRIPT = Path(__file__).resolve()
 
+# Situation names (state-table rows), their Chinese labels and row numbers, and the
+# transition edges. `derive_next`, the board and the dev-loop diagram read these.
+SITUATIONS = {
+    "no-group": ("无组", 1),
+    "round-open": ("轮次进行中", 2),
+    "needs-triage": ("待分诊", 3),
+    "needs-verify": ("待核实", 4),
+    "plan-fixing": ("方案修订中", 5),
+    "plan-recheck": ("待方案复审", 6),
+    "capped": ("封顶", 7),
+    "fixing": ("修复中", 8),
+    "needs-closure": ("待复审", 9),
+    "plan-pass": ("方案通过", 10),
+    "complete": ("组完成", 11),
+    "converged": ("已收敛", 12),
+    "exported": ("已导出", 13),
+}
+SITUATION_EDGES = (
+    ("no-group", "round-open", "open（A/C，可加 Safety；或 plan）"),
+    ("round-open", "round-open", "record（还有轨未回）"),
+    ("round-open", "needs-triage", "最后一轨 record，非 PASS"),
+    ("round-open", "needs-verify", "closure 轮关闭"),
+    ("round-open", "complete", "全范围轮 PASS，无未决 finding"),
+    ("round-open", "plan-pass", "plan 轮 PASS"),
+    ("needs-triage", "fixing", "triage add（impl-drift）"),
+    ("needs-triage", "plan-fixing", "triage add（plan-gap）"),
+    ("needs-triage", "complete", "triage done（候选不成立）"),
+    ("needs-triage", "round-open", "证据不足，同 phase 重跑"),
+    ("fixing", "needs-closure", "triage fixed --commit"),
+    ("fixing", "complete", "fixed --self-verified / downgrade（最后一条）"),
+    ("needs-closure", "round-open", "open --phase finding-closure"),
+    ("needs-verify", "complete", "verify（该条 PASS，且无其他未决）"),
+    ("needs-verify", "fixing", "reopen（该条 FAIL/UNCERTAIN）"),
+    ("plan-fixing", "plan-recheck", "triage fixed --commit"),
+    ("plan-recheck", "round-open", "open --phase plan"),
+    ("plan-pass", "round-open", "open（initial）"),
+    ("fixing", "capped", "已用满 5 个代码轮"),
+    ("needs-closure", "capped", "已用满 5 个代码轮"),
+    ("capped", "round-open", "open --succeeds（新组，未决 finding 迁入）"),
+    ("complete", "round-open", "open --succeeds（新组全范围确认）"),
+    ("complete", "converged", "本组接替完成组，且自己未提出 design finding"),
+    ("converged", "exported", "export --apply（链上 FAIL 轮都有分诊记录）"),
+)
+
 
 # --- state file -----------------------------------------------------------------
 
@@ -398,6 +442,7 @@ def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: 
         tracks, alternatives, _ = default_tracks("initial", rounds)
         return {
             "state": "no-group",
+            "groupState": None,
             "group": None,
             "next": _open_command(ledger, "initial", tracks),
             "alternatives": [
@@ -409,14 +454,14 @@ def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: 
         }
     tail = max(((r.get("openSeq", 0), r["group"]) for r in rounds))[1]
     status = group_status_data(rounds, findings, tail)
-    state = status["state"]
+    group_state = status["state"]
     group_rounds_ = status["_rounds"]
 
     # 2. an open round
     open_round = next((r for r in rounds if not r.get("closed")), None)
     if open_round:
         missing = [label for label, t in open_round["tracks"].items() if t.get("verdict") is None]
-        return {"state": state, "group": tail,
+        return {"state": "round-open", "groupState": group_state, "group": tail,
                 "next": command(ledger, "record", "--report", "<报告>"),
                 "alternatives": [], "missing": missing,
                 "reason": "round still open; record every track", "candidates": []}
@@ -439,7 +484,7 @@ def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: 
         rerun = _open_command(ledger, offending["phase"],
                               default_tracks(offending["phase"], rounds)[0], group=tail)
         return {
-            "state": state, "group": tail, "next": next_step,
+            "state": "needs-triage", "groupState": group_state, "group": tail, "next": next_step,
             "alternatives": [command(ledger, "triage", "done", "--group", tail, "--round",
                                      str(offending["round"]), "--reason", "<原因>"), rerun],
             "reason": f"round {offending['round']} did not pass and has no triage record",
@@ -457,18 +502,18 @@ def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: 
         finding = covered[0]
         verdict = _finding_conclusion(finding, later_closed_round(rounds, tail, finding), facts)
         if verdict == "PASS":
-            return {"state": state, "group": tail,
+            return {"state": "needs-verify", "groupState": group_state, "group": tail,
                     "next": command(ledger, "triage", "verify", "--id", finding["id"]),
                     "alternatives": [], "reason": "closure concluded PASS", "candidates": []}
         parts = ["triage", "reopen", "--id", finding["id"]]
         if finding.get("reopens", 0) + 1 >= REOPEN_ROOT_CUT:
             parts += ["--root-cut", "<一句话>"]
-        return {"state": state, "group": tail, "next": command(ledger, *parts),
+        return {"state": "needs-verify", "groupState": group_state, "group": tail, "next": command(ledger, *parts),
                 "alternatives": [], "reason": f"closure concluded {verdict}", "candidates": []}
     if impl:
         finding = impl[0]
         return {
-            "state": state, "group": tail, "next": None,
+            "state": "needs-verify", "groupState": group_state, "group": tail, "next": None,
             "alternatives": [
                 command(ledger, "triage", "verify", "--id", finding["id"]),
                 command(ledger, "triage", "reopen", "--id", finding["id"]),
@@ -484,7 +529,7 @@ def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: 
     if open_gaps:
         finding = open_gaps[0]
         return {
-            "state": state, "group": tail, "next": _fixed_command(ledger, finding),
+            "state": "plan-fixing", "groupState": group_state, "group": tail, "next": _fixed_command(ledger, finding),
             "alternatives": [command(ledger, "triage", "downgrade", "--id", finding["id"], "--reason", "<原因>")],
             "reason": "a plan gap is still open", "candidates": [],
         }
@@ -492,15 +537,16 @@ def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: 
     # 6. a fixed plan-gap, or plan-open with no code round
     fixed_gaps = [f for f in findings
                   if f.get("group") == tail and f["status"] == "fixed" and f["source"] == "plan-gap"]
-    if fixed_gaps or (state == "plan-open" and status["codeRounds"] == 0):
+    if fixed_gaps or (group_state == "plan-open" and status["codeRounds"] == 0):
         tracks = default_tracks("plan", rounds)[0]
-        return {"state": state, "group": tail, "next": _open_command(ledger, "plan", tracks),
+        return {"state": "plan-recheck", "groupState": group_state, "group": tail,
+                "next": _open_command(ledger, "plan", tracks),
                 "alternatives": [], "reason": "the plan must pass before code", "candidates": []}
 
     # 7. code round cap reached
     if status["capReached"]:
         tracks = default_tracks("initial", rounds)[0]
-        return {"state": state, "group": tail,
+        return {"state": "capped", "groupState": group_state, "group": tail,
                 "next": _open_command(ledger, "initial", tracks, group=_fresh_group(rounds, tail), succeeds=tail),
                 "alternatives": [], "reason": "code round cap reached", "candidates": []}
 
@@ -516,24 +562,24 @@ def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: 
             command(ledger, "triage", "downgrade", "--id", finding["id"], "--reason", "<原因>"),
             command(ledger, "triage", "add", "--summary", "<summary>", "--severity", "<P?>"),
         ]
-        return {"state": state, "group": tail, "next": _fixed_command(ledger, finding),
+        return {"state": "fixing", "groupState": group_state, "group": tail, "next": _fixed_command(ledger, finding),
                 "alternatives": alternatives, "reason": "an accepted finding is open", "candidates": []}
 
     # 9. a fixed finding without a later closed round
     if fixed:
-        return {"state": state, "group": tail,
+        return {"state": "needs-closure", "groupState": group_state, "group": tail,
                 "next": _open_command(ledger, "finding-closure", ["Closure"]),
                 "alternatives": [], "reason": "verify the fixed finding in a closure round", "candidates": []}
 
     # 10. plan passed, no code round yet
-    if state == "plan-pass":
-        return {"state": state, "group": tail,
+    if group_state == "plan-pass":
+        return {"state": "plan-pass", "groupState": group_state, "group": tail,
                 "next": _open_command(ledger, "initial", default_tracks("initial", rounds)[0]),
                 "alternatives": [], "reason": "the plan passed; review the code", "candidates": []}
 
     # 11. complete but not converged
     if status["complete"] and not status["converged"]:
-        return {"state": state, "group": tail,
+        return {"state": "complete", "groupState": group_state, "group": tail,
                 "next": _open_command(ledger, "initial", default_tracks("initial", rounds)[0],
                                       group=_fresh_group(rounds, tail), succeeds=tail),
                 "alternatives": [], "reason": "a fresh group must confirm convergence", "candidates": []}
@@ -544,15 +590,15 @@ def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: 
         if blocked:
             return blocked
         if exported(ledger, tail, rounds):
-            return {"state": state, "group": tail, "next": None, "alternatives": [],
+            return {"state": "exported", "groupState": group_state, "group": tail, "next": None, "alternatives": [],
                     "reason": "review evidence already exported", "candidates": []}
-        return {"state": state, "group": tail,
+        return {"state": "converged", "groupState": group_state, "group": tail,
                 "next": command(ledger, "export", "--apply"),
                 "alternatives": [command(ledger, "export")],
                 "reason": "converged; export review evidence", "candidates": []}
 
     # The group raised design findings; another fresh group confirms.
-    return {"state": state, "group": tail,
+    return {"state": "complete", "groupState": group_state, "group": tail,
             "next": _open_command(ledger, "initial", default_tracks("initial", rounds)[0],
                                   group=_fresh_group(rounds, tail), succeeds=tail),
             "alternatives": [], "reason": "the group has not converged", "candidates": []}
@@ -682,8 +728,8 @@ def export_blockers(ledger: Path, rounds: list[dict], findings: list[dict], fact
                                        str(round_["round"]), "--summary", "<summary>", "--severity", "<P?>")
             )
             return {
-                "state": group_status_data(rounds, findings, tail)["state"], "group": tail,
-                "next": next_step,
+                "state": "needs-triage", "groupState": group_status_data(rounds, findings, tail)["state"],
+                "group": tail, "next": next_step,
                 "alternatives": [command(ledger, "triage", "done", "--group", group, "--round",
                                          str(round_["round"]), "--reason", "<原因>")],
                 "reason": f"round {round_['round']} of {group} failed without a triage record",
@@ -1267,7 +1313,9 @@ def status(args: argparse.Namespace) -> int:
     if not all_rounds(ledger):
         return emit(payload(ledger))
     group = require_latest_group(ledger, args.group)
-    return emit(payload(ledger, **group_status(ledger, group)))
+    summary = group_status(ledger, group)
+    summary["groupState"] = summary.pop("state")
+    return emit(payload(ledger, **summary))
 
 
 def build_parser() -> argparse.ArgumentParser:
