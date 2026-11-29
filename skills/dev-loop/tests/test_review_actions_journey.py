@@ -70,6 +70,13 @@ class ReviewActionsJourneyTest(unittest.TestCase):
         _git(self.repo, "add", "implementation.py")
         _git(self.repo, "commit", "-m", "implement both tickets")
         self.head = _git(self.repo, "rev-parse", "HEAD")
+        self.review_home = Path(self.temp.name) / "review-home"
+        previous_home = os.environ.get("IMPL_PACKAGE_REVIEW_HOME")
+        os.environ["IMPL_PACKAGE_REVIEW_HOME"] = str(self.review_home)
+        self.addCleanup(
+            lambda: os.environ.__setitem__("IMPL_PACKAGE_REVIEW_HOME", previous_home)
+            if previous_home is not None else os.environ.pop("IMPL_PACKAGE_REVIEW_HOME", None)
+        )
         self._append_ticket_return("T03", "return-T03", "dispatch-T03")
         self._append_ticket_return("T02", "return-T02", "dispatch-T02")
 
@@ -122,8 +129,17 @@ class ReviewActionsJourneyTest(unittest.TestCase):
             self.package.relative_to(self.repo).as_posix() + "/plan.md", "--slug", slug,
             "--mode", "Loop", "--round-cap", "3", "--timestamp", "2611291200", cwd=self.repo,
         ).stdout)
-        ledger = created["ledgerRelativePath"]
+        ledger = created["ledgerPath"]
         return ledger, str(Path(ledger).with_suffix(".rounds.json").as_posix())
+
+    def _report(self, ledger: str, track: str, verdict: str = "PASS") -> str:
+        path = Path(ledger).parent / "reports" / f"{track}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            f"verdict: {verdict}\nreviewed-head: {self.head}\nreview-run: {Path(ledger).stem}\nreview-track: Track {track}\n",
+            encoding="utf-8",
+        )
+        return str(path)
 
     def _status(self) -> tuple[dict, str]:
         result = _run(DEV_LOOP, "status", "--package", str(self.package), "--json", cwd=self.repo)
@@ -178,7 +194,7 @@ class ReviewActionsJourneyTest(unittest.TestCase):
         self._append_reviewer_dispatch("return-T03", "review-dispatch-T03-A", "reviewer-A")
         for track in ("A", "C"):
             _run(REVIEW_ROUNDS, "record", *common, "--group", "g1", "--track", track,
-                 "--verdict", "PASS", "--report", f"reports/{track}.md", cwd=self.repo)
+                 "--verdict", "PASS", "--report", self._report(ledger, track), cwd=self.repo)
 
         partial, _ = self._status()
         t03_action = self._actions_for_return(partial, "return-T03")[0]
@@ -191,7 +207,7 @@ class ReviewActionsJourneyTest(unittest.TestCase):
         self.assertEqual(rerun["next_step"], partial["next_step"])
 
         _run(REVIEW_ROUNDS, "record", *common, "--group", "g1", "--track", "D",
-             "--verdict", "INCOMPLETE", "--report", "reports/D.md", cwd=self.repo)
+             "--verdict", "INCOMPLETE", "--report", self._report(ledger, "D", "INCOMPLETE"), cwd=self.repo)
         _run(REVIEW_ROUNDS, "close", *common, "--group", "g1", cwd=self.repo)
         closed, _ = self._status()
         triage = self._actions_for_return(closed, "return-T03")[0]
@@ -219,7 +235,7 @@ class ReviewActionsJourneyTest(unittest.TestCase):
         self._append_reviewer_dispatch("return-T03", "review-dispatch-T03-A", "reviewer-A")
         for track in ("A", "C"):
             _run(REVIEW_ROUNDS, "record", *common, "--group", "g1", "--track", track,
-                 "--verdict", "PASS", "--report", f"reports/{track}.md", cwd=self.repo)
+                 "--verdict", "PASS", "--report", self._report(ledger, track), cwd=self.repo)
         _run(REVIEW_ROUNDS, "close", *common, "--group", "g1", cwd=self.repo)
 
         status, _ = self._status()

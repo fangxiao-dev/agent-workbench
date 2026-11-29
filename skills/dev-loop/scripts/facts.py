@@ -170,11 +170,28 @@ def read_situation(package: str | Path) -> tuple[dict | None, str | None]:
             sys.path.remove(scripts)
 
 
+def _review_directories(package: Path) -> list[Path]:
+    """Legacy package-local review dir plus the derived external dir for the current Attempt."""
+    directories = []
+    state, _, _ = read_package_state(package)
+    attempt = (state.get("attempt") or {}).get("id") if isinstance(state, dict) else None
+    if isinstance(attempt, str) and attempt not in {"", ".", ".."} and Path(attempt).name == attempt:
+        directories.append(package / "execution" / attempt / "reviews")
+    try:
+        directories.append(_review_rounds_module(package).package_review_directory(package)[2])
+    except (OSError, ValueError, RuntimeError, ImportError):
+        pass
+    return directories
+
+
 def _round_files(package: Path) -> list[Path]:
     if not package.is_dir():
         return []
-    return sorted(path for path in package.rglob("*.rounds.json")
-                  if ".git" not in path.parts and not path.is_symlink())
+    legacy = [path for path in package.rglob("*.rounds.json")
+              if ".git" not in path.parts and not path.is_symlink()]
+    external = [path for directory in _review_directories(package) if directory.is_dir()
+                for path in directory.glob("*.rounds.json") if not path.is_symlink()]
+    return sorted(set(legacy + external))
 
 
 def _package_engine_module():

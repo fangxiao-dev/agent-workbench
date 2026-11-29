@@ -15,8 +15,8 @@ derives the group state (plan-open, plan-pass, code-open, code-closed, converged
 Round counts are only a backstop: plan rounds warn from PLAN_WARN_ROUND on (counted
 since the last passed plan round), code rounds stop at CODE_ROUND_CAP and need a fresh
 group id (`open --succeeds <group>`, which takes over the unresolved findings). Group
-state is counted across every ledger in the same directory (the package's
-execution/<attempt>/reviews/, or the do-review temp folder without --package), so a new
+state is counted across every ledger in the same directory (the package-external review
+directory, a legacy execution/<attempt>/reviews/, or the do-review temp folder), so a new
 ledger for a new head does not restart the count.
 """
 
@@ -30,7 +30,16 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from review_ledger import validate_ledger_path  # noqa: E402
+from review_ledger import (  # noqa: E402
+    ledger_header_value,
+    ledger_package,
+    ledger_tickets,
+    package_review_directory,
+    resolve_review_home_ref,
+    review_home,
+    review_home_ref,
+    validate_ledger_path,
+)
 
 PLAN_WARN_ROUND = 3
 CODE_ROUND_CAP = 5
@@ -357,21 +366,85 @@ def open_round(args: argparse.Namespace) -> int:
     return emit(payload)
 
 
+HEADER_KEYS = ("verdict", "reviewed-head", "review-run", "review-track")
+COMMIT_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+
+
+def resolve_report_path(ledger: Path, value: str) -> Path:
+    external = resolve_review_home_ref(value)
+    if external is not None:
+        return external.resolve()
+    candidate = Path(value)
+    return candidate.resolve() if candidate.is_absolute() else (ledger.parent / candidate).resolve()
+
+
+def read_report_header(report: Path) -> dict[str, str]:
+    if not report.is_file():
+        raise ValueError(f"report does not exist: {report}")
+    lines = report.read_text(encoding="utf-8-sig").splitlines()[:4]
+    header: dict[str, str] = {}
+    for line in lines:
+        key, separator, value = line.partition(":")
+        if not separator:
+            raise ValueError(f"report must start with four header lines: {report}")
+        header[key.strip()] = value.strip()
+    if tuple(header) != HEADER_KEYS:
+        raise ValueError(f"report must start with exactly {', '.join(HEADER_KEYS)}: {report}")
+    if header["verdict"] not in VERDICTS:
+        raise ValueError(f"report verdict must be one of {', '.join(VERDICTS)}: {header['verdict']!r}")
+    if COMMIT_SHA.fullmatch(header["reviewed-head"]) is None:
+        raise ValueError(f"report reviewed-head must be a full commit SHA: {header['reviewed-head']!r}")
+    if not header["review-run"]:
+        raise ValueError("report review-run must be non-empty")
+    if not header["review-track"]:
+        raise ValueError("report review-track must be non-empty")
+    return header
+
+
+def artifact_reference(ledger: Path, path: Path) -> str:
+    resolved = path.resolve()
+    if resolved.is_relative_to(review_home()):
+        return review_home_ref(resolved)
+    package = ledger_package(ledger)
+    if package is not None and resolved.is_relative_to(package):
+        return resolved.relative_to(package).as_posix()
+    return str(resolved)
+
+
 def record(args: argparse.Namespace) -> int:
-    path = state_path(validate_ledger_path(args.ledger, args.package))
+    ledger = validate_ledger_path(args.ledger, args.package)
+    path = state_path(ledger)
     state = load(path)
     round_ = current_open(state, args.group)
-    track = round_["tracks"].get(args.track)
+    report = resolve_report_path(ledger, args.report)
+    header = read_report_header(report)
+    report_track = header["review-track"]
+
+    def short(label: str) -> str:
+        return label[len("Track "):] if label.startswith("Track ") else label
+
+    if args.track and short(args.track) != short(report_track):
+        raise ValueError(f"--track {args.track!r} disagrees with the report header ({report_track!r})")
+    label = report_track if report_track in round_["tracks"] else short(report_track)
+    track = round_["tracks"].get(label)
     if track is None:
-        raise ValueError(f"track {args.track!r} is not registered for round {round_['round']}: {', '.join(round_['tracks'])}")
+        raise ValueError(f"track {report_track!r} is not registered for round {round_['round']}: {', '.join(round_['tracks'])}")
     if track["verdict"] is not None:
-        raise ValueError(f"track {args.track!r} already returned in round {round_['round']}")
-    if not args.report.strip():
-        raise ValueError("--report must name the track's report artifact")
-    track["verdict"], track["report"] = args.verdict, args.report
+        raise ValueError(f"track {report_track!r} already returned in round {round_['round']}")
+    if args.verdict and args.verdict != header["verdict"]:
+        raise ValueError(f"--verdict {args.verdict!r} disagrees with the report header ({header['verdict']!r})")
+    track.update(
+        verdict=header["verdict"],
+        report=artifact_reference(ledger, report),
+        reviewedHead=header["reviewed-head"],
+        reviewRun=header["review-run"],
+    )
     save(path, state)
     pending = [label for label, t in round_["tracks"].items() if t["verdict"] is None]
-    return emit({"round": round_["round"], "track": args.track, "verdict": args.verdict, "pending": pending})
+    payload = {"round": round_["round"], "track": report_track, "verdict": header["verdict"], "pending": pending}
+    if not pending:
+        payload["closed"] = close_round(ledger, state, round_)
+    return emit(payload)
 
 
 def verify_plan_gaps(ledger: Path, round_: dict) -> list[str]:
@@ -394,22 +467,88 @@ def verify_plan_gaps(ledger: Path, round_: dict) -> list[str]:
     return verified
 
 
-def close(args: argparse.Namespace) -> int:
-    ledger = validate_ledger_path(args.ledger, args.package)
-    path = state_path(ledger)
-    state = load(path)
-    round_ = current_open(state, args.group)
-    missing = [label for label, t in round_["tracks"].items() if t["verdict"] is None]
-    if missing:
-        raise ValueError(f"round {round_['round']} cannot close; missing tracks: {', '.join(missing)}")
+def close_round(ledger: Path, state: dict, round_: dict) -> dict:
     round_["closed"] = True
     round_["closeSeq"] = next_seq(ledger)
-    save(path, state)
+    save(state_path(ledger), state)
     verified = verify_plan_gaps(ledger, round_) if round_["phase"] == "plan" and overall(round_["tracks"]) == "PASS" else []
     result = summary(state, round_, ledger)
     if verified:
         result["verifiedPlanGaps"] = verified
-    return emit(result)
+    return result
+
+
+def close(args: argparse.Namespace) -> int:
+    ledger = validate_ledger_path(args.ledger, args.package)
+    path = state_path(ledger)
+    state = load(path)
+    if not state["rounds"]:
+        raise ValueError("no rounds recorded")
+    if state["rounds"][-1]["closed"]:
+        # `record` closes the round as soon as its last track returns; an explicit close stays idempotent.
+        latest = state["rounds"][-1]
+        if args.group is not None and latest["group"] != args.group:
+            raise ValueError(f"the last closed round belongs to group {latest['group']}, not {args.group}")
+        return emit(summary(state, latest, ledger))
+    round_ = current_open(state, args.group)
+    missing = [label for label, t in round_["tracks"].items() if t["verdict"] is None]
+    if missing:
+        raise ValueError(f"round {round_['round']} cannot close; missing tracks: {', '.join(missing)}")
+    return emit(close_round(ledger, state, round_))
+
+
+def latest_group(ledger: Path) -> str:
+    groups = [
+        (round_.get("openSeq", 0), round_["group"])
+        for _, state in sibling_states(ledger)
+        for round_ in state["rounds"]
+    ]
+    if not groups:
+        raise ValueError("no rounds recorded")
+    return max(groups)[1]
+
+
+def reviewed_head(ledger: Path, rounds: list[dict]) -> str:
+    heads = {
+        track["reviewedHead"]
+        for round_ in rounds
+        for track in round_["tracks"].values()
+        if isinstance(track.get("reviewedHead"), str)
+    }
+    if len(heads) == 1:
+        return heads.pop()
+    value = ledger_header_value(ledger, "Resolved head SHA")
+    if value and COMMIT_SHA.fullmatch(value):
+        return value
+    raise ValueError("cannot derive the reviewed head; record reports with a reviewed-head header")
+
+
+def evidence_record(ledger: Path, group: str, tickets: list[str], environment: str) -> list[dict]:
+    rounds = ordered_rounds(ledger, group)
+    if not rounds:
+        raise ValueError(f"group {group} has no rounds")
+    if any(not round_["closed"] for round_ in rounds):
+        raise ValueError(f"group {group} has an open round; close it before exporting evidence")
+    code_rounds = [round_ for round_ in rounds if round_["phase"] != "plan"]
+    if not code_rounds:
+        raise ValueError(f"group {group} has no closed code round")
+    latest = code_rounds[-1]
+    pending = [finding["id"] for _, _, finding in group_findings(ledger, group) if blocking(finding)]
+    conclusion = "supporting" if overall(latest["tracks"]) == "PASS" and not pending else "inconclusive"
+    revision = reviewed_head(ledger, rounds)
+    source = ledger.parent / latest.get("ledger", ledger.name)
+    artifact = artifact_reference(ledger, source)
+    return [
+        {
+            "kind": "review",
+            "ticket": ticket,
+            "environment": environment,
+            "revision": revision,
+            "artifact": artifact,
+            "conclusion": conclusion,
+        }
+        for ticket in tickets
+    ]
 
 
 def export(args: argparse.Namespace) -> int:
@@ -418,6 +557,13 @@ def export(args: argparse.Namespace) -> int:
     state = load(path)
     if not state["rounds"]:
         raise ValueError("no rounds recorded")
+    if args.evidence:
+        tickets = args.ticket or ledger_tickets(ledger)
+        if not tickets:
+            raise ValueError("ledger has no registered tickets; add --ticket to `create` or pass --ticket here")
+        group = args.group or latest_group(ledger)
+        records = evidence_record(ledger, group, tickets, args.environment)
+        return emit(records[0] if len(records) == 1 else records)
     wanted = state["rounds"][-1]["round"] if args.round is None else args.round
     round_ = next((r for r in state["rounds"] if r["round"] == wanted), None)
     if round_ is None:
@@ -550,9 +696,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = common(sub.add_parser("record", help="record one track's return in the open round"))
     p.add_argument("--group", help="optional: must be the open round's group")
-    p.add_argument("--track", required=True)
-    p.add_argument("--verdict", required=True, choices=VERDICTS)
-    p.add_argument("--report", required=True, help="the track's report artifact path")
+    p.add_argument("--track", help="optional: read from the report header and, if passed, must agree with it")
+    p.add_argument("--verdict", choices=VERDICTS, help="optional: read from the report header and, if passed, must agree with it")
+    p.add_argument("--report", required=True, help="the track's report artifact path (absolute, relative to the ledger, or review-home:<relative>)")
     p.set_defaults(handler=record)
 
     p = common(sub.add_parser("close", help="close the open round; refuses while any track is missing"))
@@ -579,8 +725,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--group", required=True)
     p.set_defaults(handler=status)
 
-    p = common(sub.add_parser("export", help="print a closed round's summary and reports to triage"))
+    p = common(sub.add_parser("export", help="print a closed round's summary, or review evidence for `evidence add`"))
     p.add_argument("--round", type=int)
+    p.add_argument("--evidence", action="store_true", help="emit review evidence record(s) from the group's closed code round")
+    p.add_argument("--group", help="default: the latest group in this review directory")
+    p.add_argument("--ticket", action="append", help="default: Tickets recorded in the ledger header")
+    p.add_argument("--environment", default="local")
     p.set_defaults(handler=export)
     return parser
 

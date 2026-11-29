@@ -100,7 +100,7 @@ def _v36_ticket_satisfy_gaps(package: Path, state: dict[str, Any], summary: dict
             _v36_record_valid(package, record, revision, attempt_active=not lifecycle.frozen)
             for record in records
         ):
-            template = json.dumps({"kind": "review", "ticket": identifier, "environment": "<env>", "revision": revision, "artifact": "execution/<attempt>/reviews/<file>", "conclusion": "supporting"}, ensure_ascii=False)
+            template = json.dumps({"kind": "review", "ticket": identifier, "environment": "<env>", "revision": revision, "artifact": "review-home:<review-file>", "conclusion": "supporting"}, ensure_ascii=False)
             gaps.append(f"Ticket {identifier} 缺少有效的 supporting review（需无未关闭 blocker）；补登：echo '{template}' | impl_package_state.py --package <package> evidence add")
     return gaps
 

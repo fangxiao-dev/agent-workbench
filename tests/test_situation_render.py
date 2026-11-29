@@ -803,6 +803,22 @@ def test_terminal_coverage_requires_distinct_track_reports():
     assert situation._when_attempt_terminal_coverage_complete(_coverage_context([row], reports=reports)).value is False
 
 
+def test_terminal_coverage_accepts_review_home_artifacts_without_local_files():
+    row, _reports = _terminal_summary()
+    for result in row["value"]["results"]:
+        result["artifact"] = f"review-home:repo-hash/pkg-hash/initial/{result['track']}.md"
+    assert situation._when_attempt_terminal_coverage_complete(_coverage_context([row])).value is True
+
+    row["value"]["results"][0]["artifact"] = "review-home:../escape.md"
+    assert situation._when_attempt_terminal_coverage_complete(_coverage_context([row])).value is False
+
+    row, _reports = _terminal_summary(old_tracks=("Track C",))
+    for result in row["value"]["results"]:
+        result["artifact"] = f"review-home:repo-hash/pkg-hash/initial/{result['track']}.md"
+    row["value"]["results"][1]["reuseEvidence"] = "review-home:repo-hash/pkg-hash/initial/reuse.md"
+    assert situation._when_attempt_terminal_coverage_complete(_coverage_context([row])).value is True
+
+
 def test_terminal_coverage_rejects_uncertain_duplicate_or_malformed_results():
     for value in ("UNCERTAIN", "FAIL"):
         row, reports = _terminal_summary()

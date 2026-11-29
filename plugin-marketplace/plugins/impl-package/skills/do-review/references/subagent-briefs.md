@@ -27,7 +27,7 @@ Review target:
 - User policy:
 - User review-depth preference:
 - Safety applicability / evidence / coverage:
-- Canonical ledger artifact (read-only, package-relative for Impl-Package):
+- Canonical ledger artifact (read-only, in the Impl-Package review directory outside the package):
 - Review report artifact (this leaf's exclusive writable detail file):
 
 Known findings ledger:

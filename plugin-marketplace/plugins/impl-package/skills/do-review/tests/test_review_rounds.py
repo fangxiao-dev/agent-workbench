@@ -26,7 +26,11 @@ class ReviewRoundsTests(unittest.TestCase):
         self.module = load_module()
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        patcher = mock.patch.dict(os.environ, {"TEMP": tmp.name, "TMP": tmp.name})
+        self.review_home = Path(tmp.name).resolve() / "review-home"
+        patcher = mock.patch.dict(
+            os.environ,
+            {"TEMP": tmp.name, "TMP": tmp.name, "IMPL_PACKAGE_REVIEW_HOME": str(self.review_home)},
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
         directory = Path(tmp.name).resolve() / "do-review"
@@ -46,8 +50,17 @@ class ReviewRoundsTests(unittest.TestCase):
             args += ["--track", track]
         return self.run_cli(*args)
 
-    def record(self, track: str, verdict: str = "PASS"):
-        return self.run_cli("record", "--track", track, "--verdict", verdict, "--report", f"{track}.md")
+    def write_report(self, track: str, verdict: str = "PASS", head: str = "a" * 40, run: str | None = None) -> Path:
+        path = self.ledger.parent / f"{track.replace(' ', '-')}.md"
+        path.write_text(
+            f"verdict: {verdict}\nreviewed-head: {head}\nreview-run: {run or self.ledger.stem}\nreview-track: {track}\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def record(self, track: str, verdict: str = "PASS", head: str = "a" * 40):
+        return self.run_cli("record", "--track", track, "--verdict", verdict,
+                            "--report", str(self.write_report(track, verdict, head)))
 
     def test_close_refuses_until_every_track_returned_and_names_the_missing_ones(self) -> None:
         self.assertEqual(self.open()[0], 0)
@@ -63,11 +76,10 @@ class ReviewRoundsTests(unittest.TestCase):
     def test_export_only_after_close_and_lists_reports_to_triage(self) -> None:
         self.open("g1", "Track A", "Track C=magpie-sol-high")
         self.record("Track A", "FAIL")
-        self.record("Track C")
         code, _, err = self.run_cli("export")
         self.assertEqual(code, 2)
         self.assertIn("not closed", err)
-        self.run_cli("close")
+        self.record("Track C")
         code, result, _ = self.run_cli("export")
         self.assertEqual((code, result["overall"], result["needsTriage"]), (0, "FAIL", ["Track A"]))
         self.assertEqual(result["tracks"][1]["leaf"], "magpie-sol-high")
@@ -133,6 +145,10 @@ class ReviewRoundsTests(unittest.TestCase):
                     argv = ["open", "--package", str(package), "--ledger", str(ledger), "--group", "g1", "--phase", "terminal-final", "--track", "Track A"]
                     codes.append(self.module.main(argv))
                     if codes[-1] == 0:
+                        (ledger.parent / "a.md").write_text(
+                            "verdict: PASS\nreviewed-head: " + "a" * 40 + "\nreview-run: " + ledger.stem + "\nreview-track: Track A\n",
+                            encoding="utf-8",
+                        )
                         self.module.main(["record", "--package", str(package), "--ledger", str(ledger), "--track", "Track A", "--verdict", "PASS", "--report", "a.md"])
                         self.module.main(["close", "--package", str(package), "--ledger", str(ledger)])
             self.assertEqual(codes, [0, 0, 0, 0, 0, 2])
@@ -373,10 +389,11 @@ class ReviewRoundsTests(unittest.TestCase):
 
     def test_record_and_close_accept_a_matching_group_and_reject_another(self) -> None:
         self.open("g1", "Track A")
-        code, _, err = self.run_cli("record", "--group", "g2", "--track", "Track A", "--verdict", "PASS", "--report", "a.md")
+        report = str(self.write_report("Track A"))
+        code, _, err = self.run_cli("record", "--group", "g2", "--track", "Track A", "--verdict", "PASS", "--report", report)
         self.assertEqual(code, 2)
         self.assertIn("g1", err)
-        self.assertEqual(self.run_cli("record", "--group", "g1", "--track", "Track A", "--verdict", "PASS", "--report", "a.md")[0], 0)
+        self.assertEqual(self.run_cli("record", "--group", "g1", "--track", "Track A", "--verdict", "PASS", "--report", report)[0], 0)
         code, _, err = self.run_cli("close", "--group", "g2")
         self.assertEqual(code, 2)
         self.assertIn("g1", err)
@@ -448,6 +465,63 @@ class ReviewRoundsTests(unittest.TestCase):
         self.record("Track A")
         self.assertEqual(self.run_cli("close")[0], 0)
         self.assertTrue(self.run_cli("status", "--group", "g1")[1]["complete"])
+
+
+    def test_record_reads_the_report_header_and_rejects_disagreement(self) -> None:
+        self.open("g1", "Track A")
+        report = self.write_report("Track A", "PASS", "b" * 40)
+        code, recorded, err = self.run_cli("record", "--report", str(report))
+        self.assertEqual(code, 0, err)
+        self.assertEqual((recorded["track"], recorded["verdict"]), ("Track A", "PASS"))
+        self.assertIn("closed", recorded)
+        state = json.loads(self.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
+        track = state["rounds"][0]["tracks"]["Track A"]
+        self.assertEqual(track["reviewedHead"], "b" * 40)
+        self.assertEqual(track["reviewRun"], self.ledger.stem)
+        self.assertTrue(Path(track["report"]).is_file() or track["report"].startswith(("review-home:", "/")))
+
+        self.open("g1", "Track C")
+        mismatch = self.write_report("Track C", "PASS", "c" * 40)
+        code, _, err = self.run_cli("record", "--track", "Track A", "--report", str(mismatch))
+        self.assertEqual(code, 2)
+        self.assertIn("disagrees with the report header", err)
+        code, _, err = self.run_cli("record", "--verdict", "FAIL", "--report", str(mismatch))
+        self.assertEqual(code, 2)
+        self.assertIn("disagrees with the report header", err)
+
+    def test_export_evidence_defaults_to_latest_group_and_ledger_tickets(self) -> None:
+        self.ledger.write_text(
+            "# do-review canonical ledger\n\n- Tickets: `T01, T02`\n- Resolved head SHA: `" + "d" * 40 + "`\n",
+            encoding="utf-8",
+        )
+        self.open("g1", "Track A")
+        report = self.write_report("Track A", "PASS", "d" * 40)
+        self.assertEqual(self.run_cli("record", "--report", str(report))[0], 0)
+        code, records, err = self.run_cli("export", "--evidence")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([record["ticket"] for record in records], ["T01", "T02"])
+        self.assertEqual({record["revision"] for record in records}, {"d" * 40})
+        self.assertEqual({record["environment"] for record in records}, {"local"})
+        self.assertEqual({record["conclusion"] for record in records}, {"supporting"})
+        self.assertTrue(all(record["artifact"].endswith(self.ledger.name) for record in records))
+
+    def test_export_evidence_names_what_is_missing(self) -> None:
+        self.open("g1", "Track A")
+        code, _, err = self.run_cli("export", "--evidence")
+        self.assertEqual(code, 2)
+        self.assertIn("--ticket", err)
+        self.ledger.write_text(
+            "# do-review canonical ledger\n\n- Tickets: `T01`\n",
+            encoding="utf-8",
+        )
+        code, _, err = self.run_cli("export", "--evidence")
+        self.assertEqual(code, 2)
+        self.assertIn("open round", err)
+        report = self.write_report("Track A")
+        self.assertEqual(self.run_cli("record", "--report", str(report))[0], 0)
+        code, records, err = self.run_cli("export", "--evidence")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(records["ticket"], "T01")
 
 
 if __name__ == "__main__":

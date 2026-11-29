@@ -12,11 +12,12 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 LEDGER_NAME = re.compile(r"^\d{10}-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{7}\.md$")
 ATTEMPT_ID = re.compile(r"(?:initial|[A-Za-z0-9][A-Za-z0-9_-]{0,79})")
+REVIEW_HOME_PREFIX = "review-home:"
 
 
 class ReviewRunError(ValueError):
@@ -27,7 +28,69 @@ def ledger_directory() -> Path:
     return Path(os.environ.get("TEMP") or os.environ.get("TMP") or tempfile.gettempdir()).resolve() / "do-review"
 
 
-def package_review_directory(package: Path) -> tuple[Path, str, Path]:
+def review_home() -> Path:
+    """Root for review artifacts outside the package. Every worktree of one repo resolves to one subdirectory."""
+    override = os.environ.get("IMPL_PACKAGE_REVIEW_HOME")
+    if override:
+        candidate = Path(override).expanduser()
+        if candidate.is_absolute():
+            return candidate.resolve()
+        # Relative overrides would make the directory depend on the caller's cwd.
+    if sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA")
+        base = Path(local) if local else Path.home() / "AppData" / "Local"
+        return (base / "impl-package" / "reviews").resolve()
+    if sys.platform == "darwin":
+        return (Path.home() / "Library" / "Application Support" / "impl-package" / "reviews").resolve()
+    xdg = os.environ.get("XDG_STATE_HOME")
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".local" / "state"
+    return (base / "impl-package" / "reviews").resolve()
+
+
+def review_home_ref(path: Path) -> str:
+    """`review-home:<relative>` keeps state and trail free of machine-specific absolute paths."""
+    resolved = path.resolve()
+    try:
+        relative = resolved.relative_to(review_home().resolve())
+    except ValueError as error:
+        raise ReviewRunError(f"path is outside the review home: {resolved}") from error
+    return REVIEW_HOME_PREFIX + relative.as_posix()
+
+
+def resolve_review_home_ref(value: str) -> Path | None:
+    prefix, separator, relative = value.partition(":")
+    if prefix != "review-home" or not separator:
+        return None
+    posix = PurePosixPath(relative.replace("\\", "/"))
+    if posix.is_absolute() or ".." in posix.parts or not posix.parts:
+        raise ReviewRunError(f"review-home path must be relative without '..': {value!r}")
+    return review_home() / Path(*posix.parts)
+
+
+def review_home_relative(value: str) -> PurePosixPath | None:
+    """Syntax-only validation shared with the package engine; the file need not exist here."""
+    prefix, separator, relative = value.partition(":")
+    if prefix != "review-home" or not separator:
+        return None
+    posix = PurePosixPath(relative.replace("\\", "/"))
+    if posix.is_absolute() or ".." in posix.parts or not posix.parts:
+        return None
+    return posix
+
+
+def _git_common_dir(repo: Path) -> Path:
+    common = Path(git_output(repo, "rev-parse", "--git-common-dir"))
+    return (common if common.is_absolute() else repo / common).resolve()
+
+
+def _repo_identity(repo: Path) -> tuple[str, str]:
+    """(main repo directory name, hash prefix): identical for every worktree of one repository."""
+    common = _git_common_dir(repo)
+    name = common.parent.name if common.name == ".git" else common.name
+    return name, hashlib.sha256(str(common).encode("utf-8")).hexdigest()[:8]
+
+
+def package_attempt_id(package: Path) -> tuple[Path, str]:
     root = package.resolve()
     if not root.is_dir():
         raise ReviewRunError(f"package path is not a directory: {root}")
@@ -45,10 +108,39 @@ def package_review_directory(package: Path) -> tuple[Path, str, Path]:
     attempt_id = attempt.get("id") if isinstance(attempt, dict) else None
     if not isinstance(attempt_id, str) or ATTEMPT_ID.fullmatch(attempt_id) is None:
         raise ReviewRunError("package state must contain a valid current attempt id")
-    directory = root / "execution" / attempt_id / "reviews"
-    if directory.resolve() != directory:
-        raise ReviewRunError("package review directory must not traverse symlinks")
+    return root, attempt_id
+
+
+def package_review_directory(package: Path) -> tuple[Path, str, Path]:
+    root, attempt_id = package_attempt_id(package)
+    repo = resolve_repo_root(root)
+    repo_name, repo_hash = _repo_identity(repo)
+    relative = root.relative_to(repo).as_posix()
+    package_hash = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:8]
+    directory = review_home() / f"{repo_name}-{repo_hash}" / f"{package_hash}-{root.name}" / attempt_id
+    if not directory.resolve().is_relative_to(review_home().resolve()):
+        raise ReviewRunError("package review directory escapes review home")
     return root, attempt_id, directory
+
+
+def ledger_header_value(path: Path, field: str) -> str | None:
+    match = re.search(rf"^- {re.escape(field)}: `(.*)`[ \t]*$", path.read_text(encoding="utf-8-sig"), re.MULTILINE)
+    return match.group(1).strip() if match else None
+
+
+def ledger_package(path: Path) -> Path | None:
+    value = ledger_header_value(path, "Package")
+    if value:
+        return Path(value).expanduser().resolve()
+    # Legacy package-local ledgers identify their package by position.
+    if len(path.parents) > 3 and path.parent.name == "reviews" and path.parents[2].name == "execution":
+        return path.parents[3]
+    return None
+
+
+def ledger_tickets(path: Path) -> list[str]:
+    value = ledger_header_value(path, "Tickets") or ""
+    return [ticket.strip() for ticket in value.split(",") if ticket.strip()]
 
 
 def slugify(value: str) -> str:
@@ -58,11 +150,26 @@ def slugify(value: str) -> str:
     return slug
 
 
+def _ledger_candidate(value: str) -> Path:
+    external = resolve_review_home_ref(value)
+    return (external or Path(value)).resolve()
+
+
 def validate_ledger_path(value: str, package: Path | None = None) -> Path:
-    candidate = Path(value)
     if package is None:
-        path = candidate.resolve()
-        # a package-local ledger (execution/<attempt>/reviews/) identifies its package by itself
+        path = _ledger_candidate(value)
+        if path.is_relative_to(review_home()) and LEDGER_NAME.fullmatch(path.name):
+            owner = ledger_package(path)
+            if owner is None:
+                raise ValueError("external ledger must record `- Package: `<path>``; recreate it or pass --package")
+            try:
+                expected = package_review_directory(owner)[2]
+            except ReviewRunError as error:
+                raise ValueError(f"external ledger package cannot be resolved: {error}") from error
+            if path.parent != expected.resolve():
+                raise ValueError(f"ledger path must be in the current package Attempt's review directory: {expected}")
+            return path
+        # a package-local legacy ledger identifies its package by itself
         if len(path.parents) > 3 and path.parent.name == "reviews" and path.parents[2].name == "execution":
             return validate_ledger_path(str(path), path.parents[3])
         directory = ledger_directory()
@@ -70,19 +177,31 @@ def validate_ledger_path(value: str, package: Path | None = None) -> Path:
             raise ValueError(f"ledger path must be a do-review temp ledger: {directory}\\<YYMMDDHHMM>-<slug>-<shortsha>.md")
         return path
 
-    root, attempt, directory = package_review_directory(package)
-    if candidate.is_absolute():
-        path = candidate.resolve()
+    root, attempt = package_attempt_id(package)
+    legacy = root / "execution" / attempt / "reviews"
+    external_ref = resolve_review_home_ref(value)
+    if external_ref is not None:
+        path = external_ref.resolve()
     else:
-        # A repo-relative path (starting with the package path) is as valid as a package-relative one.
-        from_cwd = candidate.resolve()
-        path = from_cwd if from_cwd.is_relative_to(root) else (root / candidate).resolve()
-    if path.parent != directory or not LEDGER_NAME.fullmatch(path.name):
-        raise ValueError(
-            "ledger path must be in the current package Attempt's "
-            f"execution/{attempt}/reviews/<YYMMDDHHMM>-<slug>-<shortsha>.md"
-        )
-    return path
+        candidate = Path(value)
+        if candidate.is_absolute():
+            path = candidate.resolve()
+        else:
+            # A repo-relative path (starting with the package path) is as valid as a package-relative one.
+            from_cwd = candidate.resolve()
+            path = from_cwd if from_cwd.is_relative_to(root) else (root / candidate).resolve()
+    if legacy.resolve() == legacy and path.parent == legacy.resolve() and LEDGER_NAME.fullmatch(path.name):
+        return path
+    try:
+        directory = package_review_directory(package)[2]
+    except ReviewRunError as error:
+        raise ValueError(f"ledger path must be in the current package Attempt's legacy {legacy} ({error})") from error
+    if path.parent == directory.resolve() and LEDGER_NAME.fullmatch(path.name):
+        return path
+    raise ValueError(
+        "ledger path must be in the current package Attempt's "
+        f"review directory {directory} or legacy {legacy}"
+    )
 
 
 def run_git(repo: Path, *args: str, text: bool = True) -> subprocess.CompletedProcess:
@@ -181,7 +300,7 @@ def source_record(repo: Path, resolved_head: str, value: str) -> dict[str, str]:
 
 
 def prepare_review_run(args: argparse.Namespace) -> dict[str, object]:
-    repo = resolve_repo_root(args.repo_root)
+    repo = resolve_repo_root(args.repo_root or args.package)
     resolved_base = resolve_commit(repo, args.base)
     resolved_head = resolve_commit(repo, args.head)
     diff_range = f"{resolved_base}...{resolved_head}"
@@ -196,6 +315,9 @@ def prepare_review_run(args: argparse.Namespace) -> dict[str, object]:
 
 
 def create(args: argparse.Namespace) -> int:
+    package = args.package.resolve() if args.package else None
+    if args.repo_root is None and package is None:
+        raise ValueError("--repo-root is required without --package")
     review_run = prepare_review_run(args)
     slug = slugify(args.slug)
     resolved_head = str(review_run["resolved_head_sha"])
@@ -203,31 +325,33 @@ def create(args: argparse.Namespace) -> int:
     timestamp = args.timestamp or datetime.now().strftime("%y%m%d%H%M")
     if not re.fullmatch(r"\d{10}", timestamp):
         raise ValueError("timestamp must use YYMMDDHHMM")
-    package = args.package.resolve() if args.package else None
     if package is None:
         directory = ledger_directory()
-        ledger_path_text = None
+        package_line = ""
     else:
         package, _attempt, directory = package_review_directory(package)
-        ledger_path_text = (directory / f"{timestamp}-{slug}-{short_sha}.md").relative_to(package).as_posix()
+        package_line = f"- Package: `{package}`\n"
     path = directory / f"{timestamp}-{slug}-{short_sha}.md"
     if path.exists():
         raise FileExistsError(f"refusing to overwrite existing ledger: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
+    ledger_ref = review_home_ref(path) if package is not None else None
     if package is not None:
         path = validate_ledger_path(str(path), package)
-        ledger_path_text = path.relative_to(package).as_posix()
+        ledger_ref = review_home_ref(path)
+    tickets = ", ".join(args.ticket or [])
     contract_sources = json.dumps(review_run["contract_sources"], ensure_ascii=False, indent=2)
     content = f"""# do-review canonical ledger
 
-- Ledger path: `{ledger_path_text or path}`
+- Ledger path: `{ledger_ref or path}`
+{package_line}- Tickets: `{tickets}`
 - Review slug: `{slug}`
 - Created at (local): `{datetime.now().astimezone().isoformat(timespec='seconds')}`
 - Resolved base SHA: `{review_run['resolved_base_sha']}`
 - Resolved head SHA: `{resolved_head}`
 - Diff range: `{review_run['diff_range']}`
-- Mode: `{args.mode}`
-- Round cap: `{args.round_cap}`
+- Mode: `{args.mode or 'Loop'}`
+- Round cap: `{args.round_cap or '5'}`
 - Review phase: `pending`
 - Safety applicability / evidence / coverage: `pending`
 - Owner: `main-session`
@@ -269,7 +393,11 @@ def create(args: argparse.Namespace) -> int:
         if created:
             path.unlink(missing_ok=True)
         raise
-    output = {"ledgerRelativePath": ledger_path_text, **review_run} if package is not None else {"ledger_path": str(path), **review_run}
+    output = (
+        {"ledgerPath": str(path), "ledgerRef": ledger_ref, **review_run}
+        if package is not None
+        else {"ledger_path": str(path), **review_run}
+    )
     print(json.dumps(output, ensure_ascii=False, indent=2, sort_keys=True))
     return 0
 
@@ -282,7 +410,10 @@ def write(args: argparse.Namespace) -> int:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(content.rstrip() + "\n", encoding="utf-8", newline="\n")
     os.replace(temporary, path)
-    print(path.relative_to(args.package.resolve()).as_posix() if args.package else path)
+    if args.package and path.is_relative_to(args.package.resolve()):
+        print(path.relative_to(args.package.resolve()).as_posix())
+    else:
+        print(path)
     return 0
 
 
@@ -297,8 +428,9 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     create_parser = subparsers.add_parser("create", help="create a new canonical ledger")
-    create_parser.add_argument("--repo-root", type=Path, required=True)
-    create_parser.add_argument("--package", type=Path, help="write under the package's current Attempt")
+    create_parser.add_argument("--repo-root", type=Path, help="required without --package; derived from the package inside a repository")
+    create_parser.add_argument("--package", type=Path, help="write under the package's derived external review directory")
+    create_parser.add_argument("--ticket", action="append", default=[], help="owning Ticket ID; repeat as needed; used by export --evidence")
     create_parser.add_argument("--base", required=True)
     create_parser.add_argument("--head", required=True)
     create_parser.add_argument(
@@ -308,8 +440,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Contract source at resolved head, absolute or repository-relative; repeat as needed.",
     )
     create_parser.add_argument("--slug", required=True)
-    create_parser.add_argument("--mode", required=True)
-    create_parser.add_argument("--round-cap", required=True)
+    create_parser.add_argument("--mode", help="defaults to Loop")
+    create_parser.add_argument("--round-cap", help="defaults to 5")
     create_parser.add_argument("--timestamp", help="YYMMDDHHMM; intended for deterministic tests")
     create_parser.set_defaults(handler=create)
 

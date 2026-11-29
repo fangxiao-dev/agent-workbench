@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agents, batches
+from . import agents, batches, facts
 from .facts import BAD_VERDICTS, read_facts, read_ticket_dependencies
 from .store import load_profile, save_profile
 
@@ -66,12 +66,16 @@ def _current_attempt_round(row: dict, state: dict | None, package: str | Path | 
     path = _rounds_path_key(row.get("path"), package)
     if not isinstance(attempt, str) or not path:
         return False
-    expected = Path(package).expanduser().absolute() / "execution" / attempt / "reviews"
+    root = Path(package).expanduser().absolute()
+    expected = [root / "execution" / attempt / "reviews"]
     try:
-        path.relative_to(expected.resolve())
+        expected.append(facts._review_rounds_module(root).package_review_directory(root)[2])
+    except (OSError, ValueError, RuntimeError, ImportError):
+        pass
+    try:
+        return any(path.is_relative_to(directory.resolve()) for directory in expected)
     except (OSError, RuntimeError, ValueError):
         return False
-    return True
 
 
 def _situation_queues(facts: dict, batch_view: dict) -> dict[str, list]:
@@ -289,10 +293,7 @@ def _review_round_state(batch: dict | None, package: str | Path, attempt: str | 
     path = Path(summary.get("path") or batch["rounds_file"]).expanduser()
     if not path.is_absolute():
         path = Path(package).expanduser().absolute() / path
-    expected = Path(package).expanduser().absolute() / "execution" / attempt / "reviews"
-    try:
-        path.resolve().relative_to(expected.resolve())
-    except (OSError, RuntimeError, ValueError):
+    if not _current_attempt_round({"path": str(path)}, {"attempt": {"id": attempt}}, package):
         return "verify", summary
     if summary.get("status") == "undetermined":
         return "verify", summary

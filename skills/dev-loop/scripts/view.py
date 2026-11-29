@@ -86,7 +86,13 @@ def collect_extra(package: str | Path) -> dict:
         if dependency_error:
             extra["warnings"].append(dependency_error)
         reviews = root / "execution" / attempt / "reviews"
-        extra["ledgers"] = _read_ledgers(sorted(reviews.glob("*.rounds.json")), extra["warnings"])
+        paths = sorted(reviews.glob("*.rounds.json"))
+        try:
+            external = facts._review_rounds_module(root).package_review_directory(root)[2]
+            paths += sorted(external.glob("*.rounds.json"))
+        except (OSError, ValueError, RuntimeError, ImportError):
+            pass
+        extra["ledgers"] = _read_ledgers(paths, extra["warnings"])
     index = state.get("evidenceIndex")
     for records in (index.values() if isinstance(index, dict) else []):
         extra["journey_steps"] += [row for row in records

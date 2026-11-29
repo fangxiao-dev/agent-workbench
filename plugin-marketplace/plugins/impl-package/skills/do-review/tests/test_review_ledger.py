@@ -33,7 +33,7 @@ class ReviewLedgerTests(unittest.TestCase):
         root = Path(self._tmp.name).resolve()
         self.repo = root / "repo"
         self.repo.mkdir()
-        self.package = root / "package"
+        self.package = self.repo / "package"
         (self.package / ".impl-package").mkdir(parents=True)
         (self.package / ".impl-package" / "state.json").write_text(
             json.dumps({"attempt": {"id": "attempt-2"}}), encoding="utf-8"
@@ -52,7 +52,11 @@ class ReviewLedgerTests(unittest.TestCase):
 
         temp_root = root / "temp"
         temp_root.mkdir()
-        env = mock.patch.dict(os.environ, {"TEMP": str(temp_root), "TMP": str(temp_root)})
+        self.review_home = root / "review-home"
+        env = mock.patch.dict(
+            os.environ,
+            {"TEMP": str(temp_root), "TMP": str(temp_root), "IMPL_PACKAGE_REVIEW_HOME": str(self.review_home)},
+        )
         env.start()
         self.addCleanup(env.stop)
         self.ledger_dir = temp_root / "do-review"
@@ -145,43 +149,99 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertIn("refusing to overwrite", err)
         self.assertEqual(path.read_text(encoding="utf-8"), before)
 
-    def test_package_ledger_create_write_show_uses_current_attempt_path(self) -> None:
-        code, out, err = self.run_cli(self.create_args("--package", str(self.package)))
+    def test_package_ledger_create_write_show_uses_derived_external_path(self) -> None:
+        code, out, err = self.run_cli(self.create_args("--package", str(self.package), "--ticket", "T01", "--ticket", "T02"))
         self.assertEqual(code, 0, err)
         payload = json.loads(out)
-        relative = payload["ledgerRelativePath"]
-        expected = f"execution/attempt-2/reviews/2601010900-my-review-{self.head[:7]}.md"
-        self.assertEqual(relative, expected)
+        path = Path(payload["ledgerPath"])
+        directory = self.module.package_review_directory(self.package)[2]
+        self.assertEqual(path, directory / f"2601010900-my-review-{self.head[:7]}.md")
+        self.assertTrue(payload["ledgerRef"].startswith("review-home:"))
         self.assertNotIn("ledger_path", payload)
         self.assertFalse(self.ledger_dir.exists())
-        path = self.package / Path(relative)
-        self.assertEqual(path.read_text(encoding="utf-8").splitlines()[2], f"- Ledger path: `{relative}`")
+        content = path.read_text(encoding="utf-8")
+        self.assertEqual(content.splitlines()[2], f"- Ledger path: `{payload['ledgerRef']}`")
+        self.assertIn(f"- Package: `{self.package}`", content)
+        self.assertIn("- Tickets: `T01, T02`", content)
 
-        code, shown, err = self.run_cli(["show", "--package", str(self.package), "--ledger", relative])
+        code, shown, err = self.run_cli(["show", "--ledger", str(path)])
         self.assertEqual(code, 0, err)
-        self.assertEqual(shown, path.read_text(encoding="utf-8"))
+        self.assertEqual(shown, content)
         code, written, err = self.run_cli(
-            ["write", "--package", str(self.package), "--ledger", relative], stdin="# updated package ledger\n"
+            ["write", "--ledger", payload["ledgerRef"]], stdin="# updated package ledger\n"
         )
         self.assertEqual(code, 0, err)
-        self.assertEqual(written.strip(), relative)
         self.assertEqual(path.read_text(encoding="utf-8"), "# updated package ledger\n")
 
     def test_package_ledger_rejects_duplicate_filename_and_temp_path(self) -> None:
         args = self.create_args("--package", str(self.package))
         code, out, err = self.run_cli(args)
         self.assertEqual(code, 0, err)
-        relative = json.loads(out)["ledgerRelativePath"]
+        path = Path(json.loads(out)["ledgerPath"])
 
         code, out, err = self.run_cli(args)
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("refusing to overwrite", err)
 
-        temp_path = self.ledger_dir / Path(relative).name
+        temp_path = self.ledger_dir / path.name
         code, _, err = self.run_cli(["show", "--package", str(self.package), "--ledger", str(temp_path)])
         self.assertEqual(code, 2)
-        self.assertIn("current package Attempt", err)
+        self.assertIn("review directory", err)
+
+    def test_review_home_defaults_override_and_relative_override(self) -> None:
+        home = Path(self._tmp.name).resolve() / "home"
+        home.mkdir()
+        local = Path(self._tmp.name).resolve() / "local"
+        xdg = Path(self._tmp.name).resolve() / "xdg"
+        cases = [
+            ("win32", {"LOCALAPPDATA": str(local)}, local / "impl-package" / "reviews"),
+            ("win32", {}, home / "AppData" / "Local" / "impl-package" / "reviews"),
+            ("darwin", {}, home / "Library" / "Application Support" / "impl-package" / "reviews"),
+            ("linux", {"XDG_STATE_HOME": str(xdg)}, xdg / "impl-package" / "reviews"),
+            ("linux", {}, home / ".local" / "state" / "impl-package" / "reviews"),
+        ]
+        for platform, env, expected in cases:
+            with (
+                mock.patch.object(self.module.sys, "platform", platform),
+                mock.patch.object(Path, "home", new=lambda: home),
+                mock.patch.dict(os.environ, env, clear=True),
+            ):
+                self.assertEqual(self.module.review_home(), expected.resolve())
+        with (
+            mock.patch.object(self.module.sys, "platform", "win32"),
+            mock.patch.object(Path, "home", new=lambda: home),
+            mock.patch.dict(os.environ, {"LOCALAPPDATA": str(local), "IMPL_PACKAGE_REVIEW_HOME": "relative/reviews"}, clear=True),
+        ):
+            self.assertEqual(self.module.review_home(), (local / "impl-package" / "reviews").resolve())
+        with (
+            mock.patch.object(self.module.sys, "platform", "win32"),
+            mock.patch.dict(os.environ, {"IMPL_PACKAGE_REVIEW_HOME": str(self.review_home)}, clear=True),
+        ):
+            self.assertEqual(self.module.review_home(), self.review_home.resolve())
+
+    def test_worktrees_share_one_package_directory_and_hashes_avoid_name_collisions(self) -> None:
+        package = self.repo / "docs" / "pkg"
+        (package / ".impl-package").mkdir(parents=True)
+        (package / ".impl-package" / "state.json").write_text(json.dumps({"attempt": {"id": "initial"}}), encoding="utf-8")
+        self.git("add", ".")
+        self.git("commit", "-qm", "package")
+        worktree = Path(self._tmp.name).resolve() / "worktree"
+        subprocess.run(["git", "-C", str(self.repo), "worktree", "add", "-q", "--detach", str(worktree)], check=True)
+        self.addCleanup(subprocess.run, ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(worktree)], check=False)
+        first = self.module.package_review_directory(package)[2]
+        second = self.module.package_review_directory(worktree / "docs" / "pkg")[2]
+        self.assertEqual(first, second)
+
+        collision_a = self.repo / "a" / "b-c" / "pkg"
+        collision_b = self.repo / "a-b" / "c" / "pkg"
+        for directory in (collision_a, collision_b):
+            (directory / ".impl-package").mkdir(parents=True)
+            (directory / ".impl-package" / "state.json").write_text(json.dumps({"attempt": {"id": "initial"}}), encoding="utf-8")
+        self.assertNotEqual(
+            self.module.package_review_directory(collision_a)[2],
+            self.module.package_review_directory(collision_b)[2],
+        )
 
     def test_create_rejects_empty_three_dot_diff_without_ledger(self) -> None:
         code, out, err = self.run_cli(self.create_args(base=self.base, head=self.base))
