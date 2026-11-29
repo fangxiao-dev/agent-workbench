@@ -346,11 +346,11 @@ PHASE_NODES = {"finding-closure": "ro-closure", "plan": "ro-plan"}  # every othe
 OPEN_EDGES = {
     ("no-group", "round-open"): ("ro-initial", "ro-plan"),
     ("round-open", "round-open"): tuple(OPEN_NODES),
-    ("round-open", "needs-triage"): ("ro-initial",),
+    ("round-open", "needs-triage"): ("ro-initial", "ro-plan"),
     ("round-open", "needs-verify"): ("ro-closure",),
     ("round-open", "complete"): ("ro-initial",),
     ("round-open", "plan-pass"): ("ro-plan",),
-    ("needs-triage", "round-open"): ("ro-initial",),
+    ("needs-triage", "round-open"): ("ro-initial", "ro-plan"),
     ("needs-closure", "round-open"): ("ro-closure",),
     ("plan-recheck", "round-open"): ("ro-plan",),
     ("plan-pass", "round-open"): ("ro-initial",),
@@ -760,7 +760,7 @@ function copyButton(full,label){const b=h('button',{class:'chip',title:full},lab
 const WF_POS={'no-group':[500,0],'ro-initial':[500,1],'needs-triage':[500,2],'fixing':[500,3],'needs-closure':[500,4],'ro-closure':[500,5],'needs-verify':[500,6],'complete':[500,7],'converged':[500,8],'exported':[500,9],
  'ro-plan':[130,0],'plan-pass':[130,1],'plan-fixing':[130,2],'plan-recheck':[130,3],'capped':[760,3.5]};
 const WF_MAIN=['no-group>ro-initial','ro-initial>needs-triage','needs-triage>fixing','fixing>needs-closure','needs-closure>ro-closure','ro-closure>needs-verify','needs-verify>complete','complete>converged','converged>exported','complete>ro-initial'];
-// Hand-routed, crossing-free curves (row r is at y=40+76r, nodes are 144x40); other edges are straight.
+// Hand-routed curves (row r is at y=40+76r, nodes are 144x40); other edges are straight.
 const WF_PATH={
  'ro-initial>ro-initial':'M524,96 C524,68 580,68 560,94',
  'ro-closure>ro-closure':'M524,400 C524,372 580,372 560,398',
@@ -769,6 +769,8 @@ const WF_PATH={
  'ro-plan>plan-pass':'M130,60 L130,94',
  'plan-pass>ro-initial':'M202,116 L426,116',
  'needs-triage>plan-fixing':'M428,184 L204,184',
+ 'needs-triage>ro-plan':'M452,172 C400,110 300,48 204,48',
+ 'ro-plan>needs-triage':'M202,56 C300,64 340,172 426,177',
  'plan-fixing>plan-recheck':'M130,212 L130,246',
  'plan-recheck>ro-plan':'M58,268 C0,268 0,40 56,40',
  'needs-triage>complete':'M428,200 C231,200 231,572 426,572',

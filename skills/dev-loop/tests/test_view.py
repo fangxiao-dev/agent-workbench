@@ -172,6 +172,10 @@ class BoardTest(unittest.TestCase):
         self.assertEqual({state(row["name"]) for row in drawn["situations"]},
                          {row["name"] for row in table["situations"]})
 
+    def test_a_plan_round_goes_to_triage_and_can_be_rerun(self) -> None:
+        drawn = {(a, b) for a, b, _ in view.build_board(self.status)["workflow"]["edges"]}
+        self.assertLessEqual({("ro-plan", "needs-triage"), ("needs-triage", "ro-plan")}, drawn)
+
     def test_open_round_highlights_the_node_of_its_phase(self) -> None:
         for phase, node in (("initial", "ro-initial"), ("terminal-final", "ro-initial"),
                             ("finding-closure", "ro-closure"), ("plan", "ro-plan")):
