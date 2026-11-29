@@ -46,7 +46,8 @@ and final classification remain with the parent.
 Full evidence, impact, suggested handoff, and any necessary quotation belong in the parent-supplied review report
 artifact. Its first four lines must be exactly `verdict: <PASS | FAIL | UNCERTAIN>`, `reviewed-head: <the SHA you
 reviewed>`, `review-run: <the ReviewRun ID>` and `review-track: <the track label>`; `record --report` validates them.
-Return only this compact index; do not return a complete narrative or large quoted passages:
+After the four lines, repeat the `findings:` entries under a `## Findings` heading in the report artifact; the
+parent uses that order for `triage add --candidate N`. Return only this compact index; do not return a complete narrative or large quoted passages:
 
 ```text
 verdict: PASS | FAIL | UNCERTAIN

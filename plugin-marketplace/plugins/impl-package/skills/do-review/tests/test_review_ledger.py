@@ -52,6 +52,7 @@ class ReviewLedgerTests(unittest.TestCase):
 
         temp_root = root / "temp"
         temp_root.mkdir()
+        self.temp_root = temp_root
         self.review_home = root / "review-home"
         env = mock.patch.dict(
             os.environ,
@@ -59,7 +60,6 @@ class ReviewLedgerTests(unittest.TestCase):
         )
         env.start()
         self.addCleanup(env.stop)
-        self.ledger_dir = temp_root / "do-review"
 
     def git(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -75,13 +75,15 @@ class ReviewLedgerTests(unittest.TestCase):
             "create",
             "--repo-root",
             str(self.repo),
+            "--package",
+            str(self.package),
+            "--ticket",
+            "T01",
             "--base",
             base or self.base,
             "--head",
             head or self.head,
             *extra,
-            "--slug",
-            "My Review",
             "--mode",
             "single",
             "--round-cap",
@@ -101,20 +103,19 @@ class ReviewLedgerTests(unittest.TestCase):
             code = self.module.main(argv)
         return code, out.getvalue(), err.getvalue()
 
-    def assert_no_ledger(self) -> None:
-        self.assertFalse(self.ledger_dir.exists() and any(self.ledger_dir.iterdir()))
-
     def test_create_atomically_records_resolved_run_and_head_blob(self) -> None:
         (self.repo / "contract.md").write_text("uncommitted mutation\n", encoding="utf-8")
         code, out, err = self.run_cli(self.create_args("--source", "contract.md"))
         self.assertEqual(code, 0, err)
         payload = json.loads(out)
-        path = Path(payload["ledger_path"])
-        self.assertEqual(path.name, f"2601010900-my-review-{self.head[:7]}.md")
+        path = Path(payload["ledgerPath"])
+        self.assertEqual(path.name, f"2601010900-t01-{self.head[:7]}.md")
         self.assertTrue(path.exists())
         self.assertEqual(payload["resolved_base_sha"], self.base)
         self.assertEqual(payload["resolved_head_sha"], self.head)
         self.assertEqual(payload["diff_range"], f"{self.base}...{self.head}")
+        self.assertEqual(payload["state"], "no-group")
+        self.assertIn(" open --ledger ", payload["next"])
         self.assertEqual(
             payload["contract_sources"],
             [
@@ -141,7 +142,7 @@ class ReviewLedgerTests(unittest.TestCase):
     def test_create_is_fail_closed_on_duplicate(self) -> None:
         code, out, err = self.run_cli(self.create_args())
         self.assertEqual(code, 0, err)
-        path = Path(json.loads(out)["ledger_path"])
+        path = Path(json.loads(out)["ledgerPath"])
         before = path.read_text(encoding="utf-8")
         code, out, err = self.run_cli(self.create_args())
         self.assertEqual(code, 2)
@@ -149,17 +150,24 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertIn("refusing to overwrite", err)
         self.assertEqual(path.read_text(encoding="utf-8"), before)
 
-    def test_package_ledger_create_write_show_uses_derived_external_path(self) -> None:
-        code, out, err = self.run_cli(self.create_args("--package", str(self.package), "--ticket", "T01", "--ticket", "T02"))
+    def test_create_requires_package_and_tickets(self) -> None:
+        args = [part for part in self.create_args() if part not in ("--package", str(self.package))]
+        code, _out, err = self.run_cli(args)
+        self.assertEqual(code, 2)
+        self.assertIn("--package is required", err)
+        code, _out, err = self.run_cli([part for part in self.create_args() if part not in ("--ticket", "T01")])
+        self.assertEqual(code, 2)
+        self.assertIn("--ticket is required", err)
+
+    def test_ledger_lives_in_the_derived_external_directory_and_rejects_temp(self) -> None:
+        code, out, err = self.run_cli(self.create_args("--ticket", "T02"))
         self.assertEqual(code, 0, err)
         payload = json.loads(out)
         path = Path(payload["ledgerPath"])
         directory = self.module.package_review_directory(self.package)[2]
-        self.assertEqual(path, directory / f"2601010900-my-review-{self.head[:7]}.md")
+        self.assertEqual(path.parent, directory)
         self.assertTrue(payload["ledgerRef"].startswith("review-home:"))
-        self.assertNotIn("ledgerRelativePath", payload)
         self.assertNotIn("ledger_path", payload)
-        self.assertFalse(self.ledger_dir.exists())
         content = path.read_text(encoding="utf-8")
         self.assertEqual(content.splitlines()[2], f"- Ledger path: `{payload['ledgerRef']}`")
         self.assertIn(f"- Package: `{self.package}`", content)
@@ -168,25 +176,14 @@ class ReviewLedgerTests(unittest.TestCase):
         code, shown, err = self.run_cli(["show", "--ledger", str(path)])
         self.assertEqual(code, 0, err)
         self.assertEqual(shown, content)
-        code, written, err = self.run_cli(
+        code, _written, err = self.run_cli(
             ["write", "--ledger", payload["ledgerRef"]], stdin="# updated package ledger\n"
         )
         self.assertEqual(code, 0, err)
         self.assertEqual(path.read_text(encoding="utf-8"), "# updated package ledger\n")
 
-    def test_package_ledger_rejects_duplicate_filename_and_temp_path(self) -> None:
-        args = self.create_args("--package", str(self.package))
-        code, out, err = self.run_cli(args)
-        self.assertEqual(code, 0, err)
-        path = Path(json.loads(out)["ledgerPath"])
-
-        code, out, err = self.run_cli(args)
-        self.assertEqual(code, 2)
-        self.assertEqual(out, "")
-        self.assertIn("refusing to overwrite", err)
-
-        temp_path = self.ledger_dir / path.name
-        code, _, err = self.run_cli(["show", "--package", str(self.package), "--ledger", str(temp_path)])
+        temp_path = self.temp_root / "do-review" / path.name
+        code, _out, err = self.run_cli(["show", "--ledger", str(temp_path)])
         self.assertEqual(code, 2)
         self.assertIn("review directory", err)
 
@@ -266,14 +263,12 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("empty diff", err)
-        self.assert_no_ledger()
 
     def test_create_rejects_bad_ref_without_ledger(self) -> None:
         code, out, err = self.run_cli(self.create_args(base="missing-review-base"))
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("Needed a single revision", err)
-        self.assert_no_ledger()
 
     def test_create_rejects_source_missing_from_resolved_head_without_ledger(self) -> None:
         (self.repo / "untracked.md").write_text("working tree only\n", encoding="utf-8")
@@ -281,7 +276,6 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("not a Git blob in resolved head", err)
-        self.assert_no_ledger()
 
     def test_create_rejects_non_utf8_head_blob_without_ledger(self) -> None:
         (self.repo / "binary.dat").write_bytes(b"\xff\xfe")
@@ -292,7 +286,6 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("not valid UTF-8", err)
-        self.assert_no_ledger()
 
     def test_create_rejects_source_outside_repository_without_ledger(self) -> None:
         outside = self.repo.parent / "outside.md"
@@ -301,30 +294,29 @@ class ReviewLedgerTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(out, "")
         self.assertIn("escapes repository", err)
-        self.assert_no_ledger()
 
     def test_write_atomically_replaces_and_refuses_empty(self) -> None:
         code, out, err = self.run_cli(self.create_args())
         self.assertEqual(code, 0, err)
-        path = Path(json.loads(out)["ledger_path"])
-        code, _, _ = self.run_cli(["write", "--ledger", str(path)], stdin="# updated ledger\n")
+        path = Path(json.loads(out)["ledgerPath"])
+        code, _out, _err = self.run_cli(["write", "--ledger", str(path)], stdin="# updated ledger\n")
         self.assertEqual(code, 0)
         self.assertEqual(path.read_text(encoding="utf-8"), "# updated ledger\n")
         self.assertFalse(path.with_suffix(path.suffix + ".tmp").exists())
-        code, _, _ = self.run_cli(["write", "--ledger", str(path)], stdin="   \n")
+        code, _out, _err = self.run_cli(["write", "--ledger", str(path)], stdin="   \n")
         self.assertEqual(code, 2)
         self.assertEqual(path.read_text(encoding="utf-8"), "# updated ledger\n")
 
     def test_write_rejects_path_outside_sandbox(self) -> None:
-        outside = self.repo.parent / f"2601010900-my-review-{self.head[:7]}.md"
-        code, _, _ = self.run_cli(["write", "--ledger", str(outside)], stdin="# nope\n")
+        outside = self.repo.parent / f"2601010900-t01-{self.head[:7]}.md"
+        code, _out, _err = self.run_cli(["write", "--ledger", str(outside)], stdin="# nope\n")
         self.assertEqual(code, 2)
         self.assertFalse(outside.exists())
 
     def test_show_reads_back_content(self) -> None:
         code, out, err = self.run_cli(self.create_args())
         self.assertEqual(code, 0, err)
-        path = Path(json.loads(out)["ledger_path"])
+        path = Path(json.loads(out)["ledgerPath"])
         code, out, err = self.run_cli(["show", "--ledger", str(path)])
         self.assertEqual(code, 0, err)
         self.assertEqual(out, path.read_text(encoding="utf-8"))

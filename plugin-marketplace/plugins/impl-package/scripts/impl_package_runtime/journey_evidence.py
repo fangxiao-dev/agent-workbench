@@ -244,7 +244,10 @@ def _validate_journey_evidence_index(
         "review": {"ticket"},
         "release": set(),
     }
-    optional_fields_by_kind = {"journey-step": {"inputRef", "outputRef", "manualBy", "artifactSha256", "route", "testFile", "testCase"}}
+    optional_fields_by_kind = {
+        "journey-step": {"inputRef", "outputRef", "manualBy", "artifactSha256", "route", "testFile", "testCase"},
+        "review": {"reviewGroup", "reviewRound"},
+    }
     for evidence_key, records in index.items():
         if not isinstance(evidence_key, str) or not evidence_key or not isinstance(records, list):
             raise StateError(f"evidenceIndex[{evidence_key}] must map an evidenceKey to a list")
@@ -359,6 +362,7 @@ def _validate_journey_evidence_index(
                     raise StateError(f"evidenceIndex[{evidence_key}] review ticket must be a known Ticket or package")
                 if evidence_key != f"review:{ticket}":
                     raise StateError(f"evidenceIndex[{evidence_key}] must use review:<ticket>")
+                _validate_review_identity(record, f"evidenceIndex[{evidence_key}]")
             elif evidence_key != "release":
                 raise StateError("release evidence key must be release")
             normalized[evidence_key].append(copy)
@@ -372,6 +376,14 @@ def _validate_journey_evidence_index(
     if mismatched_setups:
         raise StateError("Journey run-setup environment must match its Journey run: " + ", ".join(mismatched_setups))
     return normalized
+
+
+def _validate_review_identity(record: dict[str, Any], context: str) -> None:
+    """reviewGroup/reviewRound identify one exported review; old records may omit them."""
+    if "reviewGroup" in record and (not isinstance(record["reviewGroup"], str) or not record["reviewGroup"].strip()):
+        raise StateError(f"{context} reviewGroup must be non-empty text")
+    if "reviewRound" in record and (type(record["reviewRound"]) is not int or record["reviewRound"] < 1):
+        raise StateError(f"{context} reviewRound must be a positive integer")
 
 
 def _evidence_field_error(kind: str, required: set[str], allowed: set[str], record: dict[str, Any]) -> str:
@@ -401,7 +413,10 @@ def _normalize_journey_evidence(
         "review": {"ticket"},
         "release": set(),
     }
-    optional_fields_by_kind = {"journey-step": {"inputRef", "outputRef", "manualBy", "route", "testFile", "testCase"}}
+    optional_fields_by_kind = {
+        "journey-step": {"inputRef", "outputRef", "manualBy", "route", "testFile", "testCase"},
+        "review": {"reviewGroup", "reviewRound"},
+    }
     if not isinstance(kind, str) or kind not in fields_by_kind:
         raise StateError("3.6 evidence kind must be journey-step, run-setup, suite, review, or release")
     required = {"kind", "artifact", "revision", "environment", "conclusion"} | fields_by_kind[kind]
@@ -499,6 +514,7 @@ def _normalize_journey_evidence(
         ticket = record["ticket"]
         if not isinstance(ticket, str) or (ticket != "package" and ticket not in {item["id"] for item in summary["_documents"]}):
             raise StateError("review evidence ticket must be a known Ticket or package")
+        _validate_review_identity(record, "review evidence")
         evidence_key = f"review:{ticket}"
     else:
         evidence_key = "release"

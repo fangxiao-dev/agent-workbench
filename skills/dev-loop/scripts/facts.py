@@ -38,7 +38,7 @@ def read_package_state(package: str | Path) -> tuple[dict | None, str | None, st
 
 
 def _rounds_failure(path: Path, status: str, reason: str) -> dict:
-    return {"path": str(path), "status": status, "group": None, "round": None,
+    return {"path": str(path), "status": status, "group": None, "round": None, "review_round": None,
             "phase": None, "open_seq": 0, "closed": False, "tracks": [],
             "open_findings": [], "open_findings_count": 0, "converged": False,
             "group_state": None, "group_complete": False, "group_next_action": None,
@@ -83,7 +83,12 @@ def read_rounds_summary(path: str | Path) -> dict:
         return _rounds_failure(ledger, "undetermined", "最新轮次缺少 group/round/phase")
     tracks = [{"track": name, "verdict": result.get("verdict") if isinstance(result, dict) else None}
               for name, result in latest["tracks"].items()]
-    heads = {result.get("reviewedHead") for result in latest["tracks"].values()
+    code_rounds = [row for row in state["rounds"]
+                   if isinstance(row, dict) and row.get("group") == group and row.get("phase") != "plan"
+                   and row.get("closed") is True]
+    review_round = max((row.get("round") for row in code_rounds if isinstance(row.get("round"), int)), default=None)
+    head_source = max(code_rounds, key=lambda row: row.get("openSeq", 0)) if code_rounds else latest
+    heads = {result.get("reviewedHead") for result in (head_source.get("tracks") or {}).values()
              if isinstance(result, dict) and isinstance(result.get("reviewedHead"), str)}
     reviewed_head = heads.pop() if len(heads) == 1 else None
     if any(not isinstance(item, dict) for item in state["findings"]):
@@ -108,7 +113,8 @@ def read_rounds_summary(path: str | Path) -> dict:
                     if review_rounds.blocking(finding)]
     except Exception as error:
         return {"path": str(ledger), "status": "undetermined", "group": group, "round": number,
-                "phase": phase, "open_seq": latest.get("openSeq", 0), "closed": latest.get("closed") is True,
+                "review_round": review_round, "phase": phase, "open_seq": latest.get("openSeq", 0),
+                "closed": latest.get("closed") is True,
                 "tracks": tracks, "open_findings": [], "open_findings_count": 0, "converged": False,
                 "group_state": None, "group_complete": False, "group_next_action": None,
                 "reviewed_head": reviewed_head,
@@ -123,7 +129,8 @@ def read_rounds_summary(path: str | Path) -> dict:
                     and all(track["verdict"] == "PASS" for track in tracks) and not findings)
     converged = round_passed and bool(group_summary.get("converged"))
     return {"path": str(ledger), "status": "confirmed" if converged else "unconfirmed",
-            "group": group, "round": number, "phase": phase, "open_seq": latest.get("openSeq", 0),
+            "group": group, "round": number, "review_round": review_round,
+            "phase": phase, "open_seq": latest.get("openSeq", 0),
             "closed": latest.get("closed") is True, "tracks": tracks, "open_findings": findings,
             "open_findings_count": len(findings), "group_state": group_summary.get("state"),
             "group_complete": bool(group_summary.get("complete")),

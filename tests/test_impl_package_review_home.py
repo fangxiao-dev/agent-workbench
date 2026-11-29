@@ -53,7 +53,7 @@ def test_review_evidence_waits_for_a_fresh_converged_group_then_satisfies(tmp_pa
     created = json.loads(_run_script(
         REVIEW_LEDGER, "create", "--repo-root", str(repo), "--package", str(package),
         "--base", base, "--head", head, "--source",
-        package.relative_to(repo).as_posix() + "/plan.md", "--slug", "t01", "--ticket", "TKT-01",
+        package.relative_to(repo).as_posix() + "/plan.md", "--ticket", "TKT-01",
         "--timestamp", "2611291200", cwd=repo,
     ).stdout)
     ledger = created["ledgerPath"]
@@ -72,20 +72,19 @@ def test_review_evidence_waits_for_a_fresh_converged_group_then_satisfies(tmp_pa
         assert json.loads(recorded.stdout)["closed"]["overall"] == "PASS"
 
     round_("g1")
-    rejected = _run_script(REVIEW_ROUNDS, "export", "--evidence", *common, cwd=repo)
+    rejected = _run_script(REVIEW_ROUNDS, "export", *common, cwd=repo)
     assert rejected.returncode != 0
     assert "not converged" in rejected.stderr
     assert "--succeeds g1" in rejected.stderr
 
     round_("g2", "--succeeds", "g1")
-    exported = _run_script(REVIEW_ROUNDS, "export", "--evidence", *common, cwd=repo)
+    exported = _run_script(REVIEW_ROUNDS, "export", *common, "--apply", cwd=repo)
     assert exported.returncode == 0, exported.stderr
     payload = json.loads(exported.stdout)
     assert payload["state"] == "converged"
     assert [record["conclusion"] for record in payload["records"]] == ["supporting"]
 
-    added = _cli(repo, package, "evidence", "add", input_value=payload)
-    assert added.returncode == 0, added.stderr
+    assert payload["applied"]
     assert _state(package)["evidenceIndex"]["review:TKT-01"][0]["conclusion"] == "supporting"
     satisfied = _satisfy(repo, package, "TKT-01", head, environment="local")
     assert json.loads(satisfied.stdout)["state"] == "SATISFIED"

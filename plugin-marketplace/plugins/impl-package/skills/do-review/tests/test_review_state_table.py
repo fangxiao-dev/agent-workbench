@@ -1,0 +1,421 @@
+"""The state table (docs/skill-design/review-workflow-state-table-261129.md) drives the whole review.
+
+Pure rows are unit-tested here; the driver executes only the printed `next` command
+(with placeholders substituted) and asserts `ticket satisfy` succeeds and the step cap.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[6]
+DO_REVIEW = ROOT / "plugin-marketplace" / "plugins" / "impl-package" / "skills" / "do-review"
+SCRIPTS = DO_REVIEW / "scripts"
+ROUNDS = SCRIPTS / "review_rounds.py"
+LEDGER = SCRIPTS / "review_ledger.py"
+STATE_CLI = ROOT / "plugin-marketplace" / "plugins" / "impl-package" / "scripts" / "impl_package_state.py"
+FIXTURE = ROOT / "tests" / "fixtures" / "impl-package-state"
+FAKE_LEDGER = Path("/review-home/demo/2601010900-t01-abc1234.md")
+
+
+def load_module(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def round_row(group: str, number: int, phase: str = "initial", verdict: str = "PASS",
+              closed: bool = True, succeeds: str | None = None) -> dict:
+    row = {
+        "round": number, "ledger": "r1", "group": group, "groupRound": 1, "phase": phase,
+        "closed": closed, "openSeq": number * 2 - 1, "closeSeq": number * 2,
+        "tracks": {"Track A": {"leaf": None, "verdict": verdict, "report": "a.md",
+                               "reviewedHead": "a" * 40, "reviewRun": "r"}},
+    }
+    if succeeds:
+        row["succeeds"] = succeeds
+    return row
+
+
+def finding_row(finding_id: str, group: str, number: int, status: str = "open",
+                source: str = "impl-drift", klass: str = "design", fixed_seq: int = 0) -> dict:
+    return {"id": finding_id, "group": group, "ledger": "r1", "round": number, "source": source,
+            "class": klass, "severity": "P1", "summary": "x", "status": status,
+            "reopens": 0, "fixedSeq": fixed_seq}
+
+
+class StateTableRowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.module = load_module(ROUNDS, "review_rounds_rows")
+
+    def decide(self, rounds, findings=None, facts=None, done=None):
+        return self.module.derive_next(FAKE_LEDGER, rounds, findings or [], facts or {}, done or [])
+
+    def test_row_1_no_group_opens_two_tracks(self) -> None:
+        decision = self.decide([])
+        self.assertEqual(decision["state"], "no-group")
+        self.assertIn(" open ", decision["next"])
+        self.assertIn('--track "Track A"', decision["next"])
+        self.assertIn('--track "Track C"', decision["next"])
+        self.assertIn("Safety", decision["alternatives"][0])
+        self.assertIn("--phase plan", decision["alternatives"][1])
+
+    def test_row_2_open_round_records(self) -> None:
+        row = round_row("g1", 1, closed=False)
+        row["tracks"]["Track A"]["verdict"] = None
+        decision = self.decide([row])
+        self.assertIn(" record ", decision["next"])
+        self.assertIn("--report <报告>", decision["next"])
+        self.assertEqual(decision["missing"], ["Track A"])
+
+    def test_row_3_failed_round_with_candidates(self) -> None:
+        rows = [round_row("g1", 1, verdict="FAIL")]
+        facts = {("r1", 1): {"candidates": [{"slug": "a", "summary": "first", "track": "Track A"}],
+                             "conclusions": {}}}
+        decision = self.decide(rows, facts=facts)
+        self.assertIn("triage add --candidate 1", decision["next"])
+        self.assertIn("triage done", decision["alternatives"][0])
+        self.assertEqual(decision["candidates"][0]["summary"], "first")
+
+    def test_row_3_failed_round_without_candidates_falls_back_to_manual_add(self) -> None:
+        decision = self.decide([round_row("g1", 1, verdict="FAIL")])
+        self.assertIn("triage add --summary", decision["next"])
+        self.assertIn("triage done", decision["alternatives"][0])
+
+    def test_row_4_conclusion_pass_verifies_and_fail_reopens(self) -> None:
+        rows = [round_row("g1", 1, verdict="FAIL"), round_row("g1", 2, verdict="PASS")]
+        findings = [finding_row("F1", "g1", 1, status="fixed", fixed_seq=3)]
+        pass_facts = {("r1", 2): {"candidates": [], "conclusions": {"F1": "PASS"}}}
+        self.assertIn("triage verify --id F1", self.decide(rows, findings, pass_facts)["next"])
+        fail_facts = {("r1", 2): {"candidates": [], "conclusions": {"F1": "FAIL"}}}
+        self.assertIn("triage reopen --id F1", self.decide(rows, findings, fail_facts)["next"])
+        missing = self.decide(rows, findings, {})
+        self.assertIsNone(missing["next"])
+        self.assertIn("no per-finding conclusion", missing["reason"])
+        self.assertTrue(any("finding-closure" in command for command in missing["alternatives"]))
+
+    def test_row_5_open_plan_gap_marks_fixed(self) -> None:
+        rows = [round_row("g1", 1, verdict="FAIL")]
+        findings = [finding_row("F1", "g1", 1, source="plan-gap")]
+        decision = self.decide(rows, findings)
+        self.assertIn("triage fixed --id F1", decision["next"])
+        self.assertIn("triage downgrade", decision["alternatives"][0])
+
+    def test_row_6_fixed_plan_gap_opens_the_plan(self) -> None:
+        rows = [round_row("g1", 1, verdict="FAIL")]
+        findings = [finding_row("F1", "g1", 1, status="fixed", source="plan-gap", fixed_seq=9)]
+        self.assertIn("--phase plan", self.decide(rows, findings)["next"])
+
+    def test_row_7_cap_opens_a_fresh_group(self) -> None:
+        rows = [round_row("g1", number, verdict="FAIL") for number in range(1, 6)]
+        findings = [finding_row(f"F{number}", "g1", number) for number in range(1, 6)]
+        decision = self.decide(rows, findings)
+        self.assertIn("--succeeds g1", decision["next"])
+        self.assertIn("--group g2", decision["next"])
+
+    def test_row_8_open_finding_marks_fixed(self) -> None:
+        rows = [round_row("g1", 1, verdict="FAIL")]
+        findings = [finding_row("F1", "g1", 1)]
+        decision = self.decide(rows, findings)
+        self.assertIn("triage fixed --id F1", decision["next"])
+        self.assertIn("--commit <修复提交>", decision["next"])
+
+    def test_row_9_fixed_finding_opens_closure(self) -> None:
+        rows = [round_row("g1", 1, verdict="FAIL")]
+        findings = [finding_row("F1", "g1", 1, status="fixed", fixed_seq=9)]
+        self.assertIn("--phase finding-closure", self.decide(rows, findings)["next"])
+        self.assertIn('--track "Closure"', self.decide(rows, findings)["next"])
+
+    def test_row_10_plan_pass_opens_code(self) -> None:
+        decision = self.decide([round_row("g1", 1, phase="plan", verdict="PASS")])
+        self.assertIn("--phase initial", decision["next"])
+
+    def test_row_11_complete_group_opens_a_fresh_group(self) -> None:
+        decision = self.decide([round_row("g1", 1)])
+        self.assertIn("--succeeds g1", decision["next"])
+        self.assertEqual(decision["state"], "code-closed")
+
+    def test_row_12_converged_exports_and_row_13_stops(self) -> None:
+        rows = [round_row("g1", 1), round_row("g2", 2, succeeds="g1")]
+        with mock.patch.object(self.module, "exported", return_value=False):
+            decision = self.decide(rows)
+        self.assertIn("export", decision["next"])
+        self.assertIn("--apply", decision["next"])
+        self.assertIn("export", decision["alternatives"][0])
+        self.assertEqual(decision["state"], "converged")
+        with mock.patch.object(self.module, "exported", return_value=True):
+            self.assertIsNone(self.decide(rows)["next"])
+
+
+class Driver:
+    """Executes only the printed next command; placeholders come from the scenario."""
+
+    def __init__(self, module, repo: Path, package: Path, ledger: Path, head: str,
+                 verdicts: list[str], findings: list[str | None]):
+        self.module, self.repo, self.package, self.ledger, self.head = module, repo, package, ledger, head
+        self.verdicts, self.findings = list(verdicts), list(findings)
+        self.steps: list[dict] = []
+
+    def decision(self) -> dict:
+        return self.module.payload(self.ledger)
+
+    def run_next(self, alternative: int | None = None) -> dict:
+        decision = self.decision()
+        command = decision["next"] if alternative is None else decision["alternatives"][alternative]
+        if command is None:
+            return decision
+        return self.run_command(command)
+
+    def run_command(self, command: str) -> dict:
+        out = io.StringIO()
+        errors = io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(errors):
+                code = self.module.main(self.args(command))
+        except SystemExit as exit_:
+            raise AssertionError(f"next failed: {command}\n{errors.getvalue()}") from exit_
+        if code:
+            raise AssertionError(f"next failed: {command}\n{errors.getvalue()}")
+        payload = json.loads(out.getvalue())
+        self.steps.append({"command": command, "state": payload.get("state"), "next": payload.get("next")})
+        return payload
+
+    def args(self, command: str) -> list[str]:
+        parts = shlex.split(command)
+        assert Path(parts[1]).name == "review_rounds.py", command
+        return [self.substitute(part) for part in parts[2:]]
+
+    def substitute(self, part: str) -> str:
+        if part == "<报告>":
+            return str(self.write_report())
+        return {
+            "<修复提交>": "b" * 40,
+            "<P0|P1|P2>": "P1",
+            "<P?>": "P1",
+            "<summary>": "manual review finding",
+            "<原因>": "candidate does not hold",
+            "<一句话>": "cut the requirement at its root",
+        }.get(part, part)
+
+    def write_report(self) -> Path:
+        state = json.loads(self.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
+        current = next(row for row in state["rounds"] if not row["closed"])
+        track = next(name for name, value in current["tracks"].items() if value["verdict"] is None)
+        verdict = self.verdicts.pop(0) if self.verdicts else "PASS"
+        findings = self.findings.pop(0) if self.findings else None
+        body = (f"verdict: {verdict}\nreviewed-head: {self.head}\nreview-run: {self.ledger.stem}\n"
+                f"review-track: {track}\n")
+        if findings:
+            body += f"\n## Findings\n\n{findings}\n"
+        path = self.ledger.parent / "reports" / f"{self.ledger.stem}-{track.replace(' ', '-')}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        return path
+
+    def signature(self) -> tuple:
+        path = self.ledger.with_suffix(".rounds.json")
+        state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"rounds": [], "findings": []}
+        verdicts = sum(1 for row in state["rounds"] for track in row["tracks"].values()
+                       if track.get("verdict") is not None)
+        findings = tuple(sorted((row["id"], row["status"], row.get("group")) for row in state["findings"]))
+        return len(state["rounds"]), verdicts, findings, len(state.get("triageDone", []))
+
+    def run_until_done(self, limit: int = 40, after=None, alternative=None) -> int:
+        while len(self.steps) < limit:
+            decision = self.decision()
+            if decision["next"] is None:
+                return len(self.steps)
+            alt = alternative(decision) if alternative else None
+            before = self.signature()
+            payload = self.run_next(alt)
+            if "export" not in json.dumps(payload):
+                assert before != self.signature(), f"step made no progress: {self.steps[-1]['command']}"
+            if after:
+                after(self)
+        raise AssertionError(f"driver exceeded {limit} steps: {self.steps[-3:]}")
+
+
+class ReviewWorkflowDriverTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="review-state-table-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.review_home = self.root / "review-home"
+        patcher = mock.patch.dict(os.environ, {"IMPL_PACKAGE_REVIEW_HOME": str(self.review_home)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.module = load_module(ROUNDS, "review_rounds_driver")
+        self.ledger_module = load_module(LEDGER, "review_ledger_driver")
+
+    def _git(self, *args: str) -> str:
+        result = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True,
+                                text=True, encoding="utf-8", check=False)
+        if result.returncode:
+            raise AssertionError(result.stderr or result.stdout)
+        return result.stdout.strip()
+
+    def package(self) -> tuple[Path, Path, str]:
+        self.repo = self.root / "repo"
+        self.package_dir = self.repo / "docs" / "20261129-review-demo"
+        (self.package_dir / "tickets").mkdir(parents=True)
+        spec = (FIXTURE / "spec.md").read_text(encoding="utf-8").replace(
+            "| S-source | rule | ticket |", "| S-source | rule | package |")
+        (self.package_dir / "spec.md").write_text(spec, encoding="utf-8")
+        shutil.copy2(FIXTURE / "plan.md", self.package_dir / "plan.md")
+        ticket = (FIXTURE / "tickets" / "01-source.md").read_text(encoding="utf-8")
+        ticket = ticket.replace("- Suites: S-source", "- Suites: none").replace(
+            "- Required review: none", "- Required review: integration review")
+        (self.package_dir / "tickets" / "01-t01.md").write_text(ticket, encoding="utf-8")
+        self._git("init", "-q")
+        self._git("config", "user.email", "review@example.test")
+        self._git("config", "user.name", "Review Driver")
+        self._git("add", ".")
+        self._git("commit", "-qm", "contracts")
+        rel = self.package_dir.relative_to(self.repo).as_posix()
+        subprocess.run([sys.executable, str(STATE_CLI), "--package", str(self.package_dir), "package",
+                        "init", "--attempt", "initial", "--plan", rel + "/plan.md"],
+                       cwd=self.repo, check=True, capture_output=True, text=True)
+        self._git("add", ".")
+        self._git("commit", "-qm", "initialize package")
+        base = self._git("rev-parse", "HEAD")
+        (self.repo / "implementation.py").write_text("result = 'reviewable'\n", encoding="utf-8")
+        self._git("add", "implementation.py")
+        self._git("commit", "-qm", "implement")
+        head = self._git("rev-parse", "HEAD")
+        created = subprocess.run(
+            [sys.executable, str(LEDGER), "create", "--package", str(self.package_dir), "--ticket", "TKT-01",
+             "--base", base, "--head", head, "--source", rel + "/spec.md", "--timestamp", "2611291200"],
+            cwd=self.repo, capture_output=True, text=True, encoding="utf-8", check=False,
+        )
+        if created.returncode:
+            raise AssertionError(created.stderr or created.stdout)
+        ledger = Path(json.loads(created.stdout)["ledgerPath"])
+        return self.package_dir, ledger, head
+
+    def driver(self, verdicts: list[str], findings: list[str | None]) -> Driver:
+        _package, ledger, head = self.package()
+        self.package_dir, self.ledger, self.head = _package, ledger, head
+        return Driver(self.module, self.repo, self.package_dir, ledger, head, verdicts, findings)
+
+    def assert_satisfies(self) -> None:
+        satisfied = subprocess.run(
+            [sys.executable, str(STATE_CLI), "--package", str(self.package_dir), "ticket", "satisfy",
+             "TKT-01", "--expect", "PENDING", "--revision", self.head],
+            cwd=self.repo, capture_output=True, text=True, encoding="utf-8", check=False,
+        )
+        state_file = self.package_dir / ".impl-package" / "state.json"
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        evidence = json.dumps(state.get("evidenceIndex", {}).get("review:TKT-01", []), indent=1)
+        self.assertEqual(satisfied.returncode, 0,
+                         f"{satisfied.stderr or satisfied.stdout}\nreview evidence: {evidence}")
+
+    def test_scenario_1_initial_pass_then_fresh_group_pass(self) -> None:
+        driver = self.driver(["PASS", "PASS", "PASS", "PASS"], [None, None, None, None])
+        steps = driver.run_until_done()
+        self.assertLessEqual(steps, 40)
+        self.assertTrue(driver.decision()["state"] == "converged")
+        self.assert_satisfies()
+        # Re-applying the same export is idempotent: no second review record appears.
+        driver.run_command(driver.module.command(driver.ledger, "export", "--apply"))
+        state = json.loads((self.package_dir / ".impl-package" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(state["evidenceIndex"]["review:TKT-01"]), 1)
+
+    def test_scenario_2_two_findings_closure_verify_reopen_then_new_group(self) -> None:
+        two = "- alpha | a.py:1 | P1 | alpha breaks\n- beta | b.py:2 | P1 | beta breaks"
+        driver = self.driver(
+            ["FAIL", "PASS", "FAIL", "PASS", "PASS"],
+            [two, None, "- F1 | PASS | closed\n- F2 | FAIL | still broken", "- F1 | PASS | closed\n- F2 | PASS | closed", None],
+        )
+        steps = driver.run_until_done()
+        self.assertLessEqual(steps, 40)
+        self.assertTrue(any("triage reopen" in row["command"] for row in driver.steps),
+                        json.dumps([row["command"].split(" review_rounds.py ")[-1] for row in driver.steps], indent=1))
+        self.assert_satisfies()
+
+    def test_scenario_3_zero_finding_fail_reruns_the_round(self) -> None:
+        driver = self.driver(["FAIL", "PASS", "PASS", "PASS", "PASS", "PASS"],
+                             [None, None, None, None, None, None])
+        rerun = lambda decision: 1 if decision["next"] and "triage add --summary" in decision["next"] else None
+        steps = driver.run_until_done(alternative=rerun)
+        self.assertLessEqual(steps, 40)
+        self.assertTrue(any("--phase initial" in row["command"] and "triage" not in row["command"]
+                            for row in driver.steps))
+        self.assert_satisfies()
+
+    def test_scenario_4_new_group_finding_needs_a_third_group(self) -> None:
+        driver = self.driver(
+            ["PASS", "PASS", "FAIL", "PASS", "PASS", "PASS", "PASS"],
+            [None, None, "- gamma | c.py:3 | P2 | gamma drifts", None,
+             "- F1 | PASS | closed", None, None],
+        )
+        steps = driver.run_until_done()
+        self.assertLessEqual(steps, 40)
+        self.assertIn("g3", driver.decision()["group"])
+        self.assert_satisfies()
+
+    def test_scenario_5_plan_fail_gap_plan_pass_then_code(self) -> None:
+        driver = self.driver(
+            ["FAIL", "PASS", "PASS", "PASS", "PASS", "PASS"],
+            ["- gap | plan.md:1 | P1 | plan misses a rule", None, None, None, None, None],
+        )
+        driver.run_command(driver.module.command(driver.ledger, "open", "--phase", "plan",
+                                                 "--track", '"Track C"'))
+        steps = driver.run_until_done()
+        self.assertLessEqual(steps, 40)
+        self.assertTrue(any("--phase plan" in row["command"] for row in driver.steps))
+        self.assert_satisfies()
+
+    def test_scenario_6_cap_then_successor_converges(self) -> None:
+        driver = self.driver(
+            ["FAIL", "PASS", "FAIL", "FAIL", "FAIL", "FAIL", "PASS", "PASS", "PASS"],
+            ["- delta | d.py:4 | P1 | delta breaks", None,
+             "- F1 | FAIL | still broken", "- F1 | FAIL | still broken",
+             "- F1 | FAIL | still broken", "- F1 | FAIL | still broken",
+             None, None, "- F1 | PASS | closed"],
+        )
+        steps = driver.run_until_done()
+        self.assertLessEqual(steps, 40)
+        self.assertTrue(any("--succeeds g1" in row["command"] for row in driver.steps),
+                        json.dumps([row["command"].split(" review_rounds.py ")[-1] for row in driver.steps], indent=1))
+        self.assertTrue(any("export --apply" in row["command"] for row in driver.steps),
+                        json.dumps([row["command"].split(" review_rounds.py ")[-1] for row in driver.steps], indent=1))
+        self.assert_satisfies()
+
+    def test_scenario_7_control_finding_self_verifies(self) -> None:
+        driver = self.driver(["FAIL", "PASS", "PASS"], [None, None, None])
+
+        def reclassify(current: Driver) -> None:
+            state = json.loads(current.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
+            finding = next(row for row in state["findings"] if row["status"] == "open")
+            current.module.main(["triage", "reclassify", "--ledger", str(current.ledger),
+                                 "--id", finding["id"], "--class", "control"])
+
+        alternative = lambda decision: 0 if decision["next"] and "triage fixed" in decision["next"] else None
+
+        def after(current: Driver) -> None:
+            state = json.loads(current.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
+            if any(row["status"] == "open" and row["class"] != "control" for row in state["findings"]):
+                reclassify(current)
+
+        steps = driver.run_until_done(alternative=alternative, after=after)
+        self.assertLessEqual(steps, 40)
+        self.assertTrue(any("--self-verified" in row["command"] for row in driver.steps))
+        self.assert_satisfies()
+
+
+if __name__ == "__main__":
+    unittest.main()

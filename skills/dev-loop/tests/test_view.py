@@ -106,8 +106,10 @@ class BoardTest(unittest.TestCase):
         complete = status([{"id": "F1", "group": "g", "round": 1, "status": "verified", "class": "design"}])
         self.assertEqual({d["track"]: d["verdict"] for d in view.build_board(complete)["tickets"][0]["tracks"]},
                          {"A": "PASS", "C": "PASS"})
-        open_finding = status([{"id": "F1", "group": "g", "round": 2, "status": "open", "class": "design"}])
-        self.assertEqual(view.build_board(open_finding)["tickets"][0]["tracks"][0]["verdict"], "FAIL")
+        unattributed = status([{"id": "F1", "group": "g", "round": 2, "status": "open", "class": "design"}])
+        self.assertEqual(view.build_board(unattributed)["tickets"][0]["tracks"][0]["verdict"], "无法判定")
+        attributed = status([{"id": "F1", "group": "g", "round": 2, "status": "open", "class": "design", "track": "A"}])
+        self.assertEqual(view.build_board(attributed)["tickets"][0]["tracks"][0]["verdict"], "FAIL")
 
     def test_superseded_batch_rounds_are_hidden(self) -> None:
         self.status["batches"][-1]["status"] = "superseded"

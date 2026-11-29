@@ -124,8 +124,8 @@ flowchart TD
 
 1. `status` 给出可行动作、对象、应调用的 skill 和理由。标有 `【重要】` 的是当前事实下容易走错的一步，先处理它。
 2. 正式审阅（Ticket 要求或主控判定 material risk）走 `/impl-package:do-review`：先固定 ReviewRun、开轮登记轨道，再派 reviewer；普通代码增量的 delta review 走 Dispatcher。直接派出的 reviewer 回复没有正式轮次关联时，不算正式审阅完成。
-3. 返回后登记 return；正式审阅由 do-review 在审阅目录写 ledger（头里登记 Tickets），dev-loop 直接据此关联，不需要手工 `batch register`。只有确有额外信息时才补批次备注。
-4. 本轮轨道收齐并关轮后再统一分诊；修复交回原执行者，复验交原审阅组。`UNCERTAIN` / `INCOMPLETE` 或缺有效 verdict 时标未收敛，不以“无 finding”冒充 PASS。
+3. 返回后登记 return；正式审阅由 do-review 在审阅目录写 ledger（头里登记 Tickets），dev-loop 直接据此关联，不需要手工 `batch register`。return 归入 ledger 需票号在 `Tickets` 内且 return head 是该 ledger 最新代码轮 reviewed-head 的祖先或相等，否则仍算待审。只有确有额外信息时才补批次备注。
+4. 本轮轨道收齐并关轮后再统一分诊：按报告 `## Findings` 索引逐条 `triage add --candidate N --severity …`，候选不成立时一条 `triage done --reason` 结束；修复交回原执行者，复验交原审阅组。组收敛且所有已关闭非 PASS 代码轮都有分诊记录后，`review_rounds.py export --ledger L --apply` 整批写入 review 证据。`UNCERTAIN` / `INCOMPLETE` 或缺有效 verdict 时标未收敛，不以“无 finding”冒充 PASS。
 5. `isolated` 快照或 `reviewed_head` 与当前 HEAD 不一致时，先核对影响范围、确认等价后处理：等价用 `evidence carry-forward` 承接旧证据，否则按核对结果重新登记。
 6. 记录缺失或事实不可推导时标 `unconfirmed`，只限制受影响的收口，可补登记。
 

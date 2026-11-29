@@ -38,7 +38,7 @@ Return format:
 - Track leaf: compact `slug | repo-relative-file:line | severity | one-sentence summary` entries only; full evidence, impact, and suggested handoff belong in the parent-supplied review report artifact.
 - Closure verification: PASS/FAIL/UNCERTAIN per issue.
 - Every finding needs evidence.
-- Write full evidence, impact, and recommendations to the assigned report artifact. Its first four lines must be exactly `verdict: <PASS | FAIL | UNCERTAIN>`, `reviewed-head: <the SHA you reviewed>`, `review-run: <the ReviewRun ID>` and `review-track: <the track label registered with review_rounds.py open>`; `record --report` validates them. Keep business code, issues, source Git state, data, external systems, and the parent canonical ledger unchanged.
+- Write full evidence, impact, and recommendations to the assigned report artifact. Its first four lines must be exactly `verdict: <PASS | FAIL | UNCERTAIN>`, `reviewed-head: <the SHA you reviewed>`, `review-run: <the ReviewRun ID>` and `review-track: <the track label registered with review_rounds.py open>`; `record --report` validates them. After the four lines, append the same compact index under `## Findings` (`- <slug> | <file>:<line> | <severity> | <sentence>`, or `findings: none`); the parent uses its order for `triage add --candidate N`. Keep business code, issues, source Git state, data, external systems, and the parent canonical ledger unchanged.
 ```
 
 ## Generic Leaf Reviewer Brief
@@ -58,7 +58,7 @@ The four track agent definitions already carry this contract; do not append anot
 ```text
 Use the assigned reviewer skill, but run closure verification only. The parent dispatches one independent reviewer for the whole named-finding set; do not split findings by source track or add a separate Safety reviewer.
 
-Write the closure report artifact with the same first four lines as any leaf report (`verdict:`, `reviewed-head:`, `review-run:`, `review-track:` set to the registered closure track label) so `record --report` can read the verdict, head, and track.
+Write the closure report artifact with the same first four lines as any leaf report (`verdict:`, `reviewed-head:`, `review-run:`, `review-track:` set to the registered closure track label) so `record --report` can read the verdict, head, and track. After the four lines, append `## Findings` with one conclusion line per named finding: `- <finding id> | <PASS | FAIL | UNCERTAIN> | <one sentence>`; `review_rounds.py` uses those conclusions to verify or reopen each finding.
 
 For each assigned issue/finding:
 1. Read the issue body and acceptance criteria.

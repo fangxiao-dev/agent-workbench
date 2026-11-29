@@ -39,7 +39,7 @@ allowed-tools:
 1. 确定完整 change unit 与可靠 base/head refs；审查 supplied PR/package/branch range 的全部可达 package commits，不只看 `HEAD^`。完整 change unit 是后续 coverage 的边界，避免只凭最近一个父提交漏掉可达变更。
 2. 按 tracker references → user paths → matching `docs/`、`specs/`、`.scratch/` → Impl-Package Decision/Spec/Plan/DAG 的顺序发现 Spec evidence，并记录搜索及空结果；无可用 evidence 时合理则询问，继续时记录 gap 且保留默认 Track C。记录空结果是为了让缺失合同成为可见 gap，而不是被静默当成没有约束。
 
-3. 用 `scripts/review_ledger.py create` 原子创建 ledger 与 fixed scope，并为每个 path contract 重复 `--source`；Impl-Package target 传 `--package <package> --ticket <Ticket>`，ledger 落在包外可推算目录（`IMPL_PACKAGE_REVIEW_HOME` 优先，否则按平台默认），返回 `ledgerPath`（绝对）与 `ledgerRef`（`review-home:<相对>`），ledger 头记录所属包与 Tickets；后续 `review_rounds.py` 只传 `--ledger`，从 ledger 头推出包与 Tickets，不必再带 `--package`。不带 `--package` 的旧调用继续使用 Temp。leaf 的报告路径放在 ledger 同目录，避免落到宿主不允许写入的目录。CLI 负责解析 commits、拒绝空三点 diff、在写入前读取 resolved head 的 UTF-8 Git blob；working-tree 模式在临时 Git 仓库固定内容并复核源内容未在采集期间变化。把返回的 ledger path、resolved SHAs、`diff_range` 和每个 `contract_sources` 的 path/object ID/SHA-256 当作 canonical ReviewRun；失败停在 reviewer selection 前，名称冲突用新 timestamp 重试。原子创建和 fixed scope 让后续 leaf 共享同一个不可变审查对象。
+3. 用 `scripts/review_ledger.py create` 原子创建 ledger 与 fixed scope，并为每个 path contract 重复 `--source`；Impl-Package target 传 `--package <package> --ticket <Ticket>`（ledger 名由票号生成），ledger 落在包外可推算目录（`IMPL_PACKAGE_REVIEW_HOME` 优先，否则按平台默认），返回 `ledgerPath`（绝对）与 `ledgerRef`（`review-home:<相对>`），ledger 头记录所属包与 Tickets，并给出首条 `next` 命令；后续 `review_rounds.py` 只传 `--ledger`，从 ledger 头推出包与 Tickets。leaf 的报告路径放在 ledger 同目录，避免落到宿主不允许写入的目录。CLI 负责解析 commits、拒绝空三点 diff、在写入前读取 resolved head 的 UTF-8 Git blob；working-tree 模式在临时 Git 仓库固定内容并复核源内容未在采集期间变化。把返回的 ledger path、resolved SHAs、`diff_range` 和每个 `contract_sources` 的 path/object ID/SHA-256 当作 canonical ReviewRun；失败停在 reviewer selection 前，名称冲突用新 timestamp 重试。原子创建和 fixed scope 让后续 leaf 共享同一个不可变审查对象。
 
 4. Contract source 是 immutable revision evidence：reviewer 只能用 `git show <resolved-head>:<path>` 读取，不能从 working tree 读，也不能做第二次 hash/capture；tracker-only 内容留在 discovery record，不伪造 repository path。这样 reviewer 不会把可移动工作树或重复 capture 当成同一份合同证据。
 5. 按 [subagent-briefs.md](references/subagent-briefs.md) 准备 common context：target、mode/round/cap、phase、resolved SHAs/range、included commits、constraints、standards、contract sources、Spec discovery/gap、Safety decision、user policy、prior canonical ledger、assigned track/name/path；每个 leaf 收同一个 ReviewRun，Impl-Package target 的 lifecycle/Gate 仍由 `/impl-package:dev-with-track` 拥有。共同上下文保证各 track 在同一比较点上工作，而不让 leaf 重新裁决 lifecycle/Gate。
@@ -54,19 +54,19 @@ allowed-tools:
 
 ## 3. Dispatch Independent Rounds
 
-0. 常规一次 Ticket 正式审阅的完整命令序列（`--package` 只在 `create` 给；后续命令从 ledger 头读包与 Tickets，`P`/`L`/`T01` 为实际路径与票号）：
+0. 常规一次 Ticket 正式审阅的完整命令序列（`--package` 只在 `create` 给；后续命令从 ledger 头读包与 Tickets，`P`/`L`/`T01` 为实际路径与票号）。每一步都先看上一条输出里的 `next`，照抄即可；需要判断时才用 `alternatives`：
 
 ```text
-review_ledger.py create --package P --base B --head H --source S --slug t01 --ticket T01
-review_rounds.py open --ledger L --group g1 --phase initial --track "Track A"
+review_ledger.py create --package P --base B --head H --source S --ticket T01
+review_rounds.py open --ledger L
 review_rounds.py record --ledger L --report a.md
-review_rounds.py close --ledger L
-review_rounds.py triage add|fixed|verify|reopen|reclassify|downgrade --ledger L --group g1 ...
-review_rounds.py export --evidence --ledger L
-impl_package_state.py --package P evidence add
+review_rounds.py triage add --candidate 1 --severity P1
+review_rounds.py triage fixed --id F1 --commit C
+review_rounds.py triage verify --id F1
+review_rounds.py export --ledger L --apply
 ```
 
-`open / record / triage / export / status` 的输出都带 `state`（审阅组状态）与 `next`（下一条完整命令）；出错时报原因与改正命令。`record` 从报告四行头读 verdict/track/head，最后一轨返回时自动关轮，显式 `close` 仍幂等；`open` 登记本轮全部轨。轮次关闭前不得派修复、不得写 canonical summary、不得报告本轮结论。`export --evidence` 只在审阅组收敛后成功：首组完成后按 Review group continuation 用 `open --ledger L --group g2 --phase initial --track "<track>" --succeeds g1` 开全新一组，g2 收敛后才输出支持性记录（`state` 为 `converged`，`records` 为待 `evidence add` 的记录）。组未收敛时它拒绝并给出原因、`status` 的下一步与改正命令。组名在一个审阅目录内只归属一个 ledger：重名 `open` 会拒绝，续审回原 ledger，换新组带 `--succeeds`。`export` 普通模式输出已关闭轮次的汇总；`--group`/`--ticket`/`--environment` 均可省，缺省取最新组、ledger 头 Tickets、`local`。
+`open` 的 group/phase/succeeds/track 都按状态缺省：首轮 `g1` + `initial` + Track A/C，plan 阶段 Track C，closure 阶段单个 Closure，新组自动 `--succeeds` 链尾组。`record` 从报告四行头读 verdict/track/head，最后一轨返回时自动关轮；`close` 仅保留为幂等别名。`next` 是唯一主命令，`alternatives` 列出主控按报告判断时可选的其他合法命令（例如 `triage done --reason` 放弃候选、`triage reopen`、同 phase 重跑）。错误写 `<状态>: <原因>` 与 `改正：<命令>`。所有命令输出都带 `state`/`next`/`alternatives`。轮次关闭前不得派修复、不得写 canonical summary、不得报告本轮结论。组未收敛时 `export` 拒绝；收敛后 `export --ledger L --apply` 经现有 `evidence add` 整批写入 `supporting` 记录（`reviewGroup`/`reviewRound`/revision 相同即幂等），`export --ledger L` 只预览 `records`。组名在一个审阅目录内只归属一个 ledger：重名 `open` 会拒绝，续审回原 ledger，换新组带 `--succeeds`。
 
 1. 先读 [subagent-briefs.md](references/subagent-briefs.md)：common block 每轮使用，closure brief 只给 Closure verification，anti-duplicate addendum 只在 round 1 后使用。派发 matching leaf，不让 generic subagent 自己拼 track brief（调用方指定了 subagent 类型时，parent 按 subagent-briefs.md 的 Caller-Assigned Leaf 补全 skill 路径和 leaf 合同）；传入 verified reviewer `SKILL.md` path、canonical ledger path 和 leaf 独占的 report artifact path。brief 由 parent 固定，避免 generic worker 临场改变 track 合同。
 

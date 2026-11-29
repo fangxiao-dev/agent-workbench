@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import engine, facts
 
-FINDING_FIELDS = ("id", "round", "severity", "status", "summary", "class")
+FINDING_FIELDS = ("id", "round", "severity", "status", "summary", "class", "track")
 SUMMARY_ORDER = ("审阅中", "修复中", "开发中", "阻塞")
 
 
@@ -252,14 +252,25 @@ def _current(groups: list[dict]) -> dict:
     latest = group["rounds"][-1]
     open_findings = sum(1 for f in group["findings"] if f["status"] == "open")
     failed = any(t["verdict"] in facts.BAD_VERDICTS for t in latest["tracks"])
-    resolved = all(f.get("status") in ("verified", "downgraded") for f in group["findings"])
     if _group_complete(group):
         # A complete group is done: no pill may still look failed.
         tracks = {name: "PASS" for name in tracks}
     else:
-        # A failed verdict whose findings are all verified/downgraded reads as pass.
-        tracks = {name: "PASS" if value in facts.BAD_VERDICTS and group["findings"] and resolved else value
-                  for name, value in tracks.items()}
+        # Per track: a FAIL whose own findings are all closed reads as pass; without an
+        # attributable finding the track cannot be judged, so do not show the raw FAIL.
+        adjusted = {}
+        for name, value in tracks.items():
+            if value not in facts.BAD_VERDICTS:
+                adjusted[name] = value
+                continue
+            owned = [f for f in group["findings"] if f.get("track") == name]
+            if owned and all(f.get("status") in ("verified", "downgraded") for f in owned):
+                adjusted[name] = "PASS"
+            elif not owned:
+                adjusted[name] = "无法判定"
+            else:
+                adjusted[name] = value
+        tracks = adjusted
     return {"tracks": [{"track": k, "verdict": v} for k, v in tracks.items()],
             "open": not latest["closed"], "openFindings": open_findings,
             "unresolved": bool(open_findings) or failed, "groupNo": len(groups), "round": latest["n"]}

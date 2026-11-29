@@ -6,6 +6,7 @@ import subprocess
 import uuid
 from pathlib import Path
 
+from . import facts
 from .facts import read_rounds_summary, review_ledgers
 
 BATCH_STATUSES = {"open", "triaged", "closed", "superseded"}
@@ -137,6 +138,47 @@ def _current_head(package: str | Path) -> str | None:
         return None
 
 
+def _head_covered(package: Path, return_head: object, reviewed_head: object) -> bool:
+    """A return belongs to a ledger when its head is an ancestor of (or equal to) the reviewed head."""
+    if not isinstance(return_head, str) or not isinstance(reviewed_head, str):
+        return True
+    result = subprocess.run(
+        ["git", "-C", str(package), "merge-base", "--is-ancestor", return_head, reviewed_head],
+        capture_output=True, text=True, check=False, timeout=3,
+    )
+    # shortcut: non-git fixtures fall back to ticket match; a real repo with an unknown SHA does not.
+    if result.returncode not in (0, 1):
+        probe = subprocess.run(["git", "-C", str(package), "rev-parse", "--git-dir"],
+                               capture_output=True, text=True, check=False, timeout=3)
+        return probe.returncode != 0
+    return result.returncode == 0
+
+
+def _state_evidence(package: Path) -> tuple[dict, dict]:
+    state = (facts.read_package_state(package)[0] or {})
+    return state, state.get("evidenceIndex") if isinstance(state.get("evidenceIndex"), dict) else {}
+
+
+def _batch_exported(package: Path, row: dict) -> bool:
+    summary = row.get("rounds_summary") or {}
+    group, review_round, tickets = summary.get("group"), summary.get("review_round"), _strings(row.get("tickets"))
+    if not group or not isinstance(review_round, int) or not tickets:
+        return False
+    _state, index = _state_evidence(package)
+    return all(
+        any(isinstance(record, dict) and record.get("kind") == "review"
+            and record.get("reviewGroup") == group and record.get("reviewRound") == review_round
+            for record in index.get(f"review:{ticket}", []) or [])
+        for ticket in tickets
+    )
+
+
+def _tickets_satisfied(package: Path, tickets: list[str]) -> bool:
+    state, _index = _state_evidence(package)
+    rows = state.get("tickets") if isinstance(state.get("tickets"), dict) else {}
+    return bool(tickets) and all((rows.get(ticket) or {}).get("state") == "SATISFIED" for ticket in tickets)
+
+
 def _rounds(package: Path, rounds_file: str) -> dict:
     path = Path(rounds_file).expanduser()
     if not path.is_absolute():
@@ -167,16 +209,24 @@ def _implicit_batches(profile: dict, pending: list[dict], package: Path,
     """One batch per ledger in the review directories; a manual batch register is optional extra information."""
     referenced = {_path_key(package, row.get("rounds_file") or (row.get("rounds_summary") or {}).get("path"))
                   for row in list_batches(profile)}
-    tickets_by_return = {_return_id(item): _return_ticket(item)
-                         for item in [*pending, *(known_returns or [])] if isinstance(item, dict)}
+    tickets_by_return = {}
+    for item in [*pending, *(known_returns or [])]:
+        if not isinstance(item, dict):
+            continue
+        return_id, ticket = _return_id(item), _return_ticket(item)
+        code_delta = item.get("code_delta") if isinstance(item.get("code_delta"), dict) else {}
+        if return_id:
+            tickets_by_return[return_id] = (ticket, code_delta.get("head"))
     rows = []
     for ledger in review_ledgers(package):
         rounds_key = _path_key(package, ledger["rounds_path"])
         if not rounds_key or rounds_key in referenced:
             continue
         tickets = ledger["tickets"]
-        returns = [return_id for return_id, ticket in tickets_by_return.items()
-                   if return_id and ticket in tickets]
+        returns = [
+            return_id for return_id, (ticket, head) in tickets_by_return.items()
+            if return_id and ticket in tickets and _head_covered(package, head, ledger.get("reviewed_head"))
+        ]
         summary = ledger["rounds_summary"]
         rows.append({
             "batch_id": f"ledger-{Path(ledger['rounds_path']).stem}",
@@ -225,10 +275,11 @@ def status_view(profile: dict, pending_returns: list[dict], package: str | Path,
         view["head_drift"] = bool(current_head and isinstance(row.get("reviewed_head"), str)
                                   and row["reviewed_head"] and row["reviewed_head"] != current_head)
         alerts = []
+        quiet_drift = view["head_drift"] and (_batch_exported(root, view) or _tickets_satisfied(root, view["tickets"]))
         if row.get("status") != "superseded":
             if view.get("snapshot_kind") == "isolated":
                 alerts.append("隔离快照审阅：核对影响范围、确认集成后等价后处理；等价可用 evidence carry-forward 承接旧证据，否则按核对结果重新登记。")
-            if view["head_drift"]:
+            if view["head_drift"] and not quiet_drift:
                 alerts.append(f"审阅 HEAD {row['reviewed_head']} 与当前 HEAD {current_head} 不同：核对影响范围、确认等价后处理；等价可用 evidence carry-forward 承接旧证据，否则按核对结果重新登记。")
         view["alerts"] = alerts
         views.append(view)

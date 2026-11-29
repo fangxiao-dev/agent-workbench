@@ -126,7 +126,7 @@ class ReviewActionsJourneyTest(unittest.TestCase):
         created = json.loads(_run(
             REVIEW_LEDGER, "create", "--repo-root", str(self.repo), "--package", str(self.package),
             "--base", self.base, "--head", self.head, "--source",
-            self.package.relative_to(self.repo).as_posix() + "/plan.md", "--slug", slug,
+            self.package.relative_to(self.repo).as_posix() + "/plan.md",
             "--ticket", ticket,
             "--mode", "Loop", "--round-cap", "3", "--timestamp", "2611291200", cwd=self.repo,
         ).stdout)
@@ -164,7 +164,7 @@ class ReviewActionsJourneyTest(unittest.TestCase):
 
         # No batch register: the ledger header alone links the review to its Ticket.
         ledger, _rounds_file = self._review_ledger("t03-review")
-        common = ("--package", str(self.package), "--ledger", ledger)
+        common = ("--ledger", ledger)
         _run(REVIEW_ROUNDS, "open", *common, "--group", "g1", "--phase", "initial",
              "--track", "A", "--track", "C", "--track", "D", cwd=self.repo)
         recovered, _ = self._status()
@@ -206,7 +206,7 @@ class ReviewActionsJourneyTest(unittest.TestCase):
 
     def test_closed_pass_round_points_to_fresh_group_action_until_converged(self) -> None:
         ledger, _rounds_file = self._review_ledger("t03-pass")
-        common = ("--package", str(self.package), "--ledger", ledger)
+        common = ("--ledger", ledger)
         _run(REVIEW_ROUNDS, "open", *common, "--group", "g1", "--phase", "initial",
              "--track", "A", "--track", "C", cwd=self.repo)
         self._append_reviewer_dispatch("return-T03", "review-dispatch-T03-A", "reviewer-A")
