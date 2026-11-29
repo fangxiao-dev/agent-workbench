@@ -9,6 +9,7 @@ Review target:
 - Repo/worktree:
 - Target revision or PR:
 - Comparison point input:
+- ReviewRun ID:
 - Resolved base SHA:
 - Resolved head SHA:
 - Diff command/range:

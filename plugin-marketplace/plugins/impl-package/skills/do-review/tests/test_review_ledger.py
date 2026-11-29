@@ -157,7 +157,7 @@ class ReviewLedgerTests(unittest.TestCase):
         directory = self.module.package_review_directory(self.package)[2]
         self.assertEqual(path, directory / f"2601010900-my-review-{self.head[:7]}.md")
         self.assertTrue(payload["ledgerRef"].startswith("review-home:"))
-        self.assertEqual(payload["ledgerRelativePath"], payload["ledgerRef"][len("review-home:"):])
+        self.assertNotIn("ledgerRelativePath", payload)
         self.assertNotIn("ledger_path", payload)
         self.assertFalse(self.ledger_dir.exists())
         content = path.read_text(encoding="utf-8")
@@ -229,6 +229,7 @@ class ReviewLedgerTests(unittest.TestCase):
             r"review-home:\\server\share\x.md",
             "review-home:/x.md",
             "review-home:../x.md",
+            "review-home:a/C:/x.md",
         ):
             with self.assertRaises(self.module.ReviewRunError):
                 self.module.resolve_review_home_ref(bad)

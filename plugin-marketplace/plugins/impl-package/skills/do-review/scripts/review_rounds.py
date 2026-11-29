@@ -301,12 +301,35 @@ def take_over(ledger: Path, predecessor: str, group: str) -> list[str]:
     return moved
 
 
+def check_group_owner(ledger: Path, group: str) -> None:
+    """A group name identifies one Ticket's review; reusing it for another Ticket would merge their evidence."""
+    own = sorted(ledger_tickets(ledger))
+    own_state = state_path(ledger)
+    for path, state in sibling_states(ledger):
+        if path == own_state:
+            continue
+        owners = {
+            round_.get("ledger") or (path.name[: -len(".rounds.json")] + ".md")
+            for round_ in state["rounds"]
+            if round_["group"] == group
+        }
+        for name in owners:
+            other = ledger.parent / name
+            tickets = sorted(ledger_tickets(other)) if other.is_file() else []
+            if tickets != own:
+                raise ValueError(
+                    f"group {group} already belongs to {name} ({', '.join(tickets) or 'no tickets'}) in this review directory; "
+                    f"use a different group name for {', '.join(own) or 'this ledger'}"
+                )
+
+
 def open_round(args: argparse.Namespace) -> int:
     ledger = validate_ledger_path(args.ledger, args.package)
     path = state_path(ledger)
     state = load(path)
     if state["rounds"] and not state["rounds"][-1]["closed"]:
         raise ValueError(f"round {state['rounds'][-1]['round']} is still open; record every track and close it first")
+    check_group_owner(ledger, args.group)
     tracks: dict = {}
     for spec in args.track:
         label, _, leaf = spec.partition("=")

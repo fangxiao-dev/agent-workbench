@@ -148,7 +148,7 @@ EVIDENCE_ADD_EPILOG = """Every record needs kind, artifact, revision, environmen
   journey-step: {"kind":"journey-step","runId":"r1","journeyId":"J1","stepId":"J1-S1","actor":"agent","entry":"<Spec entry>","surface":"page","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
   run-setup:    {"kind":"run-setup","runId":"r1","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
   suite:        {"kind":"suite","suiteId":"<id>","artifact":"<package-relative file>","revision":"<commit>","environment":"<Spec environment>","conclusion":"supporting"}
-  review:       do not hand-write; pipe `review_rounds.py export --evidence --ledger L` into `impl_package_state.py evidence add`
+  review:       do not hand-write; pipe `review_rounds.py export --evidence --package <package> --ledger L` into `impl_package_state.py evidence add`
   release:      {"kind":"release","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
 Optional (journey-step): inputRef, outputRef, manualBy, testFile+testCase (R1 only: artifact is component test output), route (R1 text/format | R2 state visibility | R3 causal chain; the re-verification route the controller chose)."""
 

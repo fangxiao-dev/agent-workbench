@@ -501,6 +501,7 @@ def review_home_relative(value: Any) -> PurePosixPath | None:
         or windows.drive
         or windows.root
         or ".." in posix.parts
+        or any(":" in part for part in posix.parts)
         or not posix.parts
     ):
         return None

@@ -22,7 +22,7 @@ Impl-Package 的 leaf report 存在 parent 指定的包外审阅目录（ledger 
 verdict: PASS | FAIL | UNCERTAIN
 reviewed-head: <实际审阅 SHA>
 review-run: <本次 ReviewRun ID>
-review-track: <Track A/C/D>
+review-track: <track label: Track A/C/D, a custom reviewer, or the closure reviewer>
 ```
 
 ## Terminal coverage record
@@ -50,7 +50,7 @@ terminal-final 的 canonical ledger 更新且所需结果已返回后，parent �
 
 ## Canonical ledger and classification
 
-The parent owns one Markdown ledger for the whole ReviewRun. Impl-Package runs keep it in the package-external review directory derived from `IMPL_PACKAGE_REVIEW_HOME`; pass the returned `ledgerPath` (or its `review-home:` ref) to `write` and `show`. Leaf results are candidates, not accepted findings. After every round, wait for every required track, then deduplicate, verify, classify, and atomically rewrite that same ledger with verdicts, evidence, lifecycle transitions, and convergence. Never create a later-round ledger; a leaf result is not authoritative before this update.
+The parent owns one Markdown ledger for the whole ReviewRun. Impl-Package runs keep it in the package-external review directory derived from `IMPL_PACKAGE_REVIEW_HOME`; pass the returned `ledgerPath` (or its `review-home:` ref) to `write` and `show`. When rewriting the ledger, keep its `- Package:` and `- Tickets:` header lines; `record` and `export` read them. Leaf results are candidates, not accepted findings. After every round, wait for every required track, then deduplicate, verify, classify, and atomically rewrite that same ledger with verdicts, evidence, lifecycle transitions, and convergence. Never create a later-round ledger; a leaf result is not authoritative before this update.
 
 Use source labels `Track A (review-code)`, `Track C (review-code-by-spec)`, additional selected labels, `fused`, and `main-session` as applicable. Deduplicate by broken invariant or observable failure, not path or reviewer; retain every contributor for a shared issue.
 

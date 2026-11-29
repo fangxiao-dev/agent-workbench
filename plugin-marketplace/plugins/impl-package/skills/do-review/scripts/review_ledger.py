@@ -69,6 +69,7 @@ def resolve_review_home_ref(value: str) -> Path | None:
         or windows.drive
         or windows.root
         or ".." in posix.parts
+        or any(":" in part for part in posix.parts)
         or not posix.parts
     ):
         raise ReviewRunError(f"review-home path must be relative without '..': {value!r}")
@@ -396,7 +397,7 @@ def create(args: argparse.Namespace) -> int:
             path.unlink(missing_ok=True)
         raise
     output = (
-        {"ledgerRelativePath": ledger_ref[len(REVIEW_HOME_PREFIX):], "ledgerPath": str(path), "ledgerRef": ledger_ref, **review_run}
+        {"ledgerPath": str(path), "ledgerRef": ledger_ref, **review_run}
         if package is not None
         else {"ledger_path": str(path), **review_run}
     )

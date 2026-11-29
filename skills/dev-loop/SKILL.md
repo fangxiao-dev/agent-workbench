@@ -126,7 +126,7 @@ flowchart TD
 2. 正式审阅（Ticket 要求或主控判定 material risk）走 `/impl-package:do-review`：先固定 ReviewRun、开轮登记轨道，再派 reviewer；普通代码增量的 delta review 走 Dispatcher。直接派出的 reviewer 回复没有正式轮次关联时，不算正式审阅完成。
 3. 返回后登记 return，或把多个真实返回纳入同一 `batch`；batch 说明合审范围，不替代开轮。
 4. 本轮轨道收齐并关轮后再统一分诊；修复交回原执行者，复验交原审阅组。`UNCERTAIN` / `INCOMPLETE` 或缺有效 verdict 时标未收敛，不以“无 finding”冒充 PASS。
-5. `isolated` 快照或 `reviewed_head` 与当前 HEAD 不一致时，先核对影响范围，按票补审阅证据：`review_rounds.py export --evidence --ledger L | impl_package_state.py --package <package> evidence add`。
+5. `isolated` 快照或 `reviewed_head` 与当前 HEAD 不一致时，先核对影响范围、确认等价后处理：等价用 `evidence carry-forward` 承接旧证据，否则按核对结果重新登记。
 6. 记录缺失或事实不可推导时标 `unconfirmed`，只限制受影响的收口，可补登记。
 
 ## 升级规则

@@ -611,6 +611,17 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(records["revision"], "a" * 40)
 
+    def test_open_rejects_a_group_name_already_used_by_another_tickets_ledger(self) -> None:
+        self.ledger.write_text("# ledger\n\n- Tickets: `T01`\n", encoding="utf-8")
+        other = self.ledger.with_name("2611211300-other-def5678.md")
+        other.write_text("# ledger\n\n- Tickets: `T02`\n", encoding="utf-8")
+        self.assertEqual(self.open("g1", "Track A")[0], 0)
+        self.ledger = other
+        code, _, err = self.open("g1", "Track A")
+        self.assertEqual(code, 2)
+        self.assertIn("g1", err)
+        self.assertIn("different group name", err)
+
     def test_temp_ledger_record_does_not_require_a_report_header(self) -> None:
         self.open("g1", "Track A")
         report = self.ledger.parent / "plain.md"

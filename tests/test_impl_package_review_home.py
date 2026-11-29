@@ -67,6 +67,7 @@ def test_only_review_evidence_may_use_a_review_home_artifact(tmp_path: Path) -> 
         "review-home://server/share/x.md",
         r"review-home:\\server\share\x.md",
         "review-home:/x.md",
+        "review-home:a/C:/x.md",
     ],
 )
 def test_review_evidence_rejects_drive_unc_and_root_review_home_paths(tmp_path: Path, artifact: str) -> None:

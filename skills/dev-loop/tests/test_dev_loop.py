@@ -628,8 +628,8 @@ class SnapshotAlertTest(_PackageMixin, unittest.TestCase):
         view = self.view(root)
 
         alerts = view["batches"][0]["alerts"]
-        self.assertTrue(any("隔离快照审阅" in alert and "evidence add" in alert for alert in alerts))
-        self.assertEqual(view["next_step"]["command"], "按票执行 evidence add")
+        self.assertTrue(any("隔离快照审阅" in alert and "evidence carry-forward" in alert for alert in alerts))
+        self.assertEqual(view["next_step"]["command"], "核对影响范围后处理：等价用 evidence carry-forward，否则按核对结果重新登记")
 
     def test_reviewed_head_drift_alert(self) -> None:
         root = self.build({"TKT-1": "PENDING"})
@@ -642,9 +642,9 @@ class SnapshotAlertTest(_PackageMixin, unittest.TestCase):
 
         row = view["batches"][0]
         self.assertTrue(row["head_drift"])
-        self.assertTrue(any("审阅 HEAD " + "a" * 40 in alert and "evidence add" in alert
+        self.assertTrue(any("审阅 HEAD " + "a" * 40 in alert and "evidence carry-forward" in alert
                             for alert in row["alerts"]))
-        self.assertEqual(view["next_step"]["command"], "按票执行 evidence add")
+        self.assertEqual(view["next_step"]["command"], "核对影响范围后处理：等价用 evidence carry-forward，否则按核对结果重新登记")
 
 
 class AgentRoutingTest(_PackageMixin, unittest.TestCase):

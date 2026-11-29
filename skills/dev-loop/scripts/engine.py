@@ -507,7 +507,7 @@ def _next_step(facts: dict, stages: list[dict], batch_view: dict,
         return {"command": pending_review["command"], "reason": pending_review["reason"]}
     for row in batch_view.get("items", []):
         if row.get("alerts"):
-            return {"command": "按票执行 evidence add", "reason": "；".join(row["alerts"])}
+            return {"command": "核对影响范围后处理：等价用 evidence carry-forward，否则按核对结果重新登记", "reason": "；".join(row["alerts"])}
     for item in (situation or _situation_queues(facts, batch_view)).get("runnable", []):
         candidate_actions = item.get("actions", []) if isinstance(item, dict) else []
         if candidate_actions and isinstance(candidate_actions[0], dict) and candidate_actions[0].get("do"):
