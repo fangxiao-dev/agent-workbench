@@ -32,9 +32,11 @@ from .state_core import (
 REVERIFY_ROUTES = ("R1", "R2", "R3")
 
 
-def _evidence_artifact(package: Path, value: Any, field: str, *, must_exist: bool, local_ok: bool = False) -> str:
+def _evidence_artifact(package: Path, value: Any, field: str, *, must_exist: bool, local_ok: bool = False, allow_review_home: bool = False) -> str:
     """Review artifacts may live outside the package; review-home paths are checked syntactically only."""
     if isinstance(value, str) and value.strip().startswith("review-home:"):
+        if not allow_review_home:
+            raise StateError(f"{field}: review-home: paths are only valid for review evidence")
         if review_home_relative(value) is None:
             raise StateError(f"{field} must be a relative review-home path without '..': {value!r}")
         return value.strip().replace("\\", "/")
@@ -268,7 +270,14 @@ def _validate_journey_evidence_index(
             invalidated_by = record.get("invalidatedBy")
             if "invalidatedBy" in record and invalidated_by is not None and (not isinstance(invalidated_by, str) or not invalidated_by.strip()):
                 raise StateError(f"evidenceIndex[{evidence_key}] invalidatedBy must be text or null")
-            normalized_artifact = _evidence_artifact(package, record["artifact"], f"evidence {evidence_key}", must_exist=live, local_ok=True)
+            normalized_artifact = _evidence_artifact(
+                package,
+                record["artifact"],
+                f"evidence {evidence_key}",
+                must_exist=live,
+                local_ok=True,
+                allow_review_home=kind == "review",
+            )
             for field in ("revision", "environment"):
                 if not isinstance(record[field], str) or not record[field].strip():
                     raise StateError(f"evidence {evidence_key} {field} must be non-empty")
@@ -417,7 +426,9 @@ def _normalize_journey_evidence(
     for field in ("revision", "environment"):
         if not isinstance(record[field], str) or not record[field].strip():
             raise StateError(f"evidence {field} must be non-empty")
-    record["artifact"] = _evidence_artifact(package, record["artifact"], "evidence artifact", must_exist=False, local_ok=True)
+    record["artifact"] = _evidence_artifact(
+        package, record["artifact"], "evidence artifact", must_exist=False, local_ok=True, allow_review_home=kind == "review",
+    )
     record["revision"] = _validate_commit(repo, record["revision"])
 
     spec = summary["_journeySpec"]

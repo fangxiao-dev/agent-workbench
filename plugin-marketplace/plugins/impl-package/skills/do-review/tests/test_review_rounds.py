@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -26,17 +27,62 @@ class ReviewRoundsTests(unittest.TestCase):
         self.module = load_module()
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.review_home = Path(tmp.name).resolve() / "review-home"
+        self.root = Path(tmp.name).resolve()
+        self.review_home = self.root / "review-home"
         patcher = mock.patch.dict(
             os.environ,
             {"TEMP": tmp.name, "TMP": tmp.name, "IMPL_PACKAGE_REVIEW_HOME": str(self.review_home)},
         )
         patcher.start()
         self.addCleanup(patcher.stop)
-        directory = Path(tmp.name).resolve() / "do-review"
+        directory = self.root / "do-review"
         directory.mkdir()
         self.ledger = directory / "2611211200-demo-abc1234.md"
         self.ledger.write_text("# ledger\n", encoding="utf-8")
+
+    def load_ledger_module(self):
+        spec = importlib.util.spec_from_file_location("review_ledger_for_rounds", SCRIPTS / "review_ledger.py")
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def package_ledger(self, tickets: str = "T01", head: str = "d" * 40) -> Path:
+        repo = self.root / "repo"
+        package = repo / "package"
+        (package / ".impl-package").mkdir(parents=True)
+        (package / ".impl-package" / "state.json").write_text(json.dumps({"attempt": {"id": "initial"}}), encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        directory = self.load_ledger_module().package_review_directory(package)[2]
+        directory.mkdir(parents=True, exist_ok=True)
+        self.package = package
+        ledger = directory / "2611211200-demo-abc1234.md"
+        ledger.write_text(
+            "# ledger\n\n"
+            f"- Package: `{package}`\n"
+            f"- Tickets: `{tickets}`\n"
+            f"- Resolved head SHA: `{head}`\n",
+            encoding="utf-8",
+        )
+        return ledger
+
+    def write_rounds(self, ledger: Path, group: str, head: str, open_seq: int) -> None:
+        state = {
+            "schemaVersion": 2,
+            "findings": [],
+            "rounds": [{
+                "round": 1,
+                "ledger": ledger.name,
+                "group": group,
+                "groupRound": 1,
+                "phase": "initial",
+                "tracks": {"Track A": {"leaf": None, "verdict": "PASS", "report": "a.md", "reviewedHead": head, "reviewRun": "r"}},
+                "closed": True,
+                "openSeq": open_seq,
+                "closeSeq": open_seq + 1,
+            }],
+        }
+        ledger.with_suffix(".rounds.json").write_text(json.dumps(state), encoding="utf-8")
 
     def run_cli(self, *argv: str) -> tuple[int, dict | None, str]:
         out, err = io.StringIO(), io.StringIO()
@@ -468,6 +514,7 @@ class ReviewRoundsTests(unittest.TestCase):
 
 
     def test_record_reads_the_report_header_and_rejects_disagreement(self) -> None:
+        self.ledger = self.package_ledger()
         self.open("g1", "Track A")
         report = self.write_report("Track A", "PASS", "b" * 40)
         code, recorded, err = self.run_cli("record", "--report", str(report))
@@ -490,10 +537,7 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertIn("disagrees with the report header", err)
 
     def test_export_evidence_defaults_to_latest_group_and_ledger_tickets(self) -> None:
-        self.ledger.write_text(
-            "# do-review canonical ledger\n\n- Tickets: `T01, T02`\n- Resolved head SHA: `" + "d" * 40 + "`\n",
-            encoding="utf-8",
-        )
+        self.ledger = self.package_ledger(tickets="T01, T02", head="d" * 40)
         self.open("g1", "Track A")
         report = self.write_report("Track A", "PASS", "d" * 40)
         self.assertEqual(self.run_cli("record", "--report", str(report))[0], 0)
@@ -506,22 +550,77 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertTrue(all(record["artifact"].endswith(self.ledger.name) for record in records))
 
     def test_export_evidence_names_what_is_missing(self) -> None:
+        self.ledger = self.package_ledger(tickets="", head="e" * 40)
         self.open("g1", "Track A")
         code, _, err = self.run_cli("export", "--evidence")
         self.assertEqual(code, 2)
         self.assertIn("--ticket", err)
         self.ledger.write_text(
-            "# do-review canonical ledger\n\n- Tickets: `T01`\n",
+            "# do-review canonical ledger\n\n"
+            f"- Package: `{self.package}`\n- Tickets: `T01`\n- Resolved head SHA: `{'e' * 40}`\n",
             encoding="utf-8",
         )
         code, _, err = self.run_cli("export", "--evidence")
         self.assertEqual(code, 2)
         self.assertIn("open round", err)
-        report = self.write_report("Track A")
+        report = self.write_report("Track A", head="e" * 40)
         self.assertEqual(self.run_cli("record", "--report", str(report))[0], 0)
         code, records, err = self.run_cli("export", "--evidence")
         self.assertEqual(code, 0, err)
         self.assertEqual(records["ticket"], "T01")
+
+    def test_export_evidence_takes_the_latest_code_round_reviewed_head(self) -> None:
+        self.ledger.write_text(
+            "# ledger\n\n- Tickets: `T01`\n- Resolved head SHA: `" + "1" * 40 + "`\n",
+            encoding="utf-8",
+        )
+        rounds = [
+            ("FAIL", "1" * 40),
+            ("PASS", "2" * 40),
+        ]
+        state = {
+            "schemaVersion": 2,
+            "findings": [],
+            "rounds": [
+                {
+                    "round": index,
+                    "ledger": self.ledger.name,
+                    "group": "g1",
+                    "groupRound": index,
+                    "phase": "initial",
+                    "tracks": {"Track A": {"leaf": None, "verdict": verdict, "report": "a.md", "reviewedHead": head, "reviewRun": "r"}},
+                    "closed": True,
+                    "openSeq": index * 2 - 1,
+                    "closeSeq": index * 2,
+                }
+                for index, (verdict, head) in enumerate(rounds, start=1)
+            ],
+        }
+        self.ledger.with_suffix(".rounds.json").write_text(json.dumps(state), encoding="utf-8")
+        code, records, err = self.run_cli("export", "--evidence")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(records["revision"], "2" * 40)
+
+    def test_export_default_group_does_not_cross_sibling_ledgers(self) -> None:
+        other = self.ledger.with_name("2611211300-other-def5678.md")
+        other.write_text("# other\n\n- Tickets: `T02`\n", encoding="utf-8")
+        self.ledger.write_text("# ledger\n\n- Tickets: `T01`\n", encoding="utf-8")
+        self.write_rounds(self.ledger, "gA", "a" * 40, 1)
+        self.write_rounds(other, "gB", "b" * 40, 9)
+        code, records, err = self.run_cli("export", "--evidence")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(records["revision"], "a" * 40)
+
+    def test_temp_ledger_record_does_not_require_a_report_header(self) -> None:
+        self.open("g1", "Track A")
+        report = self.ledger.parent / "plain.md"
+        report.write_text("no four-line header here\n", encoding="utf-8")
+        code, recorded, err = self.run_cli("record", "--track", "Track A", "--verdict", "PASS", "--report", str(report))
+        self.assertEqual(code, 0, err)
+        self.assertIn("closed", recorded)
+        state = json.loads(self.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
+        track = state["rounds"][0]["tracks"]["Track A"]
+        self.assertEqual((track["verdict"], track["report"]), ("PASS", str(report)))
 
 
 if __name__ == "__main__":

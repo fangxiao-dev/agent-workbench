@@ -16,7 +16,7 @@ report: <review report artifact path>
 
 Use `findings: none` when no candidate exists. Each finding line must contain the slug, file and line, severity, and one sentence; leaf output is candidate evidence, not a ledger decision. Track C adds a `rule-coverage:` line after `coverage:` (3.6 packages report traced behaviors and gaps, others `n/a`); a missing line from a 3.6 Track C leaf makes that track incomplete.
 
-Impl-Package 的 leaf report 存在 parent 指定的包外审阅目录（ledger 同目录）独占路径，完整正文前写明以下四行，供终审核对来源；`record --report` 从这里读取 verdict/track/head：
+Impl-Package 的 leaf report 存在 parent 指定的包外审阅目录（ledger 同目录）独占路径，完整正文前写明以下四行；`record --report` 在这里当场读取并校验 verdict/track/head，Gate 对 `review-home:` 只做语法校验：
 
 ```text
 verdict: PASS | FAIL | UNCERTAIN
@@ -27,7 +27,7 @@ review-track: <Track A/C/D>
 
 ## Terminal coverage record
 
-terminal-final 的 canonical ledger 更新且所需结果已返回后，parent 用 `trail append` 落盘下列 `review.terminal_summary` fact。它复用已有 trail，不创建第二份 ledger。新审阅的 artifact 和 reuseEvidence 写成 `review-home:<相对审阅根的路径>`（旧包内相对路径继续有效）；report 前四行必须含上面的真实 verdict/head/run/track，各 track 使用独占 artifact。A/C required；Safety 适用时追加 Track D；旧 trail 中的 Track B 结果仍可读，不再必需。A 在最终 HEAD 重审，C/Safety 可在同一 ReviewRun 内复用旧 PASS，parent 在 reuseEvidence 中记录旧/新 SHA、该轨输入的 delta 与不受影响的依据。所有 results（含复用）报告前四行的 `review-run` 都必须等于 summary 的 `reviewRunId`，所以复用的 C/Safety PASS 必须来自同一个 ReviewRun：修复后不要为最终 HEAD 新建 ledger/ReviewRun，把最终轮作为原 ReviewRun 的下一轮记录。`trail append` 报 `progress projection mismatch` 时先跑 `package refresh-progress` 再重试。
+terminal-final 的 canonical ledger 更新且所需结果已返回后，parent 用 `trail append` 落盘下列 `review.terminal_summary` fact。它复用已有 trail，不创建第二份 ledger。新审阅的 artifact 和 reuseEvidence 写成 `review-home:<相对审阅根的路径>`（旧包内相对路径继续有效）；Gate 对 `review-home:` 只做语法校验（相对、无 `..`），不要求文件存在。report 前四行必须含上面的真实 verdict/head/run/track，各 track 使用独占 artifact。A/C required；Safety 适用时追加 Track D；旧 trail 中的 Track B 结果仍可读，不再必需。A 在最终 HEAD 重审，C/Safety 可在同一 ReviewRun 内复用旧 PASS，parent 在 reuseEvidence 中记录旧/新 SHA、该轨输入的 delta 与不受影响的依据。所有 results（含复用）报告前四行的 `review-run` 都必须等于 summary 的 `reviewRunId`，所以复用的 C/Safety PASS 必须来自同一个 ReviewRun：修复后不要为最终 HEAD 新建 ledger/ReviewRun，把最终轮作为原 ReviewRun 的下一轮记录。`trail append` 报 `progress projection mismatch` 时先跑 `package refresh-progress` 再重试。
 
 ```json
 {

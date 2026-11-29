@@ -44,7 +44,9 @@ and final classification remain with the parent.
 ## Return contract (hard)
 
 Full evidence, impact, suggested handoff, and any necessary quotation belong in the parent-supplied review report
-artifact. Return only this compact index; do not return a complete narrative or large quoted passages:
+artifact. Its first four lines must be exactly `verdict: <PASS | FAIL | UNCERTAIN>`, `reviewed-head: <the SHA you
+reviewed>`, `review-run: <the ReviewRun ID>` and `review-track: <the track label>`; `record --report` validates them.
+Return only this compact index; do not return a complete narrative or large quoted passages:
 
 ```text
 verdict: PASS | FAIL | UNCERTAIN

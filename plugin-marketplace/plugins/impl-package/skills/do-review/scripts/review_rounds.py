@@ -416,6 +416,26 @@ def record(args: argparse.Namespace) -> int:
     path = state_path(ledger)
     state = load(path)
     round_ = current_open(state, args.group)
+    if ledger_package(ledger) is None:
+        # A do-review temp ledger has no package: keep main's plain record, without report-header parsing.
+        if not args.track:
+            raise ValueError("--track is required for a do-review temp ledger")
+        if args.verdict is None:
+            raise ValueError("--verdict is required for a do-review temp ledger")
+        if not args.report.strip():
+            raise ValueError("--report must name the track's report artifact")
+        track = round_["tracks"].get(args.track)
+        if track is None:
+            raise ValueError(f"track {args.track!r} is not registered for round {round_['round']}: {', '.join(round_['tracks'])}")
+        if track["verdict"] is not None:
+            raise ValueError(f"track {args.track!r} already returned in round {round_['round']}")
+        track["verdict"], track["report"] = args.verdict, args.report
+        save(path, state)
+        pending = [label for label, t in round_["tracks"].items() if t["verdict"] is None]
+        payload = {"round": round_["round"], "track": args.track, "verdict": args.verdict, "pending": pending}
+        if not pending:
+            payload["closed"] = close_round(ledger, state, round_)
+        return emit(payload)
     report = resolve_report_path(ledger, args.report)
     header = read_report_header(report)
     report_track = header["review-track"]
@@ -497,30 +517,29 @@ def close(args: argparse.Namespace) -> int:
     return emit(close_round(ledger, state, round_))
 
 
-def latest_group(ledger: Path) -> str:
-    groups = [
-        (round_.get("openSeq", 0), round_["group"])
-        for _, state in sibling_states(ledger)
-        for round_ in state["rounds"]
-    ]
+def latest_group(state: dict) -> str:
+    """Default group for export --evidence: only this ledger's own rounds, never a sibling Ticket's ledger."""
+    groups = [(round_.get("openSeq", 0), round_["group"]) for round_ in state["rounds"]]
     if not groups:
         raise ValueError("no rounds recorded")
     return max(groups)[1]
 
 
-def reviewed_head(ledger: Path, rounds: list[dict]) -> str:
+def round_reviewed_head(ledger: Path, round_: dict) -> str:
+    """The report-header head of the selected group's latest code round."""
     heads = {
         track["reviewedHead"]
-        for round_ in rounds
         for track in round_["tracks"].values()
         if isinstance(track.get("reviewedHead"), str)
     }
     if len(heads) == 1:
         return heads.pop()
-    value = ledger_header_value(ledger, "Resolved head SHA")
-    if value and COMMIT_SHA.fullmatch(value):
-        return value
-    raise ValueError("cannot derive the reviewed head; record reports with a reviewed-head header")
+    if not heads:
+        # A do-review temp ledger records no per-track head; keep its ledger header as the legacy source.
+        value = ledger_header_value(ledger, "Resolved head SHA")
+        if value and COMMIT_SHA.fullmatch(value):
+            return value
+    raise ValueError("cannot derive the reviewed head from the latest code round; each track must report a reviewed-head header")
 
 
 def evidence_record(ledger: Path, group: str, tickets: list[str], environment: str) -> list[dict]:
@@ -535,7 +554,7 @@ def evidence_record(ledger: Path, group: str, tickets: list[str], environment: s
     latest = code_rounds[-1]
     pending = [finding["id"] for _, _, finding in group_findings(ledger, group) if blocking(finding)]
     conclusion = "supporting" if overall(latest["tracks"]) == "PASS" and not pending else "inconclusive"
-    revision = reviewed_head(ledger, rounds)
+    revision = round_reviewed_head(ledger, latest)
     source = ledger.parent / latest.get("ledger", ledger.name)
     artifact = artifact_reference(ledger, source)
     return [
@@ -561,7 +580,7 @@ def export(args: argparse.Namespace) -> int:
         tickets = args.ticket or ledger_tickets(ledger)
         if not tickets:
             raise ValueError("ledger has no registered tickets; add --ticket to `create` or pass --ticket here")
-        group = args.group or latest_group(ledger)
+        group = args.group or latest_group(state)
         records = evidence_record(ledger, group, tickets, args.environment)
         return emit(records[0] if len(records) == 1 else records)
     wanted = state["rounds"][-1]["round"] if args.round is None else args.round

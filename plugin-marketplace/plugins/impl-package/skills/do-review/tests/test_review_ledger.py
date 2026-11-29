@@ -157,6 +157,7 @@ class ReviewLedgerTests(unittest.TestCase):
         directory = self.module.package_review_directory(self.package)[2]
         self.assertEqual(path, directory / f"2601010900-my-review-{self.head[:7]}.md")
         self.assertTrue(payload["ledgerRef"].startswith("review-home:"))
+        self.assertEqual(payload["ledgerRelativePath"], payload["ledgerRef"][len("review-home:"):])
         self.assertNotIn("ledger_path", payload)
         self.assertFalse(self.ledger_dir.exists())
         content = path.read_text(encoding="utf-8")
@@ -219,6 +220,22 @@ class ReviewLedgerTests(unittest.TestCase):
             mock.patch.dict(os.environ, {"IMPL_PACKAGE_REVIEW_HOME": str(self.review_home)}, clear=True),
         ):
             self.assertEqual(self.module.review_home(), self.review_home.resolve())
+
+    def test_review_home_ref_rejects_drive_unc_root_and_parent_paths(self) -> None:
+        for bad in (
+            r"review-home:C:/x.md",
+            r"review-home:C:\x.md",
+            "review-home://server/share/x.md",
+            r"review-home:\\server\share\x.md",
+            "review-home:/x.md",
+            "review-home:../x.md",
+        ):
+            with self.assertRaises(self.module.ReviewRunError):
+                self.module.resolve_review_home_ref(bad)
+        self.assertEqual(
+            self.module.resolve_review_home_ref("review-home:a/b.md"),
+            self.review_home.resolve() / "a" / "b.md",
+        )
 
     def test_worktrees_share_one_package_directory_and_hashes_avoid_name_collisions(self) -> None:
         package = self.repo / "docs" / "pkg"

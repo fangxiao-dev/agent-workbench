@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from difflib import get_close_matches
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Iterable
 
 try:
@@ -493,8 +493,16 @@ def review_home_relative(value: Any) -> PurePosixPath | None:
     prefix, separator, relative = value.strip().partition(":")
     if prefix != "review-home" or not separator:
         return None
-    posix = PurePosixPath(relative.replace("\\", "/"))
-    if posix.is_absolute() or ".." in posix.parts or not posix.parts:
+    text = relative.replace("\\", "/")
+    posix, windows = PurePosixPath(text), PureWindowsPath(text)
+    if (
+        posix.is_absolute()
+        or windows.is_absolute()
+        or windows.drive
+        or windows.root
+        or ".." in posix.parts
+        or not posix.parts
+    ):
         return None
     return posix
 
@@ -522,7 +530,8 @@ def evidence_record_valid(
         if not isinstance(artifact, str) or not artifact.strip():
             return False
         if artifact.strip().startswith(REVIEW_HOME_PREFIX):
-            return review_home_relative(artifact) is not None
+            # Only review evidence may live outside the package; other kinds stay package-relative.
+            return record.get("kind") == "review" and review_home_relative(artifact) is not None
         relative = PurePosixPath(artifact.replace("\\", "/").partition("#")[0])
         if relative.is_absolute() or ".." in relative.parts or not relative.parts:
             return False

@@ -182,9 +182,9 @@ def status_view(profile: dict, pending_returns: list[dict], package: str | Path)
         alerts = []
         if row.get("status") != "superseded":
             if view.get("snapshot_kind") == "isolated":
-                alerts.append("隔离快照审阅：核对影响范围、确认集成后等价，并按票执行 evidence add。")
+                alerts.append("隔离快照审阅：核对影响范围、确认集成后等价，并按票执行 review_rounds.py export --evidence --ledger L | impl_package_state.py evidence add。")
             if view["head_drift"]:
-                alerts.append(f"审阅 HEAD {row['reviewed_head']} 与当前 HEAD {current_head} 不同：核对影响范围、确认等价，并按票执行 evidence add。")
+                alerts.append(f"审阅 HEAD {row['reviewed_head']} 与当前 HEAD {current_head} 不同：核对影响范围、确认等价，并按票执行 review_rounds.py export --evidence --ledger L | impl_package_state.py evidence add。")
         view["alerts"] = alerts
         views.append(view)
 

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 from datetime import datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
 LEDGER_NAME = re.compile(r"^\d{10}-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{7}\.md$")
@@ -32,7 +32,7 @@ def review_home() -> Path:
     """Root for review artifacts outside the package. Every worktree of one repo resolves to one subdirectory."""
     override = os.environ.get("IMPL_PACKAGE_REVIEW_HOME")
     if override:
-        candidate = Path(override).expanduser()
+        candidate = Path(override)
         if candidate.is_absolute():
             return candidate.resolve()
         # Relative overrides would make the directory depend on the caller's cwd.
@@ -61,21 +61,18 @@ def resolve_review_home_ref(value: str) -> Path | None:
     prefix, separator, relative = value.partition(":")
     if prefix != "review-home" or not separator:
         return None
-    posix = PurePosixPath(relative.replace("\\", "/"))
-    if posix.is_absolute() or ".." in posix.parts or not posix.parts:
+    text = relative.replace("\\", "/")
+    posix, windows = PurePosixPath(text), PureWindowsPath(text)
+    if (
+        posix.is_absolute()
+        or windows.is_absolute()
+        or windows.drive
+        or windows.root
+        or ".." in posix.parts
+        or not posix.parts
+    ):
         raise ReviewRunError(f"review-home path must be relative without '..': {value!r}")
     return review_home() / Path(*posix.parts)
-
-
-def review_home_relative(value: str) -> PurePosixPath | None:
-    """Syntax-only validation shared with the package engine; the file need not exist here."""
-    prefix, separator, relative = value.partition(":")
-    if prefix != "review-home" or not separator:
-        return None
-    posix = PurePosixPath(relative.replace("\\", "/"))
-    if posix.is_absolute() or ".." in posix.parts or not posix.parts:
-        return None
-    return posix
 
 
 def _git_common_dir(repo: Path) -> Path:
@@ -174,7 +171,11 @@ def validate_ledger_path(value: str, package: Path | None = None) -> Path:
             return validate_ledger_path(str(path), path.parents[3])
         directory = ledger_directory()
         if path.parent != directory or not LEDGER_NAME.fullmatch(path.name):
-            raise ValueError(f"ledger path must be a do-review temp ledger: {directory}\\<YYMMDDHHMM>-<slug>-<shortsha>.md")
+            raise ValueError(
+                f"ledger path must be a do-review temp ledger: {directory}\\<YYMMDDHHMM>-<slug>-<shortsha>.md; "
+                f"if this absolute path is from an earlier review run, the review root has changed (current review home: {review_home()}). "
+                "Set IMPL_PACKAGE_REVIEW_HOME to the old root or recreate the ledger."
+            )
         return path
 
     root, attempt = package_attempt_id(package)
@@ -200,7 +201,8 @@ def validate_ledger_path(value: str, package: Path | None = None) -> Path:
         return path
     raise ValueError(
         "ledger path must be in the current package Attempt's "
-        f"review directory {directory} or legacy {legacy}"
+        f"review directory {directory} or legacy {legacy}; "
+        f"if this absolute path is from an earlier review run, the review root has changed (current review home: {review_home()})."
     )
 
 
@@ -394,7 +396,7 @@ def create(args: argparse.Namespace) -> int:
             path.unlink(missing_ok=True)
         raise
     output = (
-        {"ledgerPath": str(path), "ledgerRef": ledger_ref, **review_run}
+        {"ledgerRelativePath": ledger_ref[len(REVIEW_HOME_PREFIX):], "ledgerPath": str(path), "ledgerRef": ledger_ref, **review_run}
         if package is not None
         else {"ledger_path": str(path), **review_run}
     )
