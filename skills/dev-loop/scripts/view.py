@@ -339,12 +339,56 @@ def _summary_line(tickets: list[dict], final: dict) -> str:
     return "；".join(parts) or "没有在途事项"
 
 
+# Display only: the graph draws round-open as one node per review phase.
+OPEN_NODES = {"ro-initial": "初审中", "ro-closure": "复审中", "ro-plan": "方案审阅中"}
+PHASE_NODES = {"finding-closure": "ro-closure", "plan": "ro-plan"}  # every other phase: ro-initial
+# State-table edge touching round-open -> the split node(s) that stand in for it.
+OPEN_EDGES = {
+    ("no-group", "round-open"): ("ro-initial", "ro-plan"),
+    ("round-open", "round-open"): tuple(OPEN_NODES),
+    ("round-open", "needs-triage"): ("ro-initial",),
+    ("round-open", "needs-verify"): ("ro-closure",),
+    ("round-open", "complete"): ("ro-initial",),
+    ("round-open", "plan-pass"): ("ro-plan",),
+    ("needs-triage", "round-open"): ("ro-initial",),
+    ("needs-closure", "round-open"): ("ro-closure",),
+    ("plan-recheck", "round-open"): ("ro-plan",),
+    ("plan-pass", "round-open"): ("ro-initial",),
+    ("capped", "round-open"): ("ro-initial",),
+    ("complete", "round-open"): ("ro-initial",),
+}
+
+
 def _workflow() -> dict:
-    """The state table graph, each situation tagged with its board capsule for colouring."""
+    """The state table as drawn: round-open split by phase, nodes tagged with their board capsule."""
     workflow = facts.review_workflow()
+    nodes, edges = [], []
     for row in workflow["situations"]:
-        row["status"] = SITUATION_STATUS.get(row["name"], "未开始")
-    return workflow
+        row = {**row, "state": row["name"], "status": SITUATION_STATUS.get(row["name"], "未开始")}
+        if row["name"] == "round-open":
+            nodes += [{**row, "name": name, "label": label} for name, label in OPEN_NODES.items()]
+        else:
+            nodes.append(row)
+    for source, target, label in workflow["edges"]:
+        split = OPEN_EDGES.get((source, target), ("ro-initial",))
+        if source == target == "round-open":
+            edges += [[node, node, label] for node in split]
+        elif source == "round-open":
+            edges += [[node, target, label] for node in split]
+        elif target == "round-open":
+            edges += [[source, node, label] for node in split]
+        else:
+            edges.append([source, target, label])
+    return {"situations": nodes, "edges": edges}
+
+
+def _graph_node(state: str | None, groups: list[dict]) -> str | None:
+    """Graph node of one Ticket; an open round is placed by its phase."""
+    if state != "round-open":
+        return state
+    rounds = [row for group in groups for row in group["rounds"]]
+    latest = next((row for row in reversed(rounds) if not row["closed"]), rounds[-1] if rounds else {})
+    return PHASE_NODES.get(latest.get("phase"), "ro-initial")
 
 
 def build_board(status: dict) -> dict:
@@ -368,6 +412,8 @@ def build_board(status: dict) -> dict:
         returned = (any(a.get("returned") and a.get("mode") in ("implement", "fix") for a in mine)
                     or any(r.get("subject") == f"ticket:{ticket}" for r in status.get("pending_returns") or []))
         review = next((g.get("review") for g in reversed(own) if g.get("review")), None)
+        if review:
+            review = {**review, "node": _graph_node(review.get("state"), own)}
         capsule = SITUATION_STATUS.get((review or {}).get("state"))
         if capsule is None:
             capsule = ticket_status(item.get("state"), in_flight, current["open"], current["unresolved"],
@@ -424,7 +470,7 @@ def build_board(status: dict) -> dict:
         "tickets": tickets, "final": final, "journeys": journeys, "journeyStatus": journey_status,
         "gate": {"status": gate.get("status") or "pending", "reason": gate.get("reason") or ""},
         "workflow": _workflow(),
-        "currentSituation": next((t["review"]["state"] for t in reversed(tickets) if t.get("review")), None),
+        "currentSituation": next((t["review"]["node"] for t in reversed(tickets) if t.get("review")), None),
     }
 
 
@@ -698,10 +744,10 @@ const count=g=>`${g.rounds.length} 轮 · finding ${g.findings.length}，待修 
 function reviewBlock(r){
  if(!r)return [hint('无正式审阅')];
  return [
-  h('div',{style:'margin-top:8px'},tag(WF[r.state]||r.state,'#7c3aed'),hint('state '+r.state+' · groupState '+(r.groupState||'—'))),
+  h('div',{style:'margin-top:8px'},tag(WF[r.node]||r.state,'#7c3aed'),hint('state '+r.state+' · groupState '+(r.groupState||'—'))),
   r.next?h('div',{class:'cmd'},h('code',null,shortCmd(r.next)),copyButton(r.next,'复制完整命令')):h('div',{class:'cmd'},hint('没有唯一的下一步命令')),
   (r.alternatives&&r.alternatives.length)?h('div',{class:'cmd'},hint('其他可选（点击复制完整命令）'),r.alternatives.map(a=>copyButton(a,shortCmd(a)))):null,
-  h('div',{style:'margin-top:8px'},h('button',{class:'dep',onclick:()=>openWorkflow(r.state)},'审阅流程'))
+  h('div',{style:'margin-top:8px'},h('button',{class:'dep',onclick:()=>openWorkflow(r.node)},'审阅流程'))
  ];
 }
 // display only: drop the interpreter, script path and --ledger; anything else is shown as is
@@ -710,40 +756,43 @@ function copyButton(full,label){const b=h('button',{class:'chip',title:full},lab
  const done=()=>{b.textContent='已复制';setTimeout(()=>{b.textContent=label},1500)};
  b.onclick=()=>(navigator.clipboard?navigator.clipboard.writeText(full):Promise.reject()).then(done,()=>prompt('自动复制失败，请手动复制',full));
  return b}
-// [column x, row]: the main path runs down the middle, the plan branch left, the cap right.
-const WF_POS={'no-group':[500,0],'round-open':[500,1],'needs-triage':[500,2],'fixing':[500,3],'needs-closure':[500,4],'needs-verify':[500,5],'complete':[500,6],'converged':[500,7],'exported':[500,8],
- 'plan-pass':[90,1],'plan-fixing':[90,2.7],'plan-recheck':[90,4],'capped':[910,3.5]};
-const WF_MAIN=['no-group>round-open','round-open>needs-triage','needs-triage>fixing','fixing>needs-closure','needs-verify>complete','complete>converged','converged>exported'];
-// Hand-routed curves in the same coordinates (row r is at y=40+84r, nodes are 144x40); other edges are straight.
+// [column x, row]: plan branch left, main path down the middle, the cap right.
+const WF_POS={'no-group':[500,0],'ro-initial':[500,1],'needs-triage':[500,2],'fixing':[500,3],'needs-closure':[500,4],'ro-closure':[500,5],'needs-verify':[500,6],'complete':[500,7],'converged':[500,8],'exported':[500,9],
+ 'ro-plan':[130,0],'plan-pass':[130,1],'plan-fixing':[130,2],'plan-recheck':[130,3],'capped':[760,3.5]};
+const WF_MAIN=['no-group>ro-initial','ro-initial>needs-triage','needs-triage>fixing','fixing>needs-closure','needs-closure>ro-closure','ro-closure>needs-verify','needs-verify>complete','complete>converged','converged>exported','complete>ro-initial'];
+// Hand-routed, crossing-free curves (row r is at y=40+76r, nodes are 144x40); other edges are straight.
 const WF_PATH={
- 'round-open>round-open':'M524,104 C524,72 580,72 560,102',
- 'needs-triage>round-open':'M572,200 C628,200 628,136 574,134',
- 'needs-closure>round-open':'M572,368 C730,368 730,124 574,124',
- 'complete>round-open':'M572,544 C840,544 840,114 574,115',
- 'capped>round-open':'M910,314 C910,170 780,106 574,106',
- 'needs-verify>fixing':'M572,456 C660,456 660,302 574,300',
- 'fixing>capped':'M572,284 C700,276 740,326 836,326',
- 'needs-closure>capped':'M572,382 C710,390 750,342 836,342',
- 'fixing>complete':'M428,298 C335,298 335,530 426,532',
- 'round-open>needs-verify':'M428,134 C240,150 240,460 426,460',
- 'needs-triage>complete':'M428,208 C180,220 180,544 426,544',
- 'round-open>complete':'M428,126 C105,150 115,558 426,556',
- 'round-open>plan-pass':'M428,112 C330,98 260,98 164,114',
- 'plan-pass>round-open':'M162,132 C260,144 330,134 426,120',
- 'needs-triage>plan-fixing':'M428,200 C320,200 260,267 164,267',
- 'plan-fixing>plan-recheck':'M90,287 L90,354',
- 'plan-recheck>round-open':'M162,376 C340,376 300,142 426,129'};
+ 'ro-initial>ro-initial':'M524,96 C524,68 580,68 560,94',
+ 'ro-closure>ro-closure':'M524,400 C524,372 580,372 560,398',
+ 'ro-plan>ro-plan':'M154,20 C154,-6 210,-6 190,18',
+ 'no-group>ro-plan':'M428,40 L204,40',
+ 'ro-plan>plan-pass':'M130,60 L130,94',
+ 'plan-pass>ro-initial':'M202,116 L426,116',
+ 'needs-triage>plan-fixing':'M428,184 L204,184',
+ 'plan-fixing>plan-recheck':'M130,212 L130,246',
+ 'plan-recheck>ro-plan':'M58,268 C0,268 0,40 56,40',
+ 'needs-triage>complete':'M428,200 C231,200 231,572 426,572',
+ 'fixing>complete':'M428,262 C311,262 311,564 426,564',
+ 'needs-verify>fixing':'M428,496 C364,496 364,278 426,278',
+ 'needs-triage>ro-initial':'M572,186 C620,186 620,128 574,128',
+ 'fixing>capped':'M572,268 C630,268 630,300 686,300',
+ 'needs-closure>capped':'M572,344 C630,344 630,312 686,312',
+ 'capped>ro-initial':'M760,286 C760,117 690,117 574,117',
+ 'ro-initial>complete':'M572,109 C996,109 996,568 574,568',
+ 'complete>ro-initial':'M572,582 C1076,582 1076,100 574,100'};
+// edges that start a new group are named on the graph: [text, x, y]
+const WF_LABEL={'complete>ro-initial':['新组确认',958,346],'capped>ro-initial':['封顶接替',668,172]};
 function openWorkflow(current){
  const box=$('wf'),nodes=(B.workflow||{}).situations||[],edges=(B.workflow||{}).edges||[];
  const info=h('div',{class:'wf-info','aria-live':'polite'}),g=document.createElementNS(NS,'svg');
- g.setAttribute('viewBox','0 0 1000 736');
+ g.setAttribute('viewBox','0 -6 1040 756');
  const defs=el('defs',{},g);
  for(const [id,fill] of [['wm','#94a3b8'],['wmh','#7c3aed'],['wmo','#0f172a']]){
   const m=el('marker',{id,viewBox:'0 0 10 10',refX:8,refY:5,markerWidth:9,markerHeight:9,markerUnits:'userSpaceOnUse',orient:'auto'},defs);el('path',{d:'M0,1L9,5L0,9z',fill},m)}
  // a situation added to the state table later still gets a spot (right column) and straight edges
  let extra=0;
- const at=new Map(nodes.map(s=>{const [x,r]=WF_POS[s.name]||[910,5+extra++];return [s.name,[x,40+84*r]]}));
- const describe=s=>{const out=edges.filter(e=>e[0]===s.name);return [h('b',null,s.label+(s.name===current?'（当前局面）':'')),hint(' 状态表第 '+s.row+' 行 · '+s.name),
+ const at=new Map(nodes.map(s=>{const [x,r]=WF_POS[s.name]||[940,7+extra++];return [s.name,[x,40+76*r]]}));
+ const describe=s=>{const out=edges.filter(e=>e[0]===s.name);return [h('b',null,s.label+(s.name===current?'（当前局面）':'')),hint(' 状态表第 '+s.row+' 行 · '+s.state),
   out.length?out.map(([,b,label])=>h('div',null,label+' → '+(WF[b]||b))):h('div',null,'终点，无下一步命令')]};
  const now=nodes.find(s=>s.name===current);
  const fill=content=>info.replaceChildren(...content.flat());
@@ -765,8 +814,8 @@ function openWorkflow(current){
   el('circle',{cx:x-54,cy:y,r:4.5,fill:on?'#fff':c},n);
   tx(n,x+6,y+5,s.label,{'text-anchor':'middle','font-size':14,'font-weight':600,fill:on?'#fff':'#0f172a'});
   hover(n,s.name,()=>describe(s))}
- tx(g,90,50,'方案支线',{'text-anchor':'middle','font-size':12,fill:'#64748b'});
- tx(g,910,296,'代码轮封顶',{'text-anchor':'middle','font-size':12,fill:'#64748b'});
+ for(const [key,[text,x,y]] of Object.entries(WF_LABEL))if(edges.some(([a,b])=>a+'>'+b===key))
+  tx(g,x,y,text,{'data-label':key,'font-size':13,'font-weight':600,fill:'#475569',stroke:'#fff','stroke-width':4,'paint-order':'stroke'});
  const close=h('button',{class:'close',onclick:()=>box.close()},'关闭');
  box.replaceChildren(close,h('h2',null,'正式审阅流程'),h('p',{class:'hint'},'粗线为主路径；紫色为当前局面及其出边；节点颜色同看板状态。'),g,info);
  rest();unfocus();box.showModal();

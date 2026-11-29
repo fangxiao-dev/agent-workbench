@@ -158,6 +158,28 @@ class BoardTest(unittest.TestCase):
         for source, target, _label in workflow["edges"]:
             self.assertIn(f"'{source}>{target}'", view.TEMPLATE)
 
+    def test_every_state_table_edge_is_drawn_after_splitting_round_open(self) -> None:
+        table = view.facts.review_workflow()
+        drawn = view.build_board(self.status)["workflow"]
+
+        def state(node: str) -> str:
+            return "round-open" if node in view.OPEN_NODES else node
+
+        self.assertEqual({(state(a), state(b), label) for a, b, label in drawn["edges"]},
+                         {tuple(edge) for edge in table["edges"]})
+        self.assertEqual(set(view.OPEN_EDGES),
+                         {(a, b) for a, b, _ in table["edges"] if "round-open" in (a, b)})
+        self.assertEqual({state(row["name"]) for row in drawn["situations"]},
+                         {row["name"] for row in table["situations"]})
+
+    def test_open_round_highlights_the_node_of_its_phase(self) -> None:
+        for phase, node in (("initial", "ro-initial"), ("terminal-final", "ro-initial"),
+                            ("finding-closure", "ro-closure"), ("plan", "ro-plan")):
+            with self.subTest(phase=phase):
+                groups = [{"rounds": [{"phase": "initial", "closed": True}, {"phase": phase, "closed": False}]}]
+                self.assertEqual(view._graph_node("round-open", groups), node)
+        self.assertEqual(view._graph_node("fixing", []), "fixing")
+
     def test_data_cannot_close_the_script_element(self) -> None:
         self.status["next_step"]["reason"] = "</script><script>alert(1)</script>"
         html = view.render_html(self.status)
