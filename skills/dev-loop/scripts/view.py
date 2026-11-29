@@ -339,6 +339,14 @@ def _summary_line(tickets: list[dict], final: dict) -> str:
     return "；".join(parts) or "没有在途事项"
 
 
+def _workflow() -> dict:
+    """The state table graph, each situation tagged with its board capsule for colouring."""
+    workflow = facts.review_workflow()
+    for row in workflow["situations"]:
+        row["status"] = SITUATION_STATUS.get(row["name"], "未开始")
+    return workflow
+
+
 def build_board(status: dict) -> dict:
     extra = status.get("view_extra") or {}
     items = (status.get("tickets") or {}).get("items") or []
@@ -415,7 +423,7 @@ def build_board(status: dict) -> dict:
         "warnings": list(status.get("warnings") or []) + list(extra.get("warnings") or []) + unregistered,
         "tickets": tickets, "final": final, "journeys": journeys, "journeyStatus": journey_status,
         "gate": {"status": gate.get("status") or "pending", "reason": gate.get("reason") or ""},
-        "workflow": facts.review_workflow(),
+        "workflow": _workflow(),
         "currentSituation": next((t["review"]["state"] for t in reversed(tickets) if t.get("review")), None),
     }
 
@@ -536,11 +544,23 @@ button.dep{cursor:pointer}
 .finding{display:flex;gap:6px;margin-top:4px;font-size:12px}.finding .s{flex:1;overflow-wrap:anywhere}.finding.closed{opacity:.6}
 .grid{display:grid;gap:3px;margin-top:4px}.grid div{min-height:22px;border-radius:4px;font-size:11px;text-align:center;line-height:22px;white-space:nowrap;overflow:hidden}
 .hint{color:var(--mute);font-size:12px}
-.wf-nodes{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.wf-node{border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:12px;background:#fff}
-.wf-node.hl{border-color:#7c3aed;background:#f5f3ff;color:#5b21b6;font-weight:600}
-.wf-edge{padding:3px 0;font-size:12px;border-bottom:1px dashed var(--line)}
-.wf-edge.hl{color:#5b21b6;font-weight:600}
+.wf{width:min(1080px,96vw);max-height:94vh;border:1px solid var(--line);border-radius:18px;padding:20px 24px;color:var(--ink);box-shadow:0 24px 60px #0f172a33}
+.wf::backdrop{background:#0f172a59}
+.wf h2{margin:0;font-size:20px}.wf p{margin:2px 0 0}
+.wf svg{width:100%;height:auto;max-height:calc(94vh - 252px);margin-top:8px}
+.wf-info{height:138px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:#f8fafc;padding:8px 12px;font-size:12px;margin-top:8px}
+.wf-n,.wf-e{cursor:pointer;outline:none}
+.wf-n rect{filter:drop-shadow(0 1px 3px #0f172a14)}
+.wf-n:hover rect,.wf-n:focus-visible rect{stroke:var(--ink);stroke-width:2.5}
+.wf-e .line{fill:none;stroke:#cbd5e1;stroke-width:1.5;marker-end:url(#wm)}
+.wf-e.main .line{stroke:#64748b;stroke-width:2.5}
+.wf-e .hit{fill:none;stroke:transparent;stroke-width:12}
+.wf-e.hl .line{stroke:#7c3aed;stroke-width:2;marker-end:url(#wmh)}
+.wf-e.on .line,.wf-e:hover .line,.wf-e:focus-visible .line{stroke:var(--ink);stroke-width:3;marker-end:url(#wmo)}
+.cmd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.cmd code{font-family:ui-monospace,Consolas,monospace;background:#f1f5f9;border-radius:8px;padding:5px 10px;font-size:12px;overflow-wrap:anywhere}
+.chip{font:12px ui-monospace,Consolas,monospace;color:var(--ink);border:1px solid var(--line);border-radius:999px;background:#fff;padding:3px 10px;cursor:pointer;max-width:100%;overflow-wrap:anywhere;text-align:left}
+.chip:hover{border-color:#94a3b8;background:#f8fafc}
 </style>
 </head>
 <body>
@@ -557,6 +577,7 @@ button.dep{cursor:pointer}
 <div id="warnings"></div>
 <div id="wrap"><svg id="g"></svg></div>
 <aside class="drawer" id="dr" role="dialog" aria-label="详情" inert></aside>
+<dialog class="wf" id="wf" aria-label="正式审阅流程"></dialog>
 <script type="application/json" id="board-data">__BOARD_DATA__</script>
 <script>
 const B=JSON.parse(document.getElementById('board-data').textContent);
@@ -662,7 +683,7 @@ const gate=GATE[B.gate.status]||GATE.pending;
 // drawer
 const dr=$('dr');let opener=null;
 function closeDrawer(){dr.classList.remove('on');dr.inert=true;if(opener)opener.focus({preventScroll:true})}
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!dr.inert)closeDrawer()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!dr.inert&&!$('wf').open)closeDrawer()});
 function show(from,title,...body){
  if(from)opener=from;
  const close=h('button',{class:'close',onclick:closeDrawer},'关闭');
@@ -678,18 +699,77 @@ function reviewBlock(r){
  if(!r)return [hint('无正式审阅')];
  return [
   h('div',{style:'margin-top:8px'},tag(WF[r.state]||r.state,'#7c3aed'),hint('state '+r.state+' · groupState '+(r.groupState||'—'))),
-  h('div',{class:'hint',style:'margin-top:6px;overflow-wrap:anywhere'},'next: '+(r.next||'null')),
-  (r.alternatives&&r.alternatives.length)?h('div',{class:'hint',style:'margin-top:4px;overflow-wrap:anywhere'},'alternatives: '+r.alternatives.join('  |  ')):null,
+  r.next?h('div',{class:'cmd'},h('code',null,shortCmd(r.next)),copyButton(r.next,'复制完整命令')):h('div',{class:'cmd'},hint('没有唯一的下一步命令')),
+  (r.alternatives&&r.alternatives.length)?h('div',{class:'cmd'},hint('其他可选（点击复制完整命令）'),r.alternatives.map(a=>copyButton(a,shortCmd(a)))):null,
   h('div',{style:'margin-top:8px'},h('button',{class:'dep',onclick:()=>openWorkflow(r.state)},'审阅流程'))
  ];
 }
+// display only: drop the interpreter, script path and --ledger; anything else is shown as is
+const shortCmd=c=>c.replace(/^.*?review_rounds\.py"?\s+/,'').replace(/\s+--ledger\s+"[^"]*"$/,'');
+function copyButton(full,label){const b=h('button',{class:'chip',title:full},label);
+ const done=()=>{b.textContent='已复制';setTimeout(()=>{b.textContent=label},1500)};
+ b.onclick=()=>(navigator.clipboard?navigator.clipboard.writeText(full):Promise.reject()).then(done,()=>prompt('自动复制失败，请手动复制',full));
+ return b}
+// [column x, row]: the main path runs down the middle, the plan branch left, the cap right.
+const WF_POS={'no-group':[500,0],'round-open':[500,1],'needs-triage':[500,2],'fixing':[500,3],'needs-closure':[500,4],'needs-verify':[500,5],'complete':[500,6],'converged':[500,7],'exported':[500,8],
+ 'plan-pass':[90,1],'plan-fixing':[90,2.7],'plan-recheck':[90,4],'capped':[910,3.5]};
+const WF_MAIN=['no-group>round-open','round-open>needs-triage','needs-triage>fixing','fixing>needs-closure','needs-verify>complete','complete>converged','converged>exported'];
+// Hand-routed curves in the same coordinates (row r is at y=40+84r, nodes are 144x40); other edges are straight.
+const WF_PATH={
+ 'round-open>round-open':'M524,104 C524,72 580,72 560,102',
+ 'needs-triage>round-open':'M572,200 C628,200 628,136 574,134',
+ 'needs-closure>round-open':'M572,368 C730,368 730,124 574,124',
+ 'complete>round-open':'M572,544 C840,544 840,114 574,115',
+ 'capped>round-open':'M910,314 C910,170 780,106 574,106',
+ 'needs-verify>fixing':'M572,456 C660,456 660,302 574,300',
+ 'fixing>capped':'M572,284 C700,276 740,326 836,326',
+ 'needs-closure>capped':'M572,382 C710,390 750,342 836,342',
+ 'fixing>complete':'M428,298 C335,298 335,530 426,532',
+ 'round-open>needs-verify':'M428,134 C240,150 240,460 426,460',
+ 'needs-triage>complete':'M428,208 C180,220 180,544 426,544',
+ 'round-open>complete':'M428,126 C105,150 115,558 426,556',
+ 'round-open>plan-pass':'M428,112 C330,98 260,98 164,114',
+ 'plan-pass>round-open':'M162,132 C260,144 330,134 426,120',
+ 'needs-triage>plan-fixing':'M428,200 C320,200 260,267 164,267',
+ 'plan-fixing>plan-recheck':'M90,287 L90,354',
+ 'plan-recheck>round-open':'M162,376 C340,376 300,142 426,129'};
 function openWorkflow(current){
- const nodes=(B.workflow||{}).situations||[],edges=(B.workflow||{}).edges||[];
- show(null,'正式审阅流程',
-  h('p',{class:'hint'},'节点为状态表局面（括号内为行号）；紫色为当前局面。'),
-  h('div',{class:'wf-nodes'},nodes.map(s=>h('span',{class:'wf-node'+(s.name===current?' hl':'')},s.label+' ('+s.row+')'))),
-  h('div',{style:'margin-top:14px'},edges.map(([a,b,label])=>h('div',{class:'wf-edge'+(a===current||b===current?' hl':'')},
-   h('b',null,WF[a]||a),' → ',h('b',null,WF[b]||b),hint(' · '+label)))));
+ const box=$('wf'),nodes=(B.workflow||{}).situations||[],edges=(B.workflow||{}).edges||[];
+ const info=h('div',{class:'wf-info','aria-live':'polite'}),g=document.createElementNS(NS,'svg');
+ g.setAttribute('viewBox','0 0 1000 736');
+ const defs=el('defs',{},g);
+ for(const [id,fill] of [['wm','#94a3b8'],['wmh','#7c3aed'],['wmo','#0f172a']]){
+  const m=el('marker',{id,viewBox:'0 0 10 10',refX:8,refY:5,markerWidth:9,markerHeight:9,markerUnits:'userSpaceOnUse',orient:'auto'},defs);el('path',{d:'M0,1L9,5L0,9z',fill},m)}
+ // a situation added to the state table later still gets a spot (right column) and straight edges
+ let extra=0;
+ const at=new Map(nodes.map(s=>{const [x,r]=WF_POS[s.name]||[910,5+extra++];return [s.name,[x,40+84*r]]}));
+ const describe=s=>{const out=edges.filter(e=>e[0]===s.name);return [h('b',null,s.label+(s.name===current?'（当前局面）':'')),hint(' 状态表第 '+s.row+' 行 · '+s.name),
+  out.length?out.map(([,b,label])=>h('div',null,label+' → '+(WF[b]||b))):h('div',null,'终点，无下一步命令')]};
+ const now=nodes.find(s=>s.name===current);
+ const fill=content=>info.replaceChildren(...content.flat());
+ const rest=()=>fill(now?describe(now):[hint('悬停节点看下一步命令，悬停连线看触发命令。')]);
+ const lines=el('g',{},g),edgeEls=[];
+ function hover(target,name,content){
+  const on=()=>{fill(content());edgeEls.forEach(([a,e])=>e.classList.toggle('on',a===name))};
+  const off=()=>{rest();edgeEls.forEach(([,e])=>e.classList.remove('on'))};
+  for(const [type,fn] of [['mouseenter',on],['focus',on],['mouseleave',off],['blur',off]])target.addEventListener(type,fn)}
+ for(const [a,b,label] of edges){if(!at.has(a)||!at.has(b))continue;
+  const key=a+'>'+b,main=WF_MAIN.includes(key),[x1,y1]=at.get(a),[x2,y2]=at.get(b);
+  const d=WF_PATH[key]||(main?`M${x1},${y1+20} L${x2},${y2-22}`:`M${x1},${y1} L${x2},${y2}`);
+  const e=el('g',{class:'wf-e'+(main?' main':'')+(a===current?' hl':''),'data-edge':key,tabindex:0,role:'img','aria-label':`${WF[a]||a} → ${WF[b]||b}：${label}`},lines);
+  el('path',{class:'line',d},e);el('path',{class:'hit',d},e);
+  hover(e,null,()=>[h('b',null,(WF[a]||a)+' → '+(WF[b]||b)),h('div',null,'触发：'+label)]);edgeEls.push([a,e])}
+ for(const s of nodes){const [x,y]=at.get(s.name),on=s.name===current,c=COL[s.status]||IDLE;
+  const n=el('g',{class:'wf-n','data-node':s.name,tabindex:0,role:'img','aria-label':s.label+(on?'，当前局面':'')},g);
+  el('rect',{x:x-72,y:y-20,width:144,height:40,rx:14,fill:on?'#7c3aed':TINT[c]||'#fff',stroke:on?'#5b21b6':c,'stroke-width':1.5},n);
+  el('circle',{cx:x-54,cy:y,r:4.5,fill:on?'#fff':c},n);
+  tx(n,x+6,y+5,s.label,{'text-anchor':'middle','font-size':14,'font-weight':600,fill:on?'#fff':'#0f172a'});
+  hover(n,s.name,()=>describe(s))}
+ tx(g,90,50,'方案支线',{'text-anchor':'middle','font-size':12,fill:'#64748b'});
+ tx(g,910,296,'代码轮封顶',{'text-anchor':'middle','font-size':12,fill:'#64748b'});
+ const close=h('button',{class:'close',onclick:()=>box.close()},'关闭');
+ box.replaceChildren(close,h('h2',null,'正式审阅流程'),h('p',{class:'hint'},'粗线为主路径；紫色为当前局面及其出边；节点颜色同看板状态。'),g,info);
+ rest();unfocus();box.showModal();
 }
 function openTicket(t,from){
  show(from,t.id+' '+t.title,

@@ -151,6 +151,13 @@ class BoardTest(unittest.TestCase):
         self.assertEqual([r["n"] for r in board["final"]["rounds"]], [3])
         self.assertEqual(board["journeys"], [])
 
+    def test_workflow_graph_places_every_situation_and_routes_every_edge(self) -> None:
+        workflow = view.build_board(self.status)["workflow"]
+        for row in workflow["situations"]:
+            self.assertIn(f"'{row['name']}':[", view.TEMPLATE)
+        for source, target, _label in workflow["edges"]:
+            self.assertIn(f"'{source}>{target}'", view.TEMPLATE)
+
     def test_data_cannot_close_the_script_element(self) -> None:
         self.status["next_step"]["reason"] = "</script><script>alert(1)</script>"
         html = view.render_html(self.status)
