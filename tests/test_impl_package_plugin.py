@@ -64,7 +64,7 @@ def test_host_manifests_and_marketplaces_share_plugin_identity() -> None:
     claude_marketplace = load_json(MARKETPLACE / ".claude-plugin" / "marketplace.json")
 
     assert codex["name"] == claude["name"] == "impl-package"
-    assert codex["version"] == claude["version"] == "0.4.3"
+    assert codex["version"] == claude["version"] == "0.4.4"
     assert codex["skills"] == claude["skills"] == "./skills/"
     assert codex["hooks"] == "./hooks/codex-hooks.json"
     assert claude["hooks"] == "./hooks/claude-hooks.json"
