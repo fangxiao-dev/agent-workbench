@@ -429,6 +429,7 @@ def _review_actions(facts: dict, batch_view: dict, situation: dict,
                             "reason": f"{ticket} 当前轮次已 PASS，但 group {group} 未收敛；do-review 下一步：{next_action or '继续确认审阅组'}。",
                             "important": False, "kind": "pending-return"})
 
+    situation_actions: list[dict] = []
     for item in situation.get("runnable", []):
         if not isinstance(item, dict) or item.get("source") == "pending-review":
             continue
@@ -442,10 +443,24 @@ def _review_actions(facts: dict, batch_view: dict, situation: dict,
         skill = candidate.get("skill") or candidate.get("by") or "Situation"
         if skill == "dispatch":
             skill = "Dispatcher"
-        actions.append({"object": item.get("slug") or item.get("subject") or item.get("candidate_id"),
-                        "skill": skill, "command": command,
-                        "reason": item.get("reason", item.get("candidate_id", "Situation action")),
-                        "important": False, "kind": "situation"})
+        slug = item.get("slug")
+        subject = item.get("subject") or item.get("candidate_id")
+        same = next((a for a in situation_actions if slug and a["slug"] == slug and a["skill"] == skill), None)
+        if same:
+            same["subjects"].append(subject)
+            continue
+        situation_actions.append({"slug": slug, "skill": skill, "command": command, "subjects": [subject],
+                                  "reason": item.get("reason", item.get("candidate_id", "Situation action"))})
+    for row in situation_actions:
+        subjects = list(dict.fromkeys(str(s) for s in row["subjects"] if s))
+        many = len(subjects) > 1
+        reason = row["reason"]
+        if many:
+            reason = (f"【重要】{len(subjects)} 个对象同为 {row['slug']}（{', '.join(subjects)}）：先按依赖挑一个 ready 的执行，"
+                      f"其余随后重读 status；命令以第一个为例。{reason}")
+        actions.append({"object": row["slug"] or (subjects[0] if subjects else None), "subjects": subjects,
+                        "skill": row["skill"], "command": row["command"], "reason": reason,
+                        "important": many, "kind": "situation"})
     return sorted(actions, key=lambda action: (not action["important"], str(action["object"]),
                                                str(action.get("return_id", ""))))
 

@@ -532,7 +532,7 @@ class ImplPackageStateTests(unittest.TestCase):
         ticket.write_text(
             text.replace(
                 "\n## Coverage\n",
-                "\n- 到达路径：entry → EXISTS: DatevPolicyWorkbenchDto → arrival\n\n## Coverage\n",
+                "\n- 到达路径：entry → EXISTS: DatevPolicyWorkbenchDto（前置包产出） → arrival\n\n## Coverage\n",
             ),
             encoding="utf-8",
         )
