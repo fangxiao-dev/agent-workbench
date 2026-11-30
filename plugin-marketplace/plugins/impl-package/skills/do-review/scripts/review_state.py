@@ -160,15 +160,9 @@ def latest_group(ledger: Path) -> str | None:
 
 
 def chain_view(ledger: Path) -> tuple[list[dict], list[dict], list[dict]]:
-    """Rounds, findings and triage-done rows along the group chains this ledger owns."""
-    every = all_rounds(ledger)
-    # chain_groups reaches outside this file only for takeovers recorded before they were refused.
-    groups = {group for r in load(state_path(ledger))["rounds"] for group in chain_groups(every, r["group"])}
-    return (
-        [r for r in every if r["group"] in groups],
-        [f for _, _, f in all_findings(ledger) if f.get("group") in groups],
-        [row for row in triage_done_rows(ledger) if row.get("group") in groups],
-    )
+    """Rounds, findings and triage-done rows of this ledger: everything its group chains hold."""
+    state = load(state_path(ledger))
+    return state["rounds"], state["findings"], state["triageDone"]
 
 
 def chain_groups(rounds: list[dict], tail: str) -> list[str]:

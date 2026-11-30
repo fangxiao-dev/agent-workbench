@@ -72,15 +72,19 @@ def current_open(state: dict, group: str | None = None) -> dict:
     return rounds[-1]
 
 
+def require_own_group(ledger: Path, group: str, verb: str) -> None:
+    for path, state in sibling_states(ledger)[1:]:
+        if any(round_["group"] == group for round_ in state["rounds"]):
+            owner = path.name[: -len(".rounds.json")] + ".md"
+            raise ValueError(f"组 {group} 属于 {owner}，只能{verb}本 ledger 的组")
+
+
 def check_predecessor(ledger: Path, group: str, predecessor: str) -> None:
     if predecessor == group:
         raise ValueError("a group cannot succeed itself")
     if group_rounds(ledger, group):
         raise ValueError("--succeeds belongs on the first round of a fresh group")
-    for path, state in sibling_states(ledger)[1:]:
-        if any(round_["group"] == predecessor for round_ in state["rounds"]):
-            owner = path.name[: -len(".rounds.json")] + ".md"
-            raise ValueError(f"组 {predecessor} 属于 {owner}，只能接替本 ledger 的组")
+    require_own_group(ledger, predecessor, "接替")
     previous = group_status(ledger, predecessor)
     if not (previous["complete"] or previous["capReached"]):
         raise ValueError(
@@ -97,18 +101,12 @@ def check_predecessor(ledger: Path, group: str, predecessor: str) -> None:
         )
 
 
-def take_over(ledger: Path, predecessor: str, group: str) -> list[str]:
-    # Sibling files too: `triage --group` from another ledger records the finding there.
+def take_over(state: dict, predecessor: str, group: str) -> list[str]:
     moved: list[str] = []
-    for path, state in sibling_states(ledger):
-        changed = False
-        for finding in state["findings"]:
-            if finding["group"] == predecessor and blocking(finding):
-                finding["group"], finding["from"] = group, predecessor
-                moved.append(finding["id"])
-                changed = True
-        if changed:
-            save(path, state)
+    for finding in state["findings"]:
+        if finding["group"] == predecessor and blocking(finding):
+            finding["group"], finding["from"] = group, predecessor
+            moved.append(finding["id"])
     return moved
 
 
@@ -186,8 +184,7 @@ def open_round(args) -> int:
             warnings.append(
                 f"{depth} fresh groups in a row have not converged: stop and decide whether the requirement can be cut near its root, or ask the Owner"
             )
-        taken = take_over(ledger, succeeds, group)
-        state = load(path)
+        taken = take_over(state, succeeds, group)
     round_ = {
         "round": len(state["rounds"]) + 1,
         "ledger": ledger.name,
@@ -256,27 +253,22 @@ def artifact_reference_for(ledger: Path, path: Path) -> str:
     return str(resolved)
 
 
-def verify_plan_gaps(ledger: Path, round_: dict) -> list[str]:
+def verify_plan_gaps(state: dict, round_: dict) -> list[str]:
     verified: list[str] = []
-    for path, state in sibling_states(ledger):
-        changed = False
-        for finding in state["findings"]:
-            if (finding["group"] == round_["group"] and finding["source"] == "plan-gap"
-                    and finding["status"] == "fixed"
-                    and finding.get("fixedSeq", 0) < round_.get("openSeq", 0)):
-                finding["status"] = "verified"
-                verified.append(finding["id"])
-                changed = True
-        if changed:
-            save(path, state)
+    for finding in state["findings"]:
+        if (finding["group"] == round_["group"] and finding["source"] == "plan-gap"
+                and finding["status"] == "fixed"
+                and finding.get("fixedSeq", 0) < round_.get("openSeq", 0)):
+            finding["status"] = "verified"
+            verified.append(finding["id"])
     return verified
 
 
 def close_round(ledger: Path, state: dict, round_: dict) -> dict:
     round_["closed"] = True
     round_["closeSeq"] = next_seq(ledger)
+    verified = verify_plan_gaps(state, round_) if round_["phase"] == "plan" and overall(round_["tracks"]) == "PASS" else []
     save(state_path(ledger), state)
-    verified = verify_plan_gaps(ledger, round_) if round_["phase"] == "plan" and overall(round_["tracks"]) == "PASS" else []
     result = summary(state, round_, ledger)
     if verified:
         result["verifiedPlanGaps"] = verified
@@ -363,6 +355,7 @@ def triage_round(ledger: Path, group: str, action: str, number: int | None,
 def triage(args) -> int:
     ledger = validate_ledger_path(args.ledger, args.package)
     group = require_latest_group(ledger, args.group)
+    require_own_group(ledger, group, "操作")
     action = args.action
     if action == "done":
         if not (args.reason and args.reason.strip()):

@@ -7,7 +7,7 @@
 ## 1. 对象（与 main 相同，仅列差异）
 
 - 终审 ledger 用 `review_ledger.py create --terminal` 建立，头部多一行 `- Terminal: `true``；其全范围轮（首轮、新组确认、封顶接替）缺省 `terminal-final`，closure 与 plan 不变。状态表模板里的 `{full_phase}` 即这个缺省（普通 ledger 为 `initial`）。
-- 组归开出它首轮的 ledger。局面推导、链尾组、`--succeeds` 缺省、缺省组和导出门槛只沿本 ledger 拥有的组链（本 ledger 的组及其 `succeeds` 前序组）；`--succeeds` 只接受本 ledger 的组。同目录其他 ledger 只用于组名唯一性（新组号全目录递增）和读取、迁移记在那里的本组 finding。
+- 组归开出它首轮的 ledger。局面推导、链尾组、`--succeeds` 缺省、缺省组和导出门槛只沿本 ledger 拥有的组链（本 ledger 的组及其 `succeeds` 前序组）；组、finding 与 `--succeeds` 都只能操作本 ledger 的组。同目录其他 ledger 只用于组名唯一性（新组号全目录递增）。
 - ledger 头固定 `Package`、`Tickets`、base、head。`--ticket` 单票时可由调用上下文给出，必填（证据归属需要）。
 - 组名在审阅目录内唯一，缺省自动 `g1, g2…`；新组 `succeeds` 链尾组。
 - 轮：`plan / initial / finding-closure / terminal-final`，轨道每轮由 `open` 决定（见 §4），不在 ledger 固定。

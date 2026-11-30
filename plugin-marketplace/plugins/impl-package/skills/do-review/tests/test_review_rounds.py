@@ -234,6 +234,24 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertRegex(err, r"改正：.* open --phase initial ")
         self.assertFalse(self.ledger.with_suffix(".rounds.json").exists())
 
+    def test_triage_on_another_ledgers_group_is_refused(self) -> None:
+        first = self.ledger
+        self.run_round("g1", verdict="FAIL")
+        self.add("g1")
+        before = first.with_suffix(".rounds.json").read_text(encoding="utf-8")
+        self.ledger = self.make_ledger("2611211300-t02-abc1234.md")
+        actions = (["add", "--summary", "x", "--severity", "P1"], ["done", "--reason", "no"],
+                   ["fixed", "--id", "F1", "--commit", "abc"], ["verify", "--id", "F1"], ["reopen", "--id", "F1"],
+                   ["reclassify", "--id", "F1", "--severity", "P2"], ["downgrade", "--id", "F1", "--reason", "no"])
+        for action in actions:
+            with self.subTest(action=action[0]):
+                code, _, err = self.run_cli("triage", *action, "--group", "g1")
+                self.assertEqual(code, 2)
+                self.assertIn(f"no-group: 组 g1 属于 {first.name}，只能操作本 ledger 的组", err)
+                self.assertRegex(err, r"改正：.* open --phase initial ")
+        self.assertEqual(first.with_suffix(".rounds.json").read_text(encoding="utf-8"), before)
+        self.assertFalse(self.ledger.with_suffix(".rounds.json").exists())
+
     def test_rejected_command_adds_no_row(self) -> None:
         self.assertEqual(self.run_cli("open")[0], 0)
         self.assertEqual(self.run_cli("open")[0], 2)

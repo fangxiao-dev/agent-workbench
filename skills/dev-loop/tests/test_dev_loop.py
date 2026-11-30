@@ -462,13 +462,6 @@ class DiskLedgerTest(unittest.TestCase):
         stages = engine.derive_pipeline(_pipeline_facts(rounds=[summary]))
         self.assertEqual(next(row for row in stages if row["id"] == "final-review")["status"], "done")
 
-    def test_board_decision_reads_the_chain_beyond_its_own_file(self) -> None:
-        self.ledger("old", [self.round("old", 1, "g1", "initial")])
-        successor = self.ledger("new", [self.round("new", 2, "g2", "initial", succeeds="g1")])
-        # The caller's one-file snapshot lacks g1; the ledger on disk is read through chain_view.
-        decision = facts.review_decision(successor, json.loads(successor.read_text(encoding="utf-8")))
-        self.assertEqual(decision["state"], "converged")
-
 
 class BatchCoverageTest(_PackageMixin, unittest.TestCase):
     def _two_returns(self) -> Path:
