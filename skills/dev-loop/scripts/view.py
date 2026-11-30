@@ -341,9 +341,10 @@ def _summary_line(tickets: list[dict], final: dict) -> str:
 
 
 WF_COLUMN_ORDER = ("plan", "main", "cap")
-WF_COLUMN_CENTERS = {"plan": 130, "main": 500, "cap": 760}
-WF_NODE_WIDTH, WF_NODE_HEIGHT, WF_ROW_GAP = 144, 40, 76
-WF_EDGE_LANE_GAP = 18
+WF_COLUMN_CENTERS = {"plan": 130, "main": 500, "cap": 740}
+WF_NODE_WIDTH, WF_NODE_HEIGHT, WF_ROW_GAP = 144, 52, 92
+WF_EDGE_LANE_GAP, WF_LANE_MARGIN = 16, 28
+WF_LABEL_CHAR, WF_LABEL_HEIGHT = 13, 16
 WF_ROUTE_BACK = ("loop", "return-left", "return-right", "return-inner")
 
 
@@ -394,33 +395,137 @@ def _workflow_layout(nodes: list[dict], edges: list[dict]) -> dict[str, dict]:
     return positions
 
 
+def _workflow_routes(nodes: list[dict], edges: list[dict]) -> None:
+    """Orthogonal `points` per edge, from node columns/rows and the table's channel and badge.
+
+    Self edges loop above the node; the next row of the same column is a straight drop. Other edges
+    of the main column run in right-hand lanes ("left-gap": left of main), plan-to-main edges in the
+    gap between them, plan-internal ones left of plan. An edge down into a column further right
+    leaves from the bottom and turns once.
+    """
+    by_name = {node["name"]: node for node in nodes}
+    main_x = next((n["x"] for n in nodes if n["column"] == "main"), 0)
+    columns: dict[str, list[str]] = {}
+    for node in sorted(nodes, key=lambda n: n["y"]):
+        columns.setdefault(node["column"], []).append(node["name"])
+    half_w, half_h = WF_NODE_WIDTH / 2, WF_NODE_HEIGHT / 2
+    lanes: dict[str, list[dict]] = {"right": [], "gap": [], "outer": []}
+    ports: dict[tuple, list] = {}
+    for edge in edges:
+        a, b = by_name[edge["source"]], by_name[edge["target"]]
+        x, y = a["x"], a["y"]
+        column = columns[a["column"]]
+        if a is b:
+            top = y - half_h
+            edge["points"] = [[x + 24, top], [x + 24, top - 14], [x + 56, top - 14], [x + 56, top]]
+        elif a["column"] == b["column"] and column.index(b["name"]) == column.index(a["name"]) + 1:
+            edge["points"] = [[x, y + half_h], [x, b["y"] - half_h]]
+        elif x >= main_x and b["x"] > x and b["y"] > y:
+            # Down out of the bottom, then right into the side column: nothing else runs there.
+            drop = x + half_w - 24
+            edge["points"] = [[drop, y + half_h], [drop, b["y"]], [b["x"] - half_w, b["y"]]]
+        else:
+            if min(x, b["x"]) >= main_x:
+                group = "gap" if a["column"] == b["column"] and edge["channel"] == "left-gap" else "right"
+            elif max(x, b["x"]) < main_x:
+                group = "outer"
+            else:
+                group = "gap"
+            lanes[group].append(edge)
+
+    def span(edge: dict) -> tuple:
+        return tuple(sorted((by_name[edge["source"]]["y"], by_name[edge["target"]]["y"])))
+
+    right_edge = max((n["x"] for n in nodes), default=0) + half_w
+    main_left = main_x - half_w
+    outer_left = min((n["x"] for n in nodes), default=0) - half_w
+    for group, members in lanes.items():
+        # Short spans sit closest to their nodes; gap edges that stay in main sit next to main.
+        members.sort(key=lambda e: (bool(e["badge"]),
+                                    by_name[e["source"]]["column"] != by_name[e["target"]]["column"],
+                                    span(e)[1] - span(e)[0], span(e)))
+        packed: list[list[tuple]] = []
+        offsets: list[float] = []
+        offset = 0.0
+        for edge in members:
+            low, high = span(edge)
+            # Disjoint spans share a lane; a labelled edge keeps its own and reserves room for the text.
+            index = None if edge["badge"] else next(
+                (i for i, used in enumerate(packed)
+                 if all(low > h + WF_NODE_HEIGHT or high < l - WF_NODE_HEIGHT for l, h in used)), None)
+            if index is None:
+                index = len(packed)
+                packed.append([])
+                offsets.append(offset)
+                offset += WF_EDGE_LANE_GAP + (len(edge["badge"]) * WF_LABEL_CHAR + 8 if edge["badge"] else 0)
+            packed[index].append((low, high))
+            edge["lane"] = index
+            distance = WF_LANE_MARGIN + offsets[index]
+            lane_x = (right_edge + distance if group == "right"
+                      else (main_left if group == "gap" else outer_left) - distance)
+            edge["_x"] = lane_x
+            for end, (own, other) in enumerate(((edge["source"], edge["target"]),
+                                                (edge["target"], edge["source"]))):
+                node = by_name[own]
+                side = 1 if lane_x > node["x"] else -1
+                ports.setdefault((own, side), []).append(
+                    (by_name[other]["y"], abs(lane_x - node["x"]), edge, end))
+
+    ends: dict[tuple, list] = {}
+    for (name, side), members in ports.items():
+        node = by_name[name]
+        # Edges leaving upward take the top ports (inner lane first), downward ones the bottom
+        # (inner lane last), so the stubs of one node side never cross each other.
+        members.sort(key=lambda m: (0, m[1]) if m[0] < node["y"] else (1, -m[1]))
+        step = (WF_NODE_HEIGHT - 12) / max(1, len(members) - 1)
+        for index, (_other, _distance, edge, end) in enumerate(members):
+            offset = 0 if len(members) == 1 else index * step - half_h + 6
+            ends[(id(edge), end)] = [node["x"] + side * half_w, node["y"] + offset]
+    for edge in edges:
+        if "_x" in edge:
+            lane_x = edge.pop("_x")
+            start, end = ends[(id(edge), 0)], ends[(id(edge), 1)]
+            edge["points"] = [start, [lane_x, start[1]], [lane_x, end[1]], end]
+
+
+def _workflow_labels(edges: list[dict]) -> None:
+    """Put each badge right of its edge's longest vertical run, at the clear height nearest its middle."""
+    flat = [(p[1], min(p[0], q[0]), max(p[0], q[0])) for e in edges
+            for p, q in zip(e["points"], e["points"][1:]) if p[1] == q[1]]
+    for edge in edges:
+        if not edge["badge"]:
+            continue
+        runs = [(p, q) for p, q in zip(edge["points"], edge["points"][1:]) if p[0] == q[0]]
+        p, q = max(runs, key=lambda run: abs(run[0][1] - run[1][1]))
+        x, (low, high) = p[0] + 6, sorted((p[1], q[1]))
+        width = len(edge["badge"]) * WF_LABEL_CHAR
+        middle = (low + high) / 2
+        blocked = [y for y, left, right in flat if left < x + width and right > x]
+        choices = sorted(range(int(low) + 10, int(high) - 9, 2), key=lambda y: abs(y - middle))
+        y = next((y for y in choices if all(abs(y - other) > WF_LABEL_HEIGHT / 2 + 2 for other in blocked)),
+                 middle)
+        edge["label_box"] = [x, y - WF_LABEL_HEIGHT / 2, width, WF_LABEL_HEIGHT]
+
+
 def _workflow() -> dict:
-    """The table's split nodes and edges with computed column/topology positions."""
+    """The table's split nodes and edges with computed positions and routes."""
     workflow_data = _review_workflow_data()
     nodes = [dict(node) for node in workflow_data["display_nodes"]]
     edges = [dict(edge) for edge in workflow_data["display_edges"]]
     positions = _workflow_layout(nodes, edges)
     for node in nodes:
         node.update(positions[node["name"]])
-    lanes: dict[str, int] = {}
-    lane_group = {"outer-right": "right", "return-right": "right", "return-left": "left",
-                  "inner-left": "inner", "inner-right": "inner-right",
-                  "return-inner": "inner", "left-gap": "gap"}
-    for edge in edges:
-        group = lane_group.get(edge["channel"])
-        if group:
-            edge["lane"] = lanes.get(group, 0)
-            lanes[group] = edge["lane"] + 1
-    min_x = min((node["x"] for node in nodes), default=500)
-    max_x = max((node["x"] for node in nodes), default=500)
-    max_y = max((node["y"] for node in nodes), default=40)
-    left = min(0, min_x - WF_NODE_WIDTH / 2 - 24
-               - max(0, lanes.get("left", 0) - 1) * WF_EDGE_LANE_GAP - 16)
-    right = max_x + WF_NODE_WIDTH / 2 + 96 + lanes.get("right", 0) * WF_EDGE_LANE_GAP
-    bottom = max_y + WF_NODE_HEIGHT / 2 + 40
+    _workflow_routes(nodes, edges)
+    _workflow_labels(edges)
+    xs = [p[0] for e in edges for p in e["points"]]
+    xs += [n["x"] + side * WF_NODE_WIDTH / 2 for n in nodes for side in (-1, 1)]
+    xs += [e["label_box"][0] + e["label_box"][2] for e in edges if "label_box" in e]
+    ys = [p[1] for e in edges for p in e["points"]]
+    ys += [n["y"] + side * WF_NODE_HEIGHT / 2 for n in nodes for side in (-1, 1)]
+    left, top = min(xs, default=0) - 16, min(ys, default=0) - 12
     return {"situations": nodes, "edges": edges, "nodeWidth": WF_NODE_WIDTH,
-            "nodeHeight": WF_NODE_HEIGHT, "laneGap": WF_EDGE_LANE_GAP,
-            "viewBox": f"{left} -16 {max(1000, right - left + 24)} {bottom + 16}"}
+            "nodeHeight": WF_NODE_HEIGHT,
+            "viewBox": f"{left} {top} {max(xs, default=0) + 16 - left} {max(ys, default=0) + 12 - top}"}
 
 
 def _phase_node(phase: str | None) -> str:

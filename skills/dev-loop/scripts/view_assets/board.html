@@ -210,44 +210,15 @@ function copyButton(full,label){const b=h('button',{class:'chip',title:full},lab
  const done=()=>{b.textContent='已复制';setTimeout(()=>{b.textContent=label},1500)};
  b.onclick=()=>(navigator.clipboard?navigator.clipboard.writeText(full):Promise.reject()).then(done,()=>prompt('自动复制失败，请手动复制',full));
  return b}
-const WF_NODE={w:B.workflow.nodeWidth,h:B.workflow.nodeHeight},WFLANE=B.workflow.laneGap;
-function workflowPath(edge,from,to,nodes){
- const {x:x1,y:y1}=from,{x:x2,y:y2}=to,route=edge.channel;
- const minX=Math.min(...nodes.map(n=>n.x-WF_NODE.w/2)),maxX=Math.max(...nodes.map(n=>n.x+WF_NODE.w/2));
- if(route==='loop')return `M${x1+20},${y1-20} C${x1+20},${y1-48} ${x1+66},${y1-48} ${x1+60},${y1-20}`;
- if(route==='outer-right'||route==='return-right'){
-  const lane=maxX+24+(edge.lane||0)*WFLANE;
-  return `M${x1+WF_NODE.w/2},${y1} C${lane},${y1} ${lane},${y2} ${x2+WF_NODE.w/2},${y2}`;
- }
- if(route==='return-left'){
-  const lane=minX-24-(edge.lane||0)*WFLANE;
-  return `M${x1-WF_NODE.w/2},${y1} C${lane},${y1} ${lane},${y2} ${x2-WF_NODE.w/2},${y2}`;
- }
- if(route==='inner-right'){
-  const main=nodes.find(n=>n.column==='main')?.x??x1;
-  const lane=main+140+(edge.lane||0)*WFLANE;
-  return `M${x1+WF_NODE.w/2},${y1} C${lane},${y1} ${lane},${y2} ${x2+WF_NODE.w/2},${y2}`;
- }
- if(route==='return-inner'||route==='inner-left'||route==='left-gap'){
-  const plan=nodes.find(n=>n.column==='plan')?.x??(minX+WF_NODE.w/2),main=nodes.find(n=>n.column==='main')?.x??x1;
-  const lane=route==='left-gap'?(plan+main)/2-(edge.lane||0)*WFLANE:main-140-(edge.lane||0)*WFLANE;
-  return `M${x1-WF_NODE.w/2},${y1} C${lane},${y1} ${lane},${y2} ${x2-WF_NODE.w/2},${y2}`;
- }
- if(Math.abs(x2-x1)<1)return `M${x1},${y1+WF_NODE.h/2} L${x2},${y2-WF_NODE.h/2}`;
- const sign=x2>x1?1:-1,half=Math.abs(x2-x1)*.5;
- return `M${x1+sign*WF_NODE.w/2},${y1} C${x1+sign*half},${y1} ${x2-sign*half},${y2} ${x2-sign*WF_NODE.w/2},${y2}`;
-}
-function workflowBadgePoint(edge,from,to,nodes){
- const route=edge.channel;
- if(route==='outer-right'||route==='return-right'){
-  const maxX=Math.max(...nodes.map(n=>n.x+WF_NODE.w/2));
-  return [maxX+12+(edge.lane||0)*WFLANE,(from.y+to.y)/2];
- }
- if(route==='return-left'){
-  const minX=Math.min(...nodes.map(n=>n.x-WF_NODE.w/2));
-  return [minX-12-(edge.lane||0)*WFLANE,(from.y+to.y)/2];
- }
- return [(from.x+to.x)/2,(from.y+to.y)/2];
+const WF_NODE={w:B.workflow.nodeWidth,h:B.workflow.nodeHeight};
+// view.py routes every edge as an orthogonal polyline; here the corners are only rounded.
+function workflowPath(points){
+ let d='M'+points[0];
+ for(let i=1;i<points.length-1;i++){const [a,b,c]=[points[i-1],points[i],points[i+1]];
+  const len=(p,q)=>Math.abs(p[0]-q[0])+Math.abs(p[1]-q[1]),r=Math.min(7,len(a,b)/2,len(b,c)/2);
+  const near=p=>{const l=len(b,p)||1;return [b[0]+(p[0]-b[0])*r/l,b[1]+(p[1]-b[1])*r/l]};
+  d+=` L${near(a)} Q${b} ${near(c)}`}
+ return d+' L'+points[points.length-1];
 }
 function openWorkflow(current){
  const box=$('wf'),workflow=B.workflow||{},nodes=workflow.situations||[],edges=workflow.edges||[],byName=new Map(nodes.map(n=>[n.name,n]));
@@ -255,7 +226,7 @@ function openWorkflow(current){
  g.setAttribute('viewBox',workflow.viewBox||'0 -16 1000 220');
  const defs=el('defs',{},g);
  for(const [id,fill] of [['wm','#94a3b8'],['wmh','#7c3aed'],['wmo','#0f172a']]){
-  const m=el('marker',{id,viewBox:'0 0 10 10',refX:8,refY:5,markerWidth:9,markerHeight:9,markerUnits:'userSpaceOnUse',orient:'auto'},defs);el('path',{d:'M0,1L9,5L0,9z',fill},m)}
+  const m=el('marker',{id,viewBox:'0 0 10 10',refX:8,refY:5,markerWidth:7,markerHeight:7,markerUnits:'userSpaceOnUse',orient:'auto'},defs);el('path',{d:'M0,1L9,5L0,9z',fill},m)}
  const describe=s=>{const out=edges.filter(e=>e.source===s.name);return [h('b',null,s.label+(s.name===current?'（当前局面）':'')),hint(' 状态表第 '+s.row+' 行 · '+s.state),
   out.length?out.map(e=>h('div',null,e.label+' → '+(WF[e.target]||e.target))):h('div',null,'终点，无下一步命令')]};
  const now=nodes.find(s=>s.name===current);
@@ -266,8 +237,10 @@ function openWorkflow(current){
   const on=()=>{fill(content());edgeEls.forEach(([a,e])=>e.classList.toggle('on',a===name))};
   const off=()=>{rest();edgeEls.forEach(([,e])=>e.classList.remove('on'))};
   for(const [type,fn] of [['mouseenter',on],['focus',on],['mouseleave',off],['blur',off]])target.addEventListener(type,fn)}
- for(const edge of edges){const from=byName.get(edge.source),to=byName.get(edge.target);if(!from||!to)continue;
-  const key=edge.source+'>'+edge.target,d=workflowPath(edge,from,to,nodes),main=edge.main;
+ // main path above plain edges, the current situation's edges on top
+ const rank=e=>e.source===current?2:e.main?1:0;
+ for(const edge of [...edges].sort((a,b)=>rank(a)-rank(b))){
+  const key=edge.source+'>'+edge.target,d=workflowPath(edge.points),main=edge.main;
   const e=el('g',{class:'wf-e'+(main?' main':'')+(edge.source===current?' hl':''),'data-edge':key,tabindex:0,role:'img','aria-label':`${WF[edge.source]||edge.source} → ${WF[edge.target]||edge.target}：${edge.label}`},lines);
   el('path',{class:'line',d},e);el('path',{class:'hit',d},e);
   hover(e,edge.source,()=>[h('b',null,(WF[edge.source]||edge.source)+' → '+(WF[edge.target]||edge.target)),h('div',null,'触发：'+edge.label)]);edgeEls.push([edge.source,e])}
@@ -277,9 +250,8 @@ function openWorkflow(current){
   el('circle',{cx:x-WF_NODE.w/2+18,cy:y,r:4.5,fill:on?'#fff':c},n);
   tx(n,x+6,y+5,s.label,{'text-anchor':'middle','font-size':14,'font-weight':600,fill:on?'#fff':'#0f172a'});
   hover(n,s.name,()=>describe(s))}
- for(const edge of edges)if(edge.badge){const from=byName.get(edge.source),to=byName.get(edge.target);if(!from||!to)continue;
-  const [x,y]=workflowBadgePoint(edge,from,to,nodes);
-  tx(g,x,y,edge.badge,{'data-label':edge.source+'>'+edge.target,'font-size':13,'font-weight':600,fill:'#475569',stroke:'#fff','stroke-width':4,'paint-order':'stroke'})}
+ for(const edge of edges)if(edge.label_box){const [x,y,w,hh]=edge.label_box;
+  tx(g,x,y+hh-3,edge.badge,{'data-label':edge.source+'>'+edge.target,'font-size':13,'font-weight':600,textLength:w,lengthAdjust:'spacingAndGlyphs',fill:edge.source===current?'#6d28d9':'#475569',stroke:'#fff','stroke-width':4,'paint-order':'stroke'})}
  const close=h('button',{class:'close',onclick:()=>box.close()},'关闭');
  box.replaceChildren(close,h('h2',null,'正式审阅流程'),h('p',{class:'hint'},'粗线为主路径；紫色为当前局面及其出边；节点颜色同看板状态。'),g,info);
  rest();unfocus();box.showModal();

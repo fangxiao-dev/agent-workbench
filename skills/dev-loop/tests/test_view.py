@@ -27,6 +27,13 @@ def _embedded(html: str) -> dict:
     return json.loads(re.search(r'id="board-data">(.*?)</script>', html, re.DOTALL).group(1))
 
 
+def _segments(edges: list[dict]) -> list[tuple]:
+    """(edge key, (left, top, right, bottom)) of every straight run."""
+    return [((edge["source"], edge["target"], edge["label"]),
+             (min(p[0], q[0]), min(p[1], q[1]), max(p[0], q[0]), max(p[1], q[1])))
+            for edge in edges for p, q in zip(edge["points"], edge["points"][1:])]
+
+
 class TicketStatusTest(unittest.TestCase):
     def test_first_matching_rule_wins(self) -> None:
         cases = [
@@ -180,19 +187,53 @@ class BoardTest(unittest.TestCase):
                     f"overlapping nodes: {first['name']} and {second['name']}",
                 )
 
-    def test_inner_review_returns_use_separate_routing_lanes(self) -> None:
+    def test_workflow_routes_are_orthogonal_and_never_overlap_or_cross_nodes(self) -> None:
+        workflow = view.build_board(self.status)["workflow"]
+        segments = _segments(workflow["edges"])
+        half_w, half_h = view.WF_NODE_WIDTH / 2, view.WF_NODE_HEIGHT / 2
+        for index, (key, (x1, y1, x2, y2)) in enumerate(segments):
+            self.assertTrue(x1 == x2 or y1 == y2, f"diagonal segment: {key}")
+            for node in workflow["situations"]:
+                self.assertFalse(x1 < node["x"] + half_w and x2 > node["x"] - half_w
+                                 and y1 < node["y"] + half_h and y2 > node["y"] - half_h,
+                                 f"{key} runs through {node['name']}")
+            for other, (a1, b1, a2, b2) in segments[index + 1:]:
+                if other == key:
+                    continue
+                vertical = x1 == x2 and a1 == a2 and abs(x1 - a1) < 4 and min(y2, b2) > max(y1, b1)
+                horizontal = y1 == y2 and b1 == b2 and abs(y1 - b1) < 4 and min(x2, a2) > max(x1, a1)
+                self.assertFalse(vertical or horizontal, f"overlapping routes: {key} and {other}")
+
+    def test_workflow_main_path_drops_straight_and_returns_use_the_side_away_from_plan(self) -> None:
+        workflow = view.build_board(self.status)["workflow"]
+        nodes = {node["name"]: node for node in workflow["situations"]}
+        main_x = nodes["no-group"]["x"]
+        self.assertTrue(all(n["x"] < main_x for n in nodes.values() if n["column"] == "plan"))
+        for edge in workflow["edges"]:
+            source, target = nodes[edge["source"]], nodes[edge["target"]]
+            if "plan" in (source["column"], target["column"]):
+                continue
+            if edge["main"] and target["y"] - source["y"] == view.WF_ROW_GAP:
+                self.assertEqual([point[0] for point in edge["points"]], [main_x, main_x])
+            if target["y"] < source["y"]:
+                self.assertTrue(all(point[0] >= main_x for point in edge["points"]), edge)
+
+    def test_workflow_labels_sit_next_to_their_own_edge_only(self) -> None:
         edges = view.build_board(self.status)["workflow"]["edges"]
-        lanes = {(edge["source"], edge["target"]): (edge["channel"], edge["lane"])
-                 for edge in edges if (edge["source"], edge["target"]) in {
-                     ("ro-initial", "fixing"), ("needs-triage", "ro-initial"),
-                     ("needs-verify", "fixing"), ("ro-initial", "complete")}}
-        routes = [lanes[("ro-initial", "fixing")], lanes[("needs-triage", "ro-initial")],
-                  lanes[("needs-verify", "fixing")]]
-        self.assertEqual([channel for channel, _lane in routes],
-                         ["inner-right", "return-left", "return-right"])
-        return_to_initial = lanes[("needs-triage", "ro-initial")]
-        forward_to_complete = lanes[("ro-initial", "complete")]
-        self.assertEqual((return_to_initial[0], forward_to_complete[0]), ("return-left", "outer-right"))
+        labelled = [edge for edge in edges if edge["badge"]]
+        self.assertTrue(labelled)
+        for edge in labelled:
+            x, y, width, height = edge["label_box"]
+            key = (edge["source"], edge["target"], edge["label"])
+            gaps = {}
+            for other, (x1, y1, x2, y2) in _segments(edges):
+                gap = max(x1 - x - width, x - x2, 0) + max(y1 - y - height, y - y2, 0)
+                gaps[other] = min(gap, gaps.get(other, gap))
+            self.assertLessEqual(gaps.pop(key), 8, f"label far from its edge: {key}")
+            self.assertGreater(min(gaps.values()), 0, f"label of {key} is crossed by another edge")
+        first, second = (edge["label_box"] for edge in labelled[:2])
+        self.assertFalse(first[0] < second[0] + second[2] and second[0] < first[0] + first[2]
+                         and first[1] < second[1] + second[3] and second[1] < first[1] + first[3])
 
     def test_a_plan_round_goes_to_triage_and_can_be_rerun(self) -> None:
         drawn = {(edge["source"], edge["target"])
