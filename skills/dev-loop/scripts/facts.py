@@ -74,11 +74,8 @@ def review_decision(rounds_path: str | Path, state: dict | None = None) -> dict 
 
 
 def review_workflow() -> dict:
-    """Situation names, Chinese labels and transition edges from the state table."""
-    module = _review_rounds_module(Path(__file__))
-    return {"situations": [{"name": name, "label": label, "row": row}
-                           for name, (label, row) in module.SITUATIONS.items()],
-            "edges": [list(edge) for edge in module.SITUATION_EDGES]}
+    """State table and its deterministic board projection."""
+    return _review_rounds_module(Path(__file__)).review_workflow()
 
 
 def _review_fields(decision: dict | None) -> dict:

@@ -95,18 +95,13 @@ class BoardTest(unittest.TestCase):
             with self.subTest(verdict=verdict, finding=finding):
                 self.assertEqual(view.build_board(status)["tickets"][0]["status"], expected)
 
-    def test_situation_status_mapping(self) -> None:
-        cases = {
-            "round-open": "审阅中",
-            "needs-triage": "修复中", "needs-verify": "修复中", "fixing": "修复中",
-            "needs-closure": "修复中", "plan-fixing": "修复中", "plan-recheck": "修复中",
-            "capped": "修复中",
-            "plan-pass": "方案已通过", "complete": "待新组确认",
-            "converged": "已通过", "exported": "已通过",
-        }
-        for situation, expected in cases.items():
-            with self.subTest(situation=situation):
-                self.assertEqual(view.SITUATION_STATUS[situation], expected)
+    def test_board_status_is_carried_to_every_display_node(self) -> None:
+        workflow = view._review_workflow_data()
+        status = {row["name"]: row["status"] for row in workflow["situations"]}
+        self.assertEqual({row["state"] for row in workflow["display_nodes"]}, set(status))
+        for node in workflow["display_nodes"]:
+            with self.subTest(node=node["name"]):
+                self.assertEqual(node["status"], status[node["state"]])
 
     def test_card_status_and_drawer_take_derive_next(self) -> None:
         status = {
@@ -151,29 +146,43 @@ class BoardTest(unittest.TestCase):
         self.assertEqual([r["n"] for r in board["final"]["rounds"]], [3])
         self.assertEqual(board["journeys"], [])
 
-    def test_workflow_graph_places_every_situation_and_routes_every_edge(self) -> None:
+    def test_workflow_graph_uses_projected_nodes_and_computed_edges(self) -> None:
         workflow = view.build_board(self.status)["workflow"]
-        for row in workflow["situations"]:
-            self.assertIn(f"'{row['name']}':[", view.TEMPLATE)
-        for source, target, _label in workflow["edges"]:
-            self.assertIn(f"'{source}>{target}'", view.TEMPLATE)
+        names = {row["name"] for row in workflow["situations"]}
+        self.assertTrue(workflow["viewBox"])
+        self.assertEqual({edge["source"] for edge in workflow["edges"]} | {edge["target"] for edge in workflow["edges"]},
+                         names)
+        self.assertNotIn("WF_POS", view.TEMPLATE)
+        self.assertNotIn("WF_PATH", view.TEMPLATE)
 
-    def test_every_state_table_edge_is_drawn_after_splitting_round_open(self) -> None:
+    def test_graph_node_and_edge_sets_match_the_table_projection(self) -> None:
         table = view.facts.review_workflow()
         drawn = view.build_board(self.status)["workflow"]
-
-        def state(node: str) -> str:
-            return "round-open" if node in view.OPEN_NODES else node
-
-        self.assertEqual({(state(a), state(b), label) for a, b, label in drawn["edges"]},
-                         {tuple(edge) for edge in table["edges"]})
-        self.assertEqual(set(view.OPEN_EDGES),
-                         {(a, b) for a, b, _ in table["edges"] if "round-open" in (a, b)})
-        self.assertEqual({state(row["name"]) for row in drawn["situations"]},
+        self.assertEqual({row["state"] for row in drawn["situations"]},
                          {row["name"] for row in table["situations"]})
+        self.assertEqual({(edge["source_state"], edge["target_state"], edge["label"])
+                          for edge in drawn["edges"]},
+                         {tuple(edge) for edge in table["edges"]})
+        round_nodes = {row["name"] for row in drawn["situations"] if row["state"] == "round-open"}
+        self.assertEqual(round_nodes, {"ro-initial", "ro-closure", "ro-plan"})
+
+    def test_workflow_layout_is_topological_and_nodes_do_not_overlap(self) -> None:
+        nodes = view.build_board(self.status)["workflow"]["situations"]
+        main_path = [row["name"] for row in sorted((node for node in nodes if node["column"] == "main"),
+                                                    key=lambda node: node["y"])]
+        self.assertEqual(main_path, ["no-group", "ro-initial", "needs-triage", "fixing", "needs-closure",
+                                     "ro-closure", "needs-verify", "complete", "converged", "exported"])
+        for index, first in enumerate(nodes):
+            for second in nodes[index + 1:]:
+                self.assertFalse(
+                    abs(first["x"] - second["x"]) < view.WF_NODE_WIDTH
+                    and abs(first["y"] - second["y"]) < view.WF_NODE_HEIGHT,
+                    f"overlapping nodes: {first['name']} and {second['name']}",
+                )
 
     def test_a_plan_round_goes_to_triage_and_can_be_rerun(self) -> None:
-        drawn = {(a, b) for a, b, _ in view.build_board(self.status)["workflow"]["edges"]}
+        drawn = {(edge["source"], edge["target"])
+                 for edge in view.build_board(self.status)["workflow"]["edges"]}
         self.assertLessEqual({("ro-plan", "needs-triage"), ("needs-triage", "ro-plan")}, drawn)
 
     def test_open_round_highlights_the_node_of_its_phase(self) -> None:

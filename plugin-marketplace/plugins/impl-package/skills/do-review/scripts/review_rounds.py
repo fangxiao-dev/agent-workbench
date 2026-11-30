@@ -6,10 +6,9 @@ closes the round when the last track returns. `triage` records accepted findings
 their lifecycle; `export` writes review evidence for the converged group.
 
 Every command prints `state`, `next` (one complete executable command) and
-`alternatives`. `next` comes from the ordered state table in
-docs/skill-design/review-workflow-state-table-261129.md; the pure function
-`derive_next` takes group chain, rounds, findings and report candidates and returns
-that decision. Errors print `<state>: <reason>` and `改正：<command>` on stderr.
+`alternatives`. `derive_next` evaluates the ordered table declared in this module
+against the group chain, rounds, findings and report candidates. Errors print
+`<state>: <reason>` and `改正：<command>` on stderr.
 
 The only ledger is the package-external review directory; round counts are shared by
 every ledger in that directory. A group stops at CODE_ROUND_CAP code rounds and a
@@ -22,9 +21,11 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
+from typing import Callable, NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from review_ledger import (  # noqa: E402
@@ -50,50 +51,45 @@ FINDING_STATES = ("open", "fixed", "verified", "downgraded")
 VERDICTS = ("PASS", "FAIL", "UNCERTAIN", "INCOMPLETE")
 SCRIPT = Path(__file__).resolve()
 
-# Situation names (state-table rows), their Chinese labels and row numbers, and the
-# transition edges. `derive_next`, the board and the dev-loop diagram read these.
-SITUATIONS = {
-    "no-group": ("无组", 1),
-    "round-open": ("轮次进行中", 2),
-    "needs-triage": ("待分诊", 3),
-    "needs-verify": ("待核实", 4),
-    "plan-fixing": ("方案修订中", 5),
-    "plan-recheck": ("待方案复审", 6),
-    "capped": ("封顶", 7),
-    "fixing": ("修复中", 8),
-    "needs-closure": ("待复审", 9),
-    "plan-pass": ("方案通过", 10),
-    "complete": ("组完成", 11),
-    "converged": ("已收敛", 12),
-    "exported": ("已导出", 13),
-}
-SITUATION_EDGES = (
-    ("no-group", "round-open", "open（A/C，可加 Safety；或 plan）"),
-    ("round-open", "round-open", "record（还有轨未回）"),
-    ("round-open", "needs-triage", "最后一轨 record，非 PASS"),
-    ("round-open", "needs-verify", "closure 轮关闭"),
-    ("round-open", "complete", "全范围轮 PASS，无未决 finding"),
-    ("round-open", "fixing", "record（接替组仍有未决 finding）"),
-    ("round-open", "converged", "最后一轨 record（本组接替完成组且未提出 design finding）"),
-    ("round-open", "plan-pass", "plan 轮 PASS"),
-    ("needs-triage", "fixing", "triage add（impl-drift）"),
-    ("needs-triage", "plan-fixing", "triage add（plan-gap）"),
-    ("needs-triage", "complete", "triage done（候选不成立）"),
-    ("needs-triage", "round-open", "证据不足，同 phase 重跑"),
-    ("fixing", "needs-closure", "triage fixed --commit"),
-    ("fixing", "complete", "fixed --self-verified / downgrade（最后一条）"),
-    ("needs-closure", "round-open", "open --phase finding-closure"),
-    ("needs-verify", "complete", "verify（该条 PASS，且无其他未决）"),
-    ("needs-verify", "converged", "verify（接替组最后一条，且无其他未决）"),
-    ("needs-verify", "fixing", "reopen（该条 FAIL/UNCERTAIN）"),
-    ("needs-verify", "capped", "reopen / verify 后已达 5 个代码轮"),
-    ("plan-fixing", "plan-recheck", "triage fixed --commit"),
-    ("plan-recheck", "round-open", "open --phase plan"),
-    ("plan-pass", "round-open", "open（initial）"),
-    ("capped", "round-open", "open --succeeds（新组，未决 finding 迁入）"),
-    ("complete", "round-open", "open --succeeds（新组全范围确认）"),
-    ("converged", "exported", "export --apply（链上 FAIL 轮都有分诊记录）"),
-)
+class DiagramNode(NamedTuple):
+    name: str
+    label: str
+    column: str
+    phases: tuple[str, ...] = ()
+
+
+class SituationEdge(NamedTuple):
+    target: str
+    label: str
+    channel: str = "direct"
+    main: bool = False
+    source_phases: tuple[str, ...] = ()
+    target_phases: tuple[str, ...] = ()
+    main_source_phases: tuple[str, ...] = ()
+    main_target_phases: tuple[str, ...] = ()
+    badge: str | None = None
+
+
+class Situation(NamedTuple):
+    row: int
+    name: str
+    label: str
+    condition: Callable[[dict], bool]
+    condition_text: str
+    render_next: Callable[[dict], str | None]
+    render_alternatives: Callable[[dict], list[str]]
+    reason: Callable[[dict], str]
+    edges: tuple[SituationEdge, ...]
+    column: str
+    board_status: str
+    nodes: tuple[DiagramNode, ...] = ()
+    next_template: tuple["CommandTemplate", ...] = ()
+    alternatives_template: tuple["CommandTemplate", ...] = ()
+    extra: Callable[[dict], dict] = lambda _ctx: {}
+
+
+STATE_TABLE_BEGIN = "<!-- BEGIN:REVIEW_WORKFLOW_STATE_TABLE -->"
+STATE_TABLE_END = "<!-- END:REVIEW_WORKFLOW_STATE_TABLE -->"
 
 
 # --- state file -----------------------------------------------------------------
@@ -437,172 +433,662 @@ def _open_command(ledger: Path, phase: str, tracks: list[str], *, group: str | N
     return command(ledger, *parts)
 
 
-def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict, done: list[dict]) -> dict:
-    """The ordered state table: first matching row wins. No filesystem access."""
+def _always(_ctx: dict) -> bool:
+    return True
+
+
+class CommandTemplate(NamedTuple):
+    pattern: str | None
+    when: Callable[[dict], bool] = _always
+    when_text: str = ""
+
+
+def _decision_context(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict,
+                      done: list[dict]) -> dict:
+    ctx = {"ledger": ledger, "rounds": rounds, "findings": findings, "facts": facts, "done": done,
+           "tail": None, "status": None, "group_state": None, "open_round": None, "unhandled": [],
+           "impl": [], "covered": [], "fixed": [], "open_gaps": [], "fixed_gaps": [],
+           "open_findings": [], "export_blockers": None, "already_exported": False}
     if not rounds:
-        tracks, alternatives, _ = default_tracks("initial", rounds)
-        return {
-            "state": "no-group",
-            "groupState": None,
-            "group": None,
-            "next": _open_command(ledger, "initial", tracks),
-            "alternatives": [
-                _open_command(ledger, "initial", tracks + ["Safety"]),
-                _open_command(ledger, "plan", ["Track C"]),
-            ],
-            "reason": "no review group yet",
-            "candidates": [],
-        }
-    tail = max(((r.get("openSeq", 0), r["group"]) for r in rounds))[1]
+        return ctx
+    tail = max((r.get("openSeq", 0), r["group"]) for r in rounds)[1]
     status = group_status_data(rounds, findings, tail)
-    group_state = status["state"]
-    group_rounds_ = status["_rounds"]
-
-    # 2. an open round
-    open_round = next((r for r in rounds if not r.get("closed")), None)
-    if open_round:
-        missing = [label for label, t in open_round["tracks"].items() if t.get("verdict") is None]
-        return {"state": "round-open", "groupState": group_state, "group": tail,
-                "next": command(ledger, "record", "--report", "<报告>"),
-                "alternatives": [], "missing": missing,
-                "reason": "round still open; record every track", "candidates": []}
-
-    # 3. an unhandled non-PASS full-scope round in the tail group
-    unhandled = unhandled_fail_rounds(tail, rounds, findings, done, facts)
-    if unhandled:
-        offending = max(unhandled, key=lambda r: r.get("closeSeq", 0))
-        candidates = facts.get(round_key(offending), {}).get("candidates") or []
-        registered = {(f.get("ledger"), f.get("round"), f.get("candidate")) for f in findings}
-        pending = [(index, candidate) for index, candidate in enumerate(candidates, start=1)
-                   if (offending.get("ledger"), offending["round"], index) not in registered]
-        if pending:
-            index, candidate = pending[0]
-            next_step = command(ledger, "triage", "add", "--group", tail, "--round", str(offending["round"]),
-                                "--candidate", str(index), "--severity", "<P0|P1|P2>")
-        else:
-            next_step = command(ledger, "triage", "add", "--group", tail, "--round", str(offending["round"]),
-                                "--summary", "<summary>", "--severity", "<P?>")
-        rerun = _open_command(ledger, offending["phase"],
-                              default_tracks(offending["phase"], rounds)[0], group=tail)
-        return {
-            "state": "needs-triage", "groupState": group_state, "group": tail, "next": next_step,
-            "alternatives": [command(ledger, "triage", "done", "--group", tail, "--round",
-                                     str(offending["round"]), "--reason", "<原因>"), rerun],
-            "reason": f"round {offending['round']} did not pass and has no triage record",
-            "candidates": [{"index": index, **candidate} for index, candidate in pending],
-        }
-
-    # 4. a fixed impl-drift finding already covered by a later closed round
-    fixed = [f for f in findings if f.get("group") == tail and f["status"] == "fixed"]
-    impl = sorted(
-        [f for f in fixed if f["source"] == "impl-drift" and later_closed_round(rounds, tail, f) is not None],
+    ctx.update(tail=tail, status=status, group_state=status["state"],
+               open_round=next((r for r in rounds if not r.get("closed")), None),
+               unhandled=unhandled_fail_rounds(tail, rounds, findings, done, facts))
+    ctx["fixed"] = [f for f in findings if f.get("group") == tail and f["status"] == "fixed"]
+    ctx["impl"] = sorted(
+        [f for f in ctx["fixed"] if f["source"] == "impl-drift" and later_closed_round(rounds, tail, f) is not None],
         key=lambda f: f.get("fixedSeq", 0),
     )
-    covered = [f for f in impl if _finding_conclusion(f, later_closed_round(rounds, tail, f), facts)]
-    if covered:
-        finding = covered[0]
-        verdict = _finding_conclusion(finding, later_closed_round(rounds, tail, finding), facts)
-        if verdict == "PASS":
-            return {"state": "needs-verify", "groupState": group_state, "group": tail,
-                    "next": command(ledger, "triage", "verify", "--id", finding["id"]),
-                    "alternatives": [], "reason": "closure concluded PASS", "candidates": []}
-        parts = ["triage", "reopen", "--id", finding["id"]]
-        if finding.get("reopens", 0) + 1 >= REOPEN_ROOT_CUT:
-            parts += ["--root-cut", "<一句话>"]
-        return {"state": "needs-verify", "groupState": group_state, "group": tail, "next": command(ledger, *parts),
-                "alternatives": [], "reason": f"closure concluded {verdict}", "candidates": []}
-    if impl:
-        finding = impl[0]
-        return {
-            "state": "needs-verify", "groupState": group_state, "group": tail, "next": None,
-            "alternatives": [
-                command(ledger, "triage", "verify", "--id", finding["id"]),
-                command(ledger, "triage", "reopen", "--id", finding["id"]),
-                _open_command(ledger, "finding-closure", ["Closure"]),
-            ],
-            "reason": f"round after {finding['id']} has no per-finding conclusion",
-            "candidates": [],
-        }
-
-    # 5. an open plan-gap
-    open_gaps = [f for f in findings
-                 if f.get("group") == tail and f["status"] == "open" and f["source"] == "plan-gap"]
-    if open_gaps:
-        finding = open_gaps[0]
-        return {
-            "state": "plan-fixing", "groupState": group_state, "group": tail, "next": _fixed_command(ledger, finding),
-            "alternatives": [command(ledger, "triage", "downgrade", "--id", finding["id"], "--reason", "<原因>")],
-            "reason": "a plan gap is still open", "candidates": [],
-        }
-
-    # 6. a fixed plan-gap, or plan-open with no code round
-    fixed_gaps = [f for f in findings
-                  if f.get("group") == tail and f["status"] == "fixed" and f["source"] == "plan-gap"]
-    if fixed_gaps or (group_state == "plan-open" and status["codeRounds"] == 0):
-        tracks = default_tracks("plan", rounds)[0]
-        return {"state": "plan-recheck", "groupState": group_state, "group": tail,
-                "next": _open_command(ledger, "plan", tracks),
-                "alternatives": [], "reason": "the plan must pass before code", "candidates": []}
-
-    # 7. code round cap reached
-    if status["capReached"]:
-        tracks = default_tracks("initial", rounds)[0]
-        return {"state": "capped", "groupState": group_state, "group": tail,
-                "next": _open_command(ledger, "initial", tracks, group=_fresh_group(rounds, tail), succeeds=tail),
-                "alternatives": [], "reason": "code round cap reached", "candidates": []}
-
-    # 8. an open finding
-    open_findings = [f for f in findings if f.get("group") == tail and f["status"] == "open"]
-    if open_findings:
-        finding = open_findings[0]
-        alternatives = []
-        if finding.get("class") == "control":
-            alternatives.append(command(ledger, "triage", "fixed", "--id", finding["id"],
-                                        "--commit", "<修复提交>", "--self-verified"))
-        alternatives += [
-            command(ledger, "triage", "downgrade", "--id", finding["id"], "--reason", "<原因>"),
-            command(ledger, "triage", "add", "--summary", "<summary>", "--severity", "<P?>"),
-        ]
-        return {"state": "fixing", "groupState": group_state, "group": tail, "next": _fixed_command(ledger, finding),
-                "alternatives": alternatives, "reason": "an accepted finding is open", "candidates": []}
-
-    # 9. a fixed finding without a later closed round
-    if fixed:
-        return {"state": "needs-closure", "groupState": group_state, "group": tail,
-                "next": _open_command(ledger, "finding-closure", ["Closure"]),
-                "alternatives": [], "reason": "verify the fixed finding in a closure round", "candidates": []}
-
-    # 10. plan passed, no code round yet
-    if group_state == "plan-pass":
-        return {"state": "plan-pass", "groupState": group_state, "group": tail,
-                "next": _open_command(ledger, "initial", default_tracks("initial", rounds)[0]),
-                "alternatives": [], "reason": "the plan passed; review the code", "candidates": []}
-
-    # 11. complete but not converged
-    if status["complete"] and not status["converged"]:
-        return {"state": "complete", "groupState": group_state, "group": tail,
-                "next": _open_command(ledger, "initial", default_tracks("initial", rounds)[0],
-                                      group=_fresh_group(rounds, tail), succeeds=tail),
-                "alternatives": [], "reason": "a fresh group must confirm convergence", "candidates": []}
-
-    # 12/13. converged: export gate and idempotent export
+    ctx["covered"] = [f for f in ctx["impl"]
+                       if _finding_conclusion(f, later_closed_round(rounds, tail, f), facts)]
+    ctx["open_gaps"] = [f for f in findings
+                        if f.get("group") == tail and f["status"] == "open" and f["source"] == "plan-gap"]
+    ctx["fixed_gaps"] = [f for f in findings
+                         if f.get("group") == tail and f["status"] == "fixed" and f["source"] == "plan-gap"]
+    ctx["open_findings"] = [f for f in findings if f.get("group") == tail and f["status"] == "open"]
     if status["converged"]:
-        blocked = export_blockers(ledger, rounds, findings, facts, done, tail)
-        if blocked:
-            return blocked
-        if exported(ledger, tail, rounds):
-            return {"state": "exported", "groupState": group_state, "group": tail, "next": None, "alternatives": [],
-                    "reason": "review evidence already exported", "candidates": []}
-        return {"state": "converged", "groupState": group_state, "group": tail,
-                "next": command(ledger, "export", "--apply"),
-                "alternatives": [command(ledger, "export")],
-                "reason": "converged; export review evidence", "candidates": []}
+        ctx["export_blockers"] = export_blockers(ledger, rounds, findings, facts, done, tail)
+        if not ctx["export_blockers"]:
+            ctx["already_exported"] = exported(ledger, tail, rounds)
+    return ctx
 
-    # The group raised design findings; another fresh group confirms.
-    return {"state": "complete", "groupState": group_state, "group": tail,
-            "next": _open_command(ledger, "initial", default_tracks("initial", rounds)[0],
-                                  group=_fresh_group(rounds, tail), succeeds=tail),
-            "alternatives": [], "reason": "the group has not converged", "candidates": []}
+
+def _no_group(ctx: dict) -> bool:
+    return not ctx["rounds"]
+
+
+def _round_is_open(ctx: dict) -> bool:
+    return ctx["open_round"] is not None
+
+
+def _needs_triage(ctx: dict) -> bool:
+    return bool(ctx["unhandled"] or ctx["export_blockers"])
+
+
+def _needs_verify(ctx: dict) -> bool:
+    return bool(ctx["impl"])
+
+
+def _has_open_plan_gap(ctx: dict) -> bool:
+    return bool(ctx["open_gaps"])
+
+
+def _needs_plan_recheck(ctx: dict) -> bool:
+    return bool(ctx["fixed_gaps"] or
+                (ctx["group_state"] == "plan-open" and ctx["status"]["codeRounds"] == 0))
+
+
+def _is_capped(ctx: dict) -> bool:
+    return bool(ctx["status"]["capReached"])
+
+
+def _has_open_finding(ctx: dict) -> bool:
+    return bool(ctx["open_findings"])
+
+
+def _has_fixed_finding(ctx: dict) -> bool:
+    return bool(ctx["fixed"])
+
+
+def _plan_passed(ctx: dict) -> bool:
+    return ctx["group_state"] == "plan-pass"
+
+
+def _is_not_converged(ctx: dict) -> bool:
+    return not ctx["status"]["converged"]
+
+
+def _is_converged_unexported(ctx: dict) -> bool:
+    return bool(ctx["status"]["converged"] and not ctx["export_blockers"]
+                and not ctx["already_exported"])
+
+
+def _is_exported(ctx: dict) -> bool:
+    return bool(ctx["status"]["converged"] and not ctx["export_blockers"]
+                and ctx["already_exported"])
+
+
+def _has_pending_triage_candidate(ctx: dict) -> bool:
+    return bool(ctx.get("pending_candidates"))
+
+
+def _has_covered_finding(ctx: dict) -> bool:
+    return bool(ctx["covered"])
+
+
+def _covered_verdict_is_pass(ctx: dict) -> bool:
+    finding = ctx["covered"][0]
+    round_ = later_closed_round(ctx["rounds"], ctx["tail"], finding)
+    return _finding_conclusion(finding, round_, ctx["facts"]) == "PASS"
+
+
+def _covered_reopen_needs_cut(ctx: dict) -> bool:
+    return ctx["covered"][0].get("reopens", 0) + 1 >= REOPEN_ROOT_CUT
+
+
+def _has_uncovered_finding(ctx: dict) -> bool:
+    return bool(ctx["impl"] and not ctx["covered"])
+
+
+def _control_finding(ctx: dict) -> bool:
+    return ctx["open_findings"][0].get("class") == "control"
+
+
+def _template_command(ledger: Path, template: CommandTemplate, ctx: dict) -> str | None:
+    if template.pattern is None:
+        return None
+    values = {
+        "tail": ctx.get("tail") or "<group>",
+        "finding": ctx.get("template_finding") or "<id>",
+        "round": ctx.get("template_round") or "<round>",
+        "phase": ctx.get("template_phase") or "<phase>",
+        "candidate": ctx.get("template_candidate") or "<下一条>",
+        "rerun_tracks": ctx.get("rerun_tracks") or '--track "Track A" --track "Track C"',
+        "fresh_group": _fresh_group(ctx["rounds"], ctx["tail"]) if ctx.get("tail") else "<new-group>",
+    }
+    parts = shlex.split(template.pattern.format_map(values))
+    for index, part in enumerate(parts[:-1]):
+        if part == "--track":
+            parts[index + 1] = f'"{parts[index + 1]}"'
+    return command(ledger, *parts)
+
+
+def _commands_for(ledger: Path, templates: tuple[CommandTemplate, ...], ctx: dict,
+                  first_only: bool = False) -> list[str] | str | None:
+    result = []
+    for template in templates:
+        if not template.when(ctx):
+            continue
+        rendered = _template_command(ledger, template, ctx)
+        if rendered is not None:
+            result.append(rendered)
+        if first_only:
+            return rendered
+    return None if first_only else result
+
+
+def _triage_context(ctx: dict) -> None:
+    if ctx["unhandled"]:
+        offending = max(ctx["unhandled"], key=lambda r: r.get("closeSeq", 0))
+        candidates = ctx["facts"].get(round_key(offending), {}).get("candidates") or []
+        registered = {(f.get("ledger"), f.get("round"), f.get("candidate")) for f in ctx["findings"]}
+        pending = [(index, candidate) for index, candidate in enumerate(candidates, start=1)
+                   if (offending.get("ledger"), offending["round"], index) not in registered]
+        ctx.update(offending=offending, pending_candidates=pending,
+                   template_round=offending["round"], template_phase=offending["phase"],
+                   rerun_tracks=" ".join(f'--track "{track}"'
+                                          for track in default_tracks(offending["phase"], ctx["rounds"])[0]))
+        if pending:
+            ctx["template_candidate"] = pending[0][0]
+    elif ctx["export_blockers"]:
+        blocked = ctx["export_blockers"]
+        ctx.update(template_round=blocked["candidates"][0].get("round") if blocked["candidates"] else "<round>",
+                   pending_candidates=[(row["index"], row) for row in blocked["candidates"]])
+
+
+def _triage_reason(ctx: dict) -> str:
+    if ctx["export_blockers"] and not ctx["unhandled"]:
+        return ctx["export_blockers"]["reason"]
+    return f"round {ctx['offending']['round']} did not pass and has no triage record"
+
+
+def _triage_alternatives(ctx: dict) -> list[str]:
+    if ctx["export_blockers"] and not ctx["unhandled"]:
+        return ctx["export_blockers"]["alternatives"]
+    return _commands_for(ctx["ledger"], _row_by_name("needs-triage").alternatives_template, ctx)  # type: ignore[return-value]
+
+
+def _triage_extra(ctx: dict) -> dict:
+    if ctx["export_blockers"] and not ctx["unhandled"]:
+        return {"candidates": ctx["export_blockers"].get("candidates", [])}
+    return {"candidates": [{"index": index, **candidate}
+                            for index, candidate in ctx["pending_candidates"]]}
+
+
+def _verify_next(ctx: dict) -> str | None:
+    if not ctx["covered"]:
+        return None
+    finding = ctx["covered"][0]
+    ctx["template_finding"] = finding["id"]
+    templates = _row_by_name("needs-verify").next_template
+    return _commands_for(ctx["ledger"], templates, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _verify_alternatives(ctx: dict) -> list[str]:
+    if ctx["covered"]:
+        return []
+    ctx["template_finding"] = ctx["impl"][0]["id"]
+    return _commands_for(ctx["ledger"], _row_by_name("needs-verify").alternatives_template, ctx)  # type: ignore[return-value]
+
+
+def _verify_reason(ctx: dict) -> str:
+    if not ctx["covered"]:
+        return f"round after {ctx['impl'][0]['id']} has no per-finding conclusion"
+    finding = ctx["covered"][0]
+    verdict = _finding_conclusion(finding, later_closed_round(ctx["rounds"], ctx["tail"], finding), ctx["facts"])
+    return "closure concluded PASS" if verdict == "PASS" else f"closure concluded {verdict}"
+
+
+def _finding_template(ctx: dict, field: str) -> None:
+    ctx["template_finding"] = ctx[field][0]["id"]
+
+
+def _no_group_reason(_ctx: dict) -> str:
+    return "no review group yet"
+
+
+def _round_open_reason(_ctx: dict) -> str:
+    return "round still open; record every track"
+
+
+def _plan_fixing_reason(_ctx: dict) -> str:
+    return "a plan gap is still open"
+
+
+def _plan_recheck_reason(_ctx: dict) -> str:
+    return "the plan must pass before code"
+
+
+def _capped_reason(_ctx: dict) -> str:
+    return "code round cap reached"
+
+
+def _fixing_reason(_ctx: dict) -> str:
+    return "an accepted finding is open"
+
+
+def _closure_reason(_ctx: dict) -> str:
+    return "verify the fixed finding in a closure round"
+
+
+def _plan_pass_reason(_ctx: dict) -> str:
+    return "the plan passed; review the code"
+
+
+def _complete_reason(ctx: dict) -> str:
+    return "a fresh group must confirm convergence" if ctx["status"]["complete"] else "the group has not converged"
+
+
+def _converged_reason(_ctx: dict) -> str:
+    return "converged; export review evidence"
+
+
+def _exported_reason(_ctx: dict) -> str:
+    return "review evidence already exported"
+
+
+def _detail_missing(ctx: dict) -> dict:
+    return {"missing": [label for label, track in ctx["open_round"]["tracks"].items()
+                         if track.get("verdict") is None]}
+
+
+def _detail_row3(ctx: dict) -> dict:
+    return _triage_extra(ctx)
+
+
+def _fresh_group_template(ctx: dict) -> None:
+    ctx["template_phase"] = "initial"
+    ctx["rerun_tracks"] = " ".join(f'--track "{track}"'
+                                    for track in default_tracks("initial", ctx["rounds"])[0])
+
+
+def _render_row(row: Situation, ctx: dict) -> dict:
+    next_step = row.render_next(ctx)
+    alternatives = row.render_alternatives(ctx)
+    details = row.extra(ctx)
+    result = {"state": row.name, "groupState": ctx["group_state"], "group": ctx["tail"],
+              "next": next_step, "alternatives": alternatives}
+    if "missing" in details:
+        result["missing"] = details["missing"]
+    result["reason"] = row.reason(ctx)
+    result["candidates"] = details.get("candidates", [])
+    result.update({key: value for key, value in details.items() if key not in result})
+    return result
+
+
+def _open_tracks_initial(ctx: dict) -> None:
+    ctx["rerun_tracks"] = '--track "Track A" --track "Track C"'
+
+
+def _open_tracks_plan(ctx: dict) -> None:
+    ctx["rerun_tracks"] = '--track "Track C"'
+
+
+def _open_tracks_closure(ctx: dict) -> None:
+    ctx["rerun_tracks"] = '--track "Closure"'
+
+
+def _next_no_group(ctx: dict) -> str | None:
+    ctx["template_phase"] = "initial"
+    _open_tracks_initial(ctx)
+    return _commands_for(ctx["ledger"], _row_by_name("no-group").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _alternatives_no_group(ctx: dict) -> list[str]:
+    return _commands_for(ctx["ledger"], _row_by_name("no-group").alternatives_template, ctx)  # type: ignore[return-value]
+
+
+def _next_open_round(ctx: dict) -> str | None:
+    return _commands_for(ctx["ledger"], _row_by_name("round-open").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _next_triage(ctx: dict) -> str | None:
+    _triage_context(ctx)
+    if ctx["export_blockers"] and not ctx["unhandled"]:
+        return ctx["export_blockers"]["next"]
+    return _commands_for(ctx["ledger"], _row_by_name("needs-triage").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _next_plan_fixing(ctx: dict) -> str | None:
+    _finding_template(ctx, "open_gaps")
+    return _commands_for(ctx["ledger"], _row_by_name("plan-fixing").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _alternatives_plan_fixing(ctx: dict) -> list[str]:
+    _finding_template(ctx, "open_gaps")
+    return _commands_for(ctx["ledger"], _row_by_name("plan-fixing").alternatives_template, ctx)  # type: ignore[return-value]
+
+
+def _next_plan_recheck(ctx: dict) -> str | None:
+    ctx["template_phase"] = "plan"
+    _open_tracks_plan(ctx)
+    return _commands_for(ctx["ledger"], _row_by_name("plan-recheck").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _next_capped(ctx: dict) -> str | None:
+    _fresh_group_template(ctx)
+    return _commands_for(ctx["ledger"], _row_by_name("capped").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _next_fixing(ctx: dict) -> str | None:
+    _finding_template(ctx, "open_findings")
+    return _commands_for(ctx["ledger"], _row_by_name("fixing").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _alternatives_fixing(ctx: dict) -> list[str]:
+    _finding_template(ctx, "open_findings")
+    return _commands_for(ctx["ledger"], _row_by_name("fixing").alternatives_template, ctx)  # type: ignore[return-value]
+
+
+def _next_closure(ctx: dict) -> str | None:
+    _finding_template(ctx, "fixed")
+    ctx["template_phase"] = "finding-closure"
+    _open_tracks_closure(ctx)
+    return _commands_for(ctx["ledger"], _row_by_name("needs-closure").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _next_plan_pass(ctx: dict) -> str | None:
+    ctx["template_phase"] = "initial"
+    ctx["rerun_tracks"] = " ".join(f'--track "{track}"'
+                                    for track in default_tracks("initial", ctx["rounds"])[0])
+    return _commands_for(ctx["ledger"], _row_by_name("plan-pass").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _next_complete(ctx: dict) -> str | None:
+    _fresh_group_template(ctx)
+    return _commands_for(ctx["ledger"], _row_by_name("complete").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _next_converged(ctx: dict) -> str | None:
+    return _commands_for(ctx["ledger"], _row_by_name("converged").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _next_exported(ctx: dict) -> str | None:
+    return _commands_for(ctx["ledger"], _row_by_name("exported").next_template, ctx, first_only=True)  # type: ignore[return-value]
+
+
+def _alternatives_triage(ctx: dict) -> list[str]:
+    _triage_context(ctx)
+    return _triage_alternatives(ctx)
+
+
+def _alternatives_verify(ctx: dict) -> list[str]:
+    return _verify_alternatives(ctx)
+
+
+def _reason_triage(ctx: dict) -> str:
+    _triage_context(ctx)
+    return _triage_reason(ctx)
+
+
+def _pending(ctx: dict) -> bool:
+    return bool(ctx.get("pending_candidates"))
+
+
+def _manual(ctx: dict) -> bool:
+    return not ctx.get("pending_candidates")
+
+
+def _covered(ctx: dict) -> bool:
+    return bool(ctx["covered"])
+
+
+def _uncovered(ctx: dict) -> bool:
+    return bool(ctx["impl"] and not ctx["covered"])
+
+
+def _covered_pass(ctx: dict) -> bool:
+    return _covered(ctx) and _covered_verdict_is_pass(ctx)
+
+
+def _covered_nonpass(ctx: dict) -> bool:
+    return _covered(ctx) and not _covered_verdict_is_pass(ctx)
+
+
+def _control(ctx: dict) -> bool:
+    return bool(ctx["open_findings"] and _control_finding(ctx))
+
+
+def _no_cut(ctx: dict) -> bool:
+    return _covered_nonpass(ctx) and not _covered_reopen_needs_cut(ctx)
+
+
+def _with_cut(ctx: dict) -> bool:
+    return _covered_nonpass(ctx) and _covered_reopen_needs_cut(ctx)
+
+
+def _edge(target: str, label: str, channel: str = "direct", **options) -> SituationEdge:
+    return SituationEdge(target, label, channel=channel, **options)
+
+
+STATE_TABLE = (
+    Situation(1, "no-group", "无组", _no_group, "没有审阅轮次",
+              _next_no_group, _alternatives_no_group, _no_group_reason,
+              (_edge("round-open", "open（A/C，可加 Safety；或 plan）", target_phases=("initial", "plan"),
+                     main=True, main_target_phases=("initial",), channel="cross"),),
+              "main", "未开始",
+              next_template=(CommandTemplate('open --phase initial --track "Track A" --track "Track C"'),),
+              alternatives_template=(CommandTemplate('open --phase initial --track "Track A" --track "Track C" --track Safety'),
+                                     CommandTemplate('open --phase plan --track "Track C"'))),
+    Situation(2, "round-open", "轮次进行中", _round_is_open, "存在未关闭轮",
+              _next_open_round, lambda ctx: [], _round_open_reason,
+              (_edge("round-open", "record（还有轨未回）", "loop"),
+               _edge("needs-triage", "最后一轨 record，非 PASS", "cross", main=True,
+                     source_phases=FULL_SCOPE_PHASES, main_source_phases=("initial", "terminal-final")),
+               _edge("needs-verify", "closure 轮关闭", main=True, source_phases=("finding-closure",),
+                     main_source_phases=("finding-closure",)),
+               _edge("complete", "全范围轮 PASS，无未决 finding", "outer-right",
+                     source_phases=FULL_SCOPE_PHASES),
+               _edge("fixing", "record（接替组仍有未决 finding）", "inner-left",
+                     source_phases=("initial", "terminal-final")),
+               _edge("converged", "最后一轨 record（本组接替完成组且未提出 design finding）", "outer-right",
+                     source_phases=("initial", "terminal-final", "finding-closure")),
+               _edge("plan-pass", "plan 轮 PASS", source_phases=("plan",))),
+              "main", "审阅中",
+              nodes=(DiagramNode("ro-initial", "初审中", "main", ("initial", "terminal-final")),
+                     DiagramNode("ro-closure", "复审中", "main", ("finding-closure",)),
+                     DiagramNode("ro-plan", "方案审阅中", "plan", ("plan",))),
+              next_template=(CommandTemplate('record --report <报告>'),), extra=_detail_missing),
+    Situation(3, "needs-triage", "待分诊", _needs_triage, "有未分诊的非 PASS 全范围轮，或导出链上有阻塞轮",
+              _next_triage, _alternatives_triage, _reason_triage,
+              (_edge("fixing", "triage add（impl-drift）", main=True),
+               _edge("plan-fixing", "triage add（plan-gap）", "cross"),
+               _edge("complete", "triage done（候选不成立）", "left-gap"),
+               _edge("round-open", "证据不足，同 phase 重跑", "return",
+                     target_phases=FULL_SCOPE_PHASES)),
+              "main", "修复中",
+              next_template=(CommandTemplate('triage add --group {tail} --round {round} --candidate {candidate} --severity <P0|P1|P2>', _pending, "有候选"),
+                             CommandTemplate('triage add --group {tail} --round {round} --summary <summary> --severity <P?>', _manual, "无待登记候选")),
+              alternatives_template=(CommandTemplate('triage done --group {tail} --round {round} --reason <原因>'),
+                                     CommandTemplate('open --group {tail} --phase {phase} {rerun_tracks}')),
+              extra=_detail_row3),
+    Situation(4, "needs-verify", "待核实", _needs_verify, "fixed 的 impl-drift finding 有后续已关闭轮",
+              _verify_next, _verify_alternatives, _verify_reason,
+              (_edge("complete", "verify（该条 PASS，且无其他未决）", main=True),
+               _edge("converged", "verify（接替组最后一条，且无其他未决）", "outer-right"),
+               _edge("fixing", "reopen（该条 FAIL/UNCERTAIN）", "return"),
+               _edge("capped", "reopen / verify 后已达 5 个代码轮", "cross")),
+              "main", "修复中",
+              next_template=(CommandTemplate('triage verify --id {finding}', _covered_pass, "结论 PASS"),
+                             CommandTemplate('triage reopen --id {finding}', _no_cut, "结论 FAIL/UNCERTAIN"),
+                             CommandTemplate('triage reopen --id {finding} --root-cut <一句话>', _with_cut, "第二次 reopen"),
+                             CommandTemplate(None, _uncovered, "缺逐条结论")),
+              alternatives_template=(CommandTemplate('triage verify --id {finding}', _uncovered),
+                                     CommandTemplate('triage reopen --id {finding}', _uncovered),
+                                     CommandTemplate('open --phase finding-closure --track "Closure"', _uncovered))),
+    Situation(5, "plan-fixing", "方案修订中", _has_open_plan_gap, "存在 open 的 plan-gap",
+              _next_plan_fixing, _alternatives_plan_fixing,
+              _plan_fixing_reason, (_edge("plan-recheck", "triage fixed --commit"),), "plan", "修复中",
+              next_template=(CommandTemplate('triage fixed --id {finding} --commit <修复提交>'),),
+              alternatives_template=(CommandTemplate('triage downgrade --id {finding} --reason <原因>'),)),
+    Situation(6, "plan-recheck", "待方案复审", _needs_plan_recheck, "plan-gap 已 fixed，或 plan 尚未通过且没有代码轮",
+              _next_plan_recheck, lambda ctx: [], _plan_recheck_reason,
+              (_edge("round-open", "open --phase plan", "return-left", target_phases=("plan",)),),
+              "plan", "修复中",
+              next_template=(CommandTemplate('open --group {tail} --phase plan --track "Track C"'),)),
+    Situation(7, "capped", "封顶", _is_capped, "code-closed 且代码轮达到 5 轮、仍未完成",
+              _next_capped, lambda ctx: [], _capped_reason,
+              (_edge("round-open", "open --succeeds（新组，未决 finding 迁入）", "return-right",
+                     target_phases=("initial",), badge="封顶接替"),),
+              "cap", "修复中",
+              next_template=(CommandTemplate('open --group {fresh_group} --phase initial {rerun_tracks} --succeeds {tail}'),)),
+    Situation(8, "fixing", "修复中", _has_open_finding, "存在 open finding",
+              _next_fixing, _alternatives_fixing, _fixing_reason,
+              (_edge("needs-closure", "triage fixed --commit", main=True),
+               _edge("complete", "fixed --self-verified / downgrade（最后一条）", "left-gap")),
+              "main", "修复中",
+              next_template=(CommandTemplate('triage fixed --id {finding} --commit <修复提交>'),),
+              alternatives_template=(CommandTemplate('triage fixed --id {finding} --commit <修复提交> --self-verified', _control),
+                                     CommandTemplate('triage downgrade --id {finding} --reason <原因>'),
+                                     CommandTemplate('triage add --summary <summary> --severity <P?>'))),
+    Situation(9, "needs-closure", "待复审", _has_fixed_finding, "存在 fixed finding，且没有后续已关闭轮",
+              _next_closure, lambda ctx: [], _closure_reason,
+              (_edge("round-open", "open --phase finding-closure", main=True,
+                     target_phases=("finding-closure",), main_target_phases=("finding-closure",)),),
+              "main", "修复中",
+              next_template=(CommandTemplate('open --phase finding-closure --track "Closure"'),)),
+    Situation(10, "plan-pass", "方案通过", _plan_passed, "plan 已通过且尚无代码轮",
+              _next_plan_pass, lambda ctx: [], _plan_pass_reason,
+              (_edge("round-open", "open（initial）", "cross", target_phases=("initial",)),),
+              "plan", "方案已通过",
+              next_template=(CommandTemplate('open --phase initial {rerun_tracks}'),)),
+    Situation(11, "complete", "组完成", _is_not_converged, "组已完成，或前述优先局面均不成立且尚未收敛",
+              _next_complete, lambda ctx: [], _complete_reason,
+              (_edge("round-open", "open --succeeds（新组全范围确认）", "return-right", main=True,
+                     target_phases=("initial",), main_target_phases=("initial",), badge="新组确认"),),
+              "main", "待新组确认",
+              next_template=(CommandTemplate('open --group {fresh_group} --phase initial {rerun_tracks} --succeeds {tail}'),)),
+    Situation(12, "converged", "已收敛", _is_converged_unexported, "已收敛、导出门槛通过且尚未导出",
+              _next_converged, lambda ctx: _commands_for(ctx["ledger"], _row_by_name("converged").alternatives_template, ctx),
+              _converged_reason,
+              (_edge("exported", "export --apply（链上 FAIL 轮都有分诊记录）", main=True),),
+              "main", "已通过",
+              next_template=(CommandTemplate('export --apply'),),
+              alternatives_template=(CommandTemplate('export'),)),
+    Situation(13, "exported", "已导出", _is_exported, "审阅证据已导出",
+              _next_exported, lambda ctx: [], _exported_reason, (), "main", "已通过",
+              next_template=(CommandTemplate(None),)),
+)
+
+SITUATIONS = {row.name: (row.label, row.row) for row in STATE_TABLE}
+SITUATION_EDGES = tuple((row.name, edge.target, edge.label)
+                        for row in STATE_TABLE for edge in row.edges)
+
+
+def _row_by_name(name: str) -> Situation:
+    return next(row for row in STATE_TABLE if row.name == name)
+
+
+def _display_nodes(row: Situation) -> tuple[DiagramNode, ...]:
+    return row.nodes or (DiagramNode(row.name, row.label, row.column),)
+
+
+def review_workflow() -> dict:
+    """State and board projections of the one executable situation table."""
+    situations = [{"name": row.name, "label": row.label, "row": row.row,
+                   "column": row.column, "status": row.board_status} for row in STATE_TABLE]
+    nodes = []
+    variants = {}
+    for row in STATE_TABLE:
+        rendered = []
+        for node in _display_nodes(row):
+            value = {"name": node.name, "label": node.label, "row": row.row, "state": row.name,
+                     "status": row.board_status, "column": node.column, "phases": list(node.phases)}
+            nodes.append(value)
+            rendered.append(value)
+        variants[row.name] = rendered
+    edges: dict[tuple, dict] = {}
+    for row in STATE_TABLE:
+        for edge in row.edges:
+            source_nodes = [node for node in variants[row.name]
+                            if not edge.source_phases or not node["phases"]
+                            or set(edge.source_phases) & set(node["phases"])]
+            target_nodes = [node for node in variants[edge.target]
+                            if not edge.target_phases or not node["phases"]
+                            or set(edge.target_phases) & set(node["phases"])]
+            if row.name == edge.target == "round-open":
+                pairs = [(node, node) for node in source_nodes if any(t["name"] == node["name"] for t in target_nodes)]
+            else:
+                pairs = [(source, target) for source in source_nodes for target in target_nodes]
+            for source, target in pairs:
+                is_main = edge.main and bool((not edge.main_source_phases or not source["phases"]
+                                              or set(edge.main_source_phases) & set(source["phases"]))
+                               and (not edge.main_target_phases or not target["phases"]
+                                    or set(edge.main_target_phases) & set(target["phases"])))
+                route = edge.channel
+                if route == "return":
+                    route = ("return-left" if source["column"] == "main" and target["column"] == "plan"
+                             else "return-right" if target["column"] == "cap"
+                             else "return-inner")
+                key = (source["name"], target["name"], row.name, edge.target, edge.label)
+                edges[key] = {"source": source["name"], "target": target["name"],
+                              "source_state": row.name, "target_state": edge.target,
+                              "label": edge.label, "channel": route, "main": is_main,
+                              "badge": edge.badge}
+    return {"situations": situations, "edges": [list(edge) for edge in SITUATION_EDGES],
+            "display_nodes": nodes, "display_edges": list(edges.values())}
+
+
+def _pattern_text(templates: tuple[CommandTemplate, ...]) -> str:
+    rows = []
+    for template in templates:
+        if template.pattern is None:
+            text = "`null`"
+        else:
+            text = f"`{template.pattern}`"
+        if template.when_text:
+            text = f"{template.when_text}：{text}"
+        rows.append(text)
+    return "；".join(rows) or "—"
+
+
+def render_spec_table() -> str:
+    lines = ["| # | 局面 | 判定条件 | next 模板 | alternatives 模板 | 可能的出边 | 图列 |",
+             "|---:|---|---|---|---|---|---|"]
+    for row in STATE_TABLE:
+        outgoing = "；".join(
+            f"`{row.name} → {edge.target}` {edge.label}（{edge.channel}）" for edge in row.edges
+        ) or "—"
+        lines.append(f"| {row.row} | `{row.name}`（{row.label}） | `{row.condition.__name__}`：{row.condition_text} "
+                     f"| {_pattern_text(row.next_template)} | {_pattern_text(row.alternatives_template)} "
+                     f"| {outgoing} | {row.column} |")
+    return "\n".join(lines)
+
+
+def sync_spec_markdown(path: str | Path, check_only: bool = False) -> bool:
+    target = Path(path)
+    content = target.read_text(encoding="utf-8")
+    start, end = content.find(STATE_TABLE_BEGIN), content.find(STATE_TABLE_END)
+    if start == -1 or end < start:
+        raise ValueError(f"{target} 缺少状态表标记 {STATE_TABLE_BEGIN} ... {STATE_TABLE_END}")
+    block = f"{STATE_TABLE_BEGIN}\n{render_spec_table()}\n{STATE_TABLE_END}"
+    updated = content[:start] + block + content[end + len(STATE_TABLE_END):]
+    if check_only:
+        return updated == content
+    if updated != content:
+        target.write_text(updated, encoding="utf-8")
+    return True
+
+
+def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict, done: list[dict]) -> dict:
+    """Evaluate the ordered declarative table; the first matching condition wins."""
+    ctx = _decision_context(ledger, rounds, findings, facts, done)
+    for row in STATE_TABLE:
+        if row.condition(ctx):
+            return _render_row(row, ctx)
+    raise AssertionError("review state table has no matching row")
 
 
 def derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict, done: list[dict]) -> dict:
@@ -1319,6 +1805,13 @@ def status(args: argparse.Namespace) -> int:
     return emit(payload(ledger, **summary))
 
 
+def sync_spec(args: argparse.Namespace) -> int:
+    if not sync_spec_markdown(args.sync_md, args.check):
+        print(f"review_rounds: {args.sync_md} 中的状态表已过时", file=sys.stderr)
+        return 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1371,6 +1864,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = common(sub.add_parser("export", help="preview or apply review evidence for the converged group"))
     p.add_argument("--apply", action="store_true", help="write the records through evidence add")
     p.set_defaults(handler=export)
+
+    p = sub.add_parser("spec", help="generate or check the review workflow table in Markdown")
+    p.add_argument("--sync-md", required=True, help="Markdown file with the marked state table")
+    p.add_argument("--check", action="store_true", help="fail when the marked table is stale")
+    p.set_defaults(handler=sync_spec)
     return parser
 
 

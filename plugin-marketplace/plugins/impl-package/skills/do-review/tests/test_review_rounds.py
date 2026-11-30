@@ -363,5 +363,27 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertEqual((payload["state"], payload["groupState"]), ("needs-triage", "converged"))
 
 
+    def test_spec_sync_preserves_prose_and_check_detects_stale_table(self) -> None:
+        document = self.root / "review-spec.md"
+        document.write_text(
+            "前置说明。\n<!-- BEGIN:REVIEW_WORKFLOW_STATE_TABLE -->\n旧表\n"
+            "<!-- END:REVIEW_WORKFLOW_STATE_TABLE -->\n后续说明。\n",
+            encoding="utf-8",
+        )
+        args = ["spec", "--sync-md", str(document)]
+        self.assertEqual(self.module.main(args), 0)
+        generated = document.read_text(encoding="utf-8")
+        self.assertIn("前置说明。", generated)
+        self.assertIn("后续说明。", generated)
+        self.assertIn("| 13 | `exported`", generated)
+        self.assertEqual(self.module.main([*args, "--check"]), 0)
+
+        document.write_text(generated.replace("| 1 | `no-group`", "| 1 | `stale`", 1), encoding="utf-8")
+        error = io.StringIO()
+        with redirect_stderr(error):
+            self.assertEqual(self.module.main([*args, "--check"]), 1)
+        self.assertIn("状态表已过时", error.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

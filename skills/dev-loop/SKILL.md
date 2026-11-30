@@ -123,17 +123,17 @@ flowchart TD
         rv-needs_triage -->|"triage add（plan-gap）"| rv-plan_fixing
         rv-needs_triage -->|"triage done（候选不成立）"| rv-complete
         rv-needs_triage -->|"证据不足，同 phase 重跑"| rv-round_open
-        rv-fixing -->|"triage fixed --commit"| rv-needs_closure
-        rv-fixing -->|"fixed --self-verified / downgrade（最后一条）"| rv-complete
-        rv-needs_closure -->|"open --phase finding-closure"| rv-round_open
         rv-needs_verify -->|"verify（该条 PASS，且无其他未决）"| rv-complete
         rv-needs_verify -->|"verify（接替组最后一条，且无其他未决）"| rv-converged
         rv-needs_verify -->|"reopen（该条 FAIL/UNCERTAIN）"| rv-fixing
         rv-needs_verify -->|"reopen / verify 后已达 5 个代码轮"| rv-capped
         rv-plan_fixing -->|"triage fixed --commit"| rv-plan_recheck
         rv-plan_recheck -->|"open --phase plan"| rv-round_open
-        rv-plan_pass -->|"open（initial）"| rv-round_open
         rv-capped -->|"open --succeeds（新组，未决 finding 迁入）"| rv-round_open
+        rv-fixing -->|"triage fixed --commit"| rv-needs_closure
+        rv-fixing -->|"fixed --self-verified / downgrade（最后一条）"| rv-complete
+        rv-needs_closure -->|"open --phase finding-closure"| rv-round_open
+        rv-plan_pass -->|"open（initial）"| rv-round_open
         rv-complete -->|"open --succeeds（新组全范围确认）"| rv-round_open
         rv-converged -->|"export --apply（链上 FAIL 轮都有分诊记录）"| rv-exported
     end

@@ -27,21 +27,23 @@
 
 按顺序第一条成立即取：
 
-| # | 局面 | next | alternatives |
-|---|---|---|---|
-| 1 | 无组 | `open --ledger L --track "Track A" --track "Track C"` | 加 `--track Safety`；`--phase plan --track "Track C"` |
-| 2 | 有未关闭轮 | `record --ledger L --report <报告>`（`missing` 列出未回的轨） | — |
-| 3 | 链尾组有已关闭、非 PASS 的全范围轮（plan 或代码）尚无分诊记录（未登记 finding 也未 `triage done`）。剩余候选只在输出里提示，不作门槛 | 有候选：`triage add --ledger L --candidate <下一条> --severity <P0|P1|P2>`（summary/track 从候选取；severity 由主控判断，候选评级只作参考显示；plan 轮缺省 `--source plan-gap`）；报告无候选索引：`triage add --ledger L --summary <summary> --severity <P?>` | `triage done --ledger L --reason <原因>`（仅用于“候选不成立”）；证据不足：同 phase 重跑，重跑 PASS 即视为该 FAIL 轮已处理；无候选且证据不足时同 phase 重跑 |
-| 4 | 有 fixed 的 impl-drift finding，且存在晚于其修复的已关闭轮（main 的 verify 条件；plan-gap 不走此行，由第 6 行 plan PASS 核销） | 该轮报告有该 finding 的逐条结论：PASS → `triage verify --id <它>`；FAIL/UNCERTAIN → `triage reopen --id <它>`（第二次需 `--root-cut <一句话>`）。没有逐条结论：`next` 为空，`reason` 说明缺该条结论，alternatives 给出 verify / reopen / 重开 closure | — |
-| 5 | 有 open 的 plan-gap | `triage fixed --id <它> --commit <修复提交>` | `triage downgrade --ledger L --id <它> --reason <原因>` |
-| 6 | 有 fixed 的 plan-gap，或 plan-open 且无代码轮（plan 未通过、无未决 plan-gap） | `open --phase plan` | — |
-| 7 | main 的 `capReached`（code-closed、已达 5 个代码轮且未 complete） | `open --ledger L --succeeds G`（未决 finding 迁入） | — |
-| 8 | 有 open finding | `triage fixed --id <第一条> --commit <修复提交>` | `triage fixed --self-verified`（control）、`triage downgrade --ledger L --id <它> --reason <原因>`、`triage add`（补登） |
-| 9 | 有 fixed finding，且没有晚于其修复的已关闭轮 | `open --phase finding-closure` | — |
-| 10 | plan-pass 且无代码轮 | `open` | — |
-| 11 | complete 但未 converged | `open --ledger L --succeeds G` | — |
-| 12 | converged、满足导出门槛且未导出 | `export --ledger L --apply` | `export --ledger L`（只预览） |
-| 13 | converged 且已导出 | `null` | — |
+<!-- BEGIN:REVIEW_WORKFLOW_STATE_TABLE -->
+| # | 局面 | 判定条件 | next 模板 | alternatives 模板 | 可能的出边 | 图列 |
+|---:|---|---|---|---|---|---|
+| 1 | `no-group`（无组） | `_no_group`：没有审阅轮次 | `open --phase initial --track "Track A" --track "Track C"` | `open --phase initial --track "Track A" --track "Track C" --track Safety`；`open --phase plan --track "Track C"` | `no-group → round-open` open（A/C，可加 Safety；或 plan）（cross） | main |
+| 2 | `round-open`（轮次进行中） | `_round_is_open`：存在未关闭轮 | `record --report <报告>` | — | `round-open → round-open` record（还有轨未回）（loop）；`round-open → needs-triage` 最后一轨 record，非 PASS（cross）；`round-open → needs-verify` closure 轮关闭（direct）；`round-open → complete` 全范围轮 PASS，无未决 finding（outer-right）；`round-open → fixing` record（接替组仍有未决 finding）（inner-left）；`round-open → converged` 最后一轨 record（本组接替完成组且未提出 design finding）（outer-right）；`round-open → plan-pass` plan 轮 PASS（direct） | main |
+| 3 | `needs-triage`（待分诊） | `_needs_triage`：有未分诊的非 PASS 全范围轮，或导出链上有阻塞轮 | 有候选：`triage add --group {tail} --round {round} --candidate {candidate} --severity <P0|P1|P2>`；无待登记候选：`triage add --group {tail} --round {round} --summary <summary> --severity <P?>` | `triage done --group {tail} --round {round} --reason <原因>`；`open --group {tail} --phase {phase} {rerun_tracks}` | `needs-triage → fixing` triage add（impl-drift）（direct）；`needs-triage → plan-fixing` triage add（plan-gap）（cross）；`needs-triage → complete` triage done（候选不成立）（left-gap）；`needs-triage → round-open` 证据不足，同 phase 重跑（return） | main |
+| 4 | `needs-verify`（待核实） | `_needs_verify`：fixed 的 impl-drift finding 有后续已关闭轮 | 结论 PASS：`triage verify --id {finding}`；结论 FAIL/UNCERTAIN：`triage reopen --id {finding}`；第二次 reopen：`triage reopen --id {finding} --root-cut <一句话>`；缺逐条结论：`null` | `triage verify --id {finding}`；`triage reopen --id {finding}`；`open --phase finding-closure --track "Closure"` | `needs-verify → complete` verify（该条 PASS，且无其他未决）（direct）；`needs-verify → converged` verify（接替组最后一条，且无其他未决）（outer-right）；`needs-verify → fixing` reopen（该条 FAIL/UNCERTAIN）（return）；`needs-verify → capped` reopen / verify 后已达 5 个代码轮（cross） | main |
+| 5 | `plan-fixing`（方案修订中） | `_has_open_plan_gap`：存在 open 的 plan-gap | `triage fixed --id {finding} --commit <修复提交>` | `triage downgrade --id {finding} --reason <原因>` | `plan-fixing → plan-recheck` triage fixed --commit（direct） | plan |
+| 6 | `plan-recheck`（待方案复审） | `_needs_plan_recheck`：plan-gap 已 fixed，或 plan 尚未通过且没有代码轮 | `open --group {tail} --phase plan --track "Track C"` | — | `plan-recheck → round-open` open --phase plan（return-left） | plan |
+| 7 | `capped`（封顶） | `_is_capped`：code-closed 且代码轮达到 5 轮、仍未完成 | `open --group {fresh_group} --phase initial {rerun_tracks} --succeeds {tail}` | — | `capped → round-open` open --succeeds（新组，未决 finding 迁入）（return-right） | cap |
+| 8 | `fixing`（修复中） | `_has_open_finding`：存在 open finding | `triage fixed --id {finding} --commit <修复提交>` | `triage fixed --id {finding} --commit <修复提交> --self-verified`；`triage downgrade --id {finding} --reason <原因>`；`triage add --summary <summary> --severity <P?>` | `fixing → needs-closure` triage fixed --commit（direct）；`fixing → complete` fixed --self-verified / downgrade（最后一条）（left-gap） | main |
+| 9 | `needs-closure`（待复审） | `_has_fixed_finding`：存在 fixed finding，且没有后续已关闭轮 | `open --phase finding-closure --track "Closure"` | — | `needs-closure → round-open` open --phase finding-closure（direct） | main |
+| 10 | `plan-pass`（方案通过） | `_plan_passed`：plan 已通过且尚无代码轮 | `open --phase initial {rerun_tracks}` | — | `plan-pass → round-open` open（initial）（cross） | plan |
+| 11 | `complete`（组完成） | `_is_not_converged`：组已完成，或前述优先局面均不成立且尚未收敛 | `open --group {fresh_group} --phase initial {rerun_tracks} --succeeds {tail}` | — | `complete → round-open` open --succeeds（新组全范围确认）（return-right） | main |
+| 12 | `converged`（已收敛） | `_is_converged_unexported`：已收敛、导出门槛通过且尚未导出 | `export --apply` | `export` | `converged → exported` export --apply（链上 FAIL 轮都有分诊记录）（direct） | main |
+| 13 | `exported`（已导出） | `_is_exported`：审阅证据已导出 | `null` | — | — | main |
+<!-- END:REVIEW_WORKFLOW_STATE_TABLE -->
 
 说明：
 - **分诊由主控判断**：`record` 读报告 `## Findings` 索引作为候选（leaf 本就返回此索引，报告 artifact 在四行头后附同一段，brief 与 agent 定义同步要求）。next 逐条给 `triage add --candidate N`；主控不接受其余候选时一条 `triage done --reason` 结束。全部接受时无需 done。报告无索引段时退回手写 `triage add --summary --severity`，并在 alternatives 给出 `triage done`。
@@ -103,6 +105,14 @@
 
 ## 9. 接入看板与主链图
 
-- **局面名**：`derive_next` 输出的 `state` 改为局面名（与 `review-workflow-state-diagram-261129.md` 一致）：`no-group / round-open / needs-triage / needs-verify / plan-fixing / plan-recheck / capped / fixing / needs-closure / plan-pass / complete / converged / exported`。main 的组状态名移到 `groupState` 字段保留。
-- **看板**：每张票的卡片状态和抽屉“下一步”直接取该票 ledger 的 `derive_next`，不再自行推导。映射：round-open → 审阅中；needs-triage / needs-verify / fixing / needs-closure / plan-fixing / plan-recheck / capped → 修复中；plan-pass → 方案已通过；complete → 待新组确认；converged / exported → 已通过；无 ledger 时沿用现有开发状态推导。抽屉显示局面名、`next`、`alternatives`。
-- **主链图**：状态图的 mermaid 从状态表单一来源生成（表或常量放在 review_rounds 旁，`dev-loop diagram` 读取），挂在主链 tickets 与 final-review 节点下作为子流程；`--check` 能发现图与表不一致。看板页加一个“审阅流程”入口展示该图，当前局面高亮。
+- **局面名**：`derive_next` 输出的 `state` 使用状态表局面名；main 的组状态名移到 `groupState` 字段保留。局面名称、条件和出边由生成区维护。
+- **看板**：每张票的卡片状态和抽屉“下一步”直接取该票 ledger 的 `derive_next`。局面到看板状态的对应值由状态表行上的 `board_status` 生成；无 ledger 时沿用现有开发状态推导。抽屉显示局面名、`next`、`alternatives`。
+- **主链图**：状态图的 mermaid 从状态表生成，挂在主链 tickets 与 final-review 节点下作为子流程；`dev-loop diagram --check` 能发现图与表不一致。看板页加一个“审阅流程”入口展示该图，当前局面高亮。
+
+## 10. 维护流程
+
+审阅局面、命令模板、边标签、看板状态、节点列、round-open 阶段节点和边通道都在 `review_rounds.py` 的 `STATE_TABLE` 中维护；`SITUATIONS` 与 `SITUATION_EDGES` 是兼容投影。节点坐标、拓扑顺序、阶段拆边和 SVG 路径由表元数据与布局代码确定。新增边通道时仍需在 `skills/dev-loop/scripts/view.py` 的 `workflowPath()` 实现其几何路径，并由看板测试验证节点、边集合和无重叠。
+
+仍需人工维护的是状态表之外的解释性文字，尤其本规格 §1–2、§4–8 对对象、组状态、轨道缺省、导出语义和验收场景的说明；改这些规则时要核对对应实现与测试。状态行的中文说明、边标签和条件摘要本身也需要在 `STATE_TABLE` 内人工撰写，但文档表由生成器读取它们，不再另行编辑。
+
+完整步骤：在 `STATE_TABLE` 或其具名条件谓词/模板逻辑中改一处；运行 `python -m pytest plugin-marketplace/plugins/impl-package -q`、`python -m pytest skills/dev-loop/tests -q` 和 `python -m pytest tests/test_impl_package_review_home.py tests/test_situation_render.py tests/test_impl_package_state.py tests/test_impl_package_journey.py -q`；运行 `python plugin-marketplace/plugins/impl-package/skills/do-review/scripts/review_rounds.py spec --sync-md docs/skill-design/review-workflow-state-table-261129.md` 更新本表；运行 `python skills/dev-loop/scripts/dev_loop.py diagram --sync-md skills/dev-loop/SKILL.md` 更新看板主链中的子图。最后分别用两条生成命令加 `--check` 确认标记区已同步。

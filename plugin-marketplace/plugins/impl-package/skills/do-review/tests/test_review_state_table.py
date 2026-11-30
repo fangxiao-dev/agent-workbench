@@ -1,4 +1,4 @@
-"""The state table (docs/skill-design/review-workflow-state-table-261129.md) drives the whole review.
+"""The declared state table in review_rounds.py drives the whole review.
 
 Pure rows are unit-tested here; the driver executes only the printed `next` command
 (with placeholders substituted) and asserts `ticket satisfy` succeeds and the step cap.
