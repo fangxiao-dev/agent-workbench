@@ -306,11 +306,25 @@ def _extra(row: dict, ctx: dict) -> dict:
     return {}
 
 
+def _candidate_add(ledger: Path, group: str, round_number, index: int, actions: dict | None) -> str:
+    parts = ["triage", "add", "--group", group, "--round", str(round_number),
+             "--candidate", str(index), "--severity", "<P0|P1|P2>"]
+    rendered = command(ledger, *parts)
+    if actions is not None:
+        actions[rendered] = structured_action(parts)
+    return rendered
+
+
 def _render_row(row: dict, ctx: dict) -> dict:
     _prepare(row["prepare"], ctx)
     next_step = _commands_for(ctx["ledger"], row["next_template"], ctx, first_only=True)
     alternatives = _commands_for(ctx["ledger"], row["alternatives_template"], ctx)
     details = _extra(row, ctx)
+    if row["prepare"] == "triage":
+        # `next` takes the first pending candidate; the parent may register any other one instead.
+        group = ctx.get("template_group") or ctx["tail"]
+        alternatives += [_candidate_add(ctx["ledger"], group, ctx["template_round"], index, ctx["actions"])
+                         for index, _candidate in ctx["pending_candidates"][1:]]
     result = {"state": row["name"], "groupState": ctx["group_state"], "group": ctx["tail"],
               "next": next_step, "alternatives": alternatives}
     if "missing" in details:
@@ -360,11 +374,7 @@ def derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: d
             decision["candidates"] = [{"index": index, **candidate} for index, candidate in pending]
         alternatives = decision.setdefault("alternatives", [])
         for index, _candidate in pending:
-            parts = ["triage", "add", "--group", tail, "--round", str(round_["round"]),
-                     "--candidate", str(index), "--severity", "<P0|P1|P2>"]
-            add = command(ledger, *parts)
-            if actions is not None:
-                actions[add] = structured_action(parts)
+            add = _candidate_add(ledger, tail, round_["round"], index, actions)
             if add not in alternatives:
                 alternatives.append(add)
         break

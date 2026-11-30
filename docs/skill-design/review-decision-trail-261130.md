@@ -99,9 +99,9 @@ stdout 不变（仍是 `state/next/alternatives`）。唯一的新输出是上�
 3. 路径 3 的同 phase 重跑：为 `alternative`。
 4. 路径 7（control 自验）：`triage fixed --self-verified` 为 `alternative`，不是 `next`。
 5. 单测：`open` 只带 `--track "Track A"` → `deviation`、无 `reason`、stderr 有偏离提示；加 `--reason` 后写入 `reason` 且无提示。
-6. 单测：建议 candidate 1，登记 candidate 2 → `action.candidate == 2`，按是否在动态 alternatives 中判 `alternative` 或 `deviation`。
+6. 单测：建议 candidate 1，登记 candidate 2 → `alternative`，`action.candidate == 2`。
 7. 单测：`triage done --reason X` → `alternative`，`reason == X`。
 8. 单测：被拒绝的命令不新增 `decisions` 行；判断写入失败（模拟）时状态已更新、stderr 有告警、退出码为 0；快照失败（模拟）时命令照常成功、无判断行、stderr 有告警。
 9. 单测：无参数 `open`（无组局面）与不带 `--group` 的 `triage fixed --id F1` 均判 `next`；`record`、`close` 不产生判断行。
-10. 所有命令 stdout 与改动前逐字一致；驱动器双向边校验、两处 `--check` 照常通过。
+10. 除 needs-triage 的 alternatives 现在包含全部未登记候选外，所有命令 stdout 与改动前一致；驱动器双向边校验、两处 `--check` 照常通过。
 11. 看板：fixture 增加一条偏离记录，抽屉显示实际动作与当时建议，且标红。

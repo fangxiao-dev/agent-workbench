@@ -132,14 +132,14 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertEqual((row["choice"], row["reason"], row["action"]["tracks"]),
                          ("deviation", "small change", ["Track A"]))
 
-    def test_other_candidate_is_judged_against_the_dynamic_alternatives(self) -> None:
+    def test_any_pending_candidate_is_an_alternative(self) -> None:
         self.failed_round(3)
-        # Before anything is registered only candidate 1 is offered.
+        # Candidate 1 is `next`; the others are offered from the first triage on.
         self.assertEqual(self.run_cli("triage", "add", "--candidate", "2", "--severity", "P1")[0], 0)
         row = self.decisions()[-1]
         self.assertEqual((row["action"]["candidate"], row["offeredNext"]["candidate"], row["choice"]),
-                         (2, 1, "deviation"))
-        # Afterwards the leftover candidates are appended to the alternatives.
+                         (2, 1, "alternative"))
+        # The leftover candidates stay offered after a finding is registered.
         self.assertEqual(self.run_cli("triage", "add", "--candidate", "3", "--severity", "P1")[0], 0)
         row = self.decisions()[-1]
         self.assertEqual((row["action"]["candidate"], row["choice"]), (3, "alternative"))

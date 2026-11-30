@@ -100,6 +100,14 @@ class StateTableRowTests(unittest.TestCase):
         self.assertIn("triage done", decision["alternatives"][0])
         self.assertEqual(decision["candidates"][0]["summary"], "first")
 
+    def test_row_3_offers_every_other_candidate_without_repeating_next(self) -> None:
+        facts = {("r1", 1): {"candidates": [{"slug": s, "track": "Track A"} for s in "abc"], "conclusions": {}}}
+        decision = self.decide([round_row("g1", 1, verdict="FAIL")], facts=facts)
+        adds = [command for command in decision["alternatives"] if "triage add" in command]
+        self.assertEqual([shlex.split(command)[shlex.split(command).index("--candidate") + 1] for command in adds],
+                         ["2", "3"])
+        self.assertIn("--candidate 1", decision["next"])
+
     def test_row_3_failed_round_without_candidates_falls_back_to_manual_add(self) -> None:
         decision = self.decide([round_row("g1", 1, verdict="FAIL")])
         self.assertIn("--summary <summary>", decision["next"])
