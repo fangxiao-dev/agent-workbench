@@ -208,6 +208,21 @@ class StateTableRowTests(unittest.TestCase):
         self.assertEqual(tracks(decision["next"]), safety)
         self.assertEqual([tracks(command) for command in decision["alternatives"]], [base])
 
+    def test_terminal_final_rerun_offers_the_optional_tracks(self) -> None:
+        def tracks(command: str) -> list[str]:
+            parts = shlex.split(command)
+            return [parts[i + 1] for i, part in enumerate(parts) if part == "--track"]
+
+        decision = self.decide([round_row("g1", 1, phase="terminal-final", verdict="FAIL")])
+        reruns = [tracks(command) for command in decision["alternatives"] if " open " in command]
+        base = ["Track A", "Track C"]
+        self.assertEqual(reruns, [base, base + ["Safety"], base + ["Architecture"],
+                                  base + ["Safety", "Architecture"]])
+        for phase in ("initial", "plan"):
+            decision = self.decide([round_row("g1", 1, phase=phase, verdict="FAIL")])
+            self.assertEqual(sum(" open " in command for command in decision["alternatives"]), 1, phase)
+            self.assertNotIn("Architecture", json.dumps(decision))
+
     def test_row_12_converged_exports_and_row_13_stops(self) -> None:
         rows = [round_row("g1", 1), round_row("g2", 2, succeeds="g1")]
         with mock.patch.object(self.module, "exported", return_value=False):

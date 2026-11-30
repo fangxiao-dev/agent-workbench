@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from review_export import export_blockers, exported
-from review_rules import FULL_SCOPE_PHASES, STATE_TABLE
+from review_rules import FULL_SCOPE_PHASES, STATE_TABLE, TRACK_OPTIONAL
 from review_state import (
     CONDITIONS,
     _ordered,
@@ -195,11 +195,12 @@ def _template_command(ledger: Path, template: dict, ctx: dict) -> str | None:
         "candidate": ctx.get("template_candidate") or "<下一条>",
         "rerun_tracks": ctx.get("rerun_tracks") or '--track "Track A" --track "Track C"',
         "other_tracks": ctx.get("other_tracks") or "",
+        "variant_tracks": ctx.get("variant_tracks") or "",
         "fresh_group": fresh_group(ctx["rounds"], ctx["tail"]) if ctx.get("tail") else "<new-group>",
     }
     parts = []
     for part in shlex.split(pattern):
-        if part in ("{rerun_tracks}", "{other_tracks}"):
+        if part in ("{rerun_tracks}", "{other_tracks}", "{variant_tracks}"):
             parts.extend(shlex.split(values[part[1:-1]]))
             continue
         for key, value in values.items():
@@ -222,11 +223,16 @@ def _commands_for(ledger: Path, templates: tuple[dict, ...], ctx: dict,
         condition = CONDITIONS[template.get("when", "_always")]
         if not condition(ctx):
             continue
-        rendered = _template_command(ledger, template, ctx)
-        if rendered is not None:
-            result.append(rendered)
-        if first_only:
-            return rendered
+        # `each` repeats the template once per value the context lists under that name.
+        values = ctx.get(template["each"], []) if "each" in template else [None]
+        for value in values:
+            if value is not None:
+                ctx["variant_tracks"] = value
+            rendered = _template_command(ledger, template, ctx)
+            if rendered is not None:
+                result.append(rendered)
+            if first_only:
+                return rendered
     return None if first_only else result
 
 
@@ -237,10 +243,12 @@ def _triage_context(ctx: dict) -> None:
         registered = {(f.get("ledger"), f.get("round"), f.get("candidate")) for f in ctx["findings"]}
         pending = [(index, candidate) for index, candidate in enumerate(candidates, start=1)
                    if (offending.get("ledger"), offending["round"], index) not in registered]
+        if offending["phase"] in TRACK_OPTIONAL:
+            ctx["track_variants"] = [_track_args(tracks)
+                                     for tracks in default_tracks(offending["phase"], ctx["rounds"])[1]]
         ctx.update(offending=offending, pending_candidates=pending,
                    template_round=offending["round"], template_phase=offending["phase"],
-                   rerun_tracks=" ".join(f'--track "{track}"'
-                                          for track in default_tracks(offending["phase"], ctx["rounds"])[0]))
+                   rerun_tracks=_track_args(default_tracks(offending["phase"], ctx["rounds"])[0]))
         if pending:
             ctx["template_candidate"] = pending[0][0]
     elif ctx["export_blockers"]:

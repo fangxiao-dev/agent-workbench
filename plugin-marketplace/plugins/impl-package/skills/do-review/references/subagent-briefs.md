@@ -75,6 +75,10 @@ For UNCERTAIN:
 - state exactly what evidence is missing.
 ```
 
+## Architecture Track Brief
+
+可选的 `terminal-final` 附加轨（`--track Architecture`）。leaf 用仓库的 `architecture-review` skill（`skills/architecture-review/`，不在本插件的 reviewer registry 内）的 Package checkpoint 模式（`references/package-checkpoint.md`），按 terminal checkpoint 只答 Q1–Q3。报告沿用四行头：`verdict:` 取 checkpoint 的 PASS/FAIL，`review-track: Architecture`；每个 fail 的问题在 `## Findings` 写一行 `- <slug> | <file>:<line> | <severity> | <sentence>`，severity 由审阅者按影响给，没有 fail 写 `findings: none`。
+
 ## Accepted Track C Source Recheck Brief
 
 Use this brief only after the parent has accepted and classified a finding as Track C / Spec fidelity. This is one fresh independent, finding-scoped source check inside the existing ReviewRun; it is not `finding-closure` and does not search for unrelated implementation findings.

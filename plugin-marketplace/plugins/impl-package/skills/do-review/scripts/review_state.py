@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from itertools import combinations
 from pathlib import Path
 
 from review_ledger import resolve_review_home_ref
@@ -14,6 +15,7 @@ from review_rules import (
     FULL_SCOPE_PHASES,
     REOPEN_ROOT_CUT,
     TRACK_DEFAULTS,
+    TRACK_OPTIONAL,
     VERDICTS,
 )
 
@@ -171,12 +173,15 @@ def default_tracks(phase: str, rounds: list[dict]) -> tuple[list[str], list[list
     """(next tracks, alternatives, note) for a phase per the declared track defaults."""
     if phase in ("plan", "finding-closure"):
         return list(TRACK_DEFAULTS[phase]), [], ""
+    if phase in TRACK_OPTIONAL:
+        base, optional = list(TRACK_DEFAULTS[phase]), TRACK_OPTIONAL[phase]
+        variants = [base + list(extra) for size in range(1, len(optional) + 1)
+                    for extra in combinations(optional, size)]
+        return base, variants, "附加轨按本次 diff 判断"
     prior = [r for r in rounds if r["phase"] == "initial"]
     prior.sort(key=lambda r: r.get("openSeq", 0))
     safety = bool(prior and any("Safety" in label for label in prior[-1]["tracks"]))
-    base = list(TRACK_DEFAULTS["terminal-final"])
-    if phase == "terminal-final":
-        return base, [base + ["Safety"]], "Safety 按本次 diff 判断"
+    base = list(TRACK_DEFAULTS["initial"])
     if safety:
         return base + ["Safety"], [base], ""
     return base, [base + ["Safety"]], ""

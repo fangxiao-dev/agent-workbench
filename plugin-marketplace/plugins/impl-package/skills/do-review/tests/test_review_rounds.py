@@ -181,6 +181,30 @@ class ReviewRoundsTests(unittest.TestCase):
             self.add("g1", round_number=number)
         open_with_safety("capped")
 
+    def test_architecture_track_is_an_alternative_and_its_report_feeds_triage(self) -> None:
+        self.assertEqual(self.run_cli("open", "--phase", "terminal-final")[0], 0)
+        self.record("Track A", "FAIL")
+        self.record("Track C")
+        for extra in (["Architecture"], ["Safety", "Architecture"]):
+            with self.subTest(extra=extra):
+                path = self.ledger.with_suffix(".rounds.json")
+                before = path.read_text(encoding="utf-8")
+                args = [part for track in ["Track A", "Track C", *extra] for part in ("--track", track)]
+                code, _, err = self.run_cli("open", "--group", "g1", "--phase", "terminal-final", *args)
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(self.decisions()[-1]["choice"], "alternative")
+                path.write_text(before, encoding="utf-8")
+        self.run_cli("open", "--group", "g1", "--phase", "terminal-final",
+                     "--track", "Track A", "--track", "Track C", "--track", "Architecture")
+        self.record("Track A")
+        self.record("Track C")
+        code, recorded, err = self.record(
+            "Architecture", "FAIL", findings="- second-endpoint | api.py:10 | P1 | admin gets a second endpoint")
+        self.assertEqual((code, recorded["closed"]["overall"], recorded["state"]), (0, "FAIL", "needs-triage"), err)
+        code, finding, err = self.run_cli("triage", "add", "--candidate", "1", "--severity", "P1")
+        self.assertEqual((code, finding["track"], finding["summary"]),
+                         (0, "Architecture", "admin gets a second endpoint"), err)
+
     def test_rejected_command_adds_no_row(self) -> None:
         self.assertEqual(self.run_cli("open")[0], 0)
         self.assertEqual(self.run_cli("open")[0], 2)

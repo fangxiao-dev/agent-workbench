@@ -22,7 +22,7 @@ Impl-Package 的 leaf report 存在 parent 指定的包外审阅目录（ledger 
 verdict: PASS | FAIL | UNCERTAIN
 reviewed-head: <实际审阅 SHA>
 review-run: <本次 ReviewRun ID>
-review-track: <track label: Track A/C/D, a custom reviewer, or the closure reviewer>
+review-track: <track label: Track A/C/D, Architecture, a custom reviewer, or the closure reviewer>
 ```
 
 After those four lines the report artifact repeats the compact index under `## Findings`; `record --report` reads it and `triage add --candidate N` uses its order:

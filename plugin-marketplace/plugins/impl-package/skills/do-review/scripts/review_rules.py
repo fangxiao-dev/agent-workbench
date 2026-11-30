@@ -19,6 +19,8 @@ TRACK_DEFAULTS = {
     "terminal-final": ("Track A", "Track C"),
     "finding-closure": ("Closure",),
 }
+# Tracks a phase may add on the parent's judgment; offered as alternatives, never in `next`.
+TRACK_OPTIONAL = {"terminal-final": ("Safety", "Architecture")}
 
 STATE_TABLE = (
     {
@@ -81,6 +83,8 @@ STATE_TABLE = (
              "when": "_normal_triage", "when_text": "非导出链阻塞时，本组候选不成立"},
             {"pattern": "open --group {tail} --phase {phase} {rerun_tracks}",
              "when": "_normal_triage", "when_text": "非导出链阻塞且证据不足时同 phase 重跑"},
+            {"pattern": "open --group {tail} --phase {phase} {variant_tracks}", "each": "track_variants",
+             "when": "_normal_triage", "when_text": "同上且该阶段声明了可选附加轨（终审：Safety / Architecture 的各种组合）"},
         ),
         "edges": (
             {"target": "fixing", "label": "triage add（impl-drift）", "main": True},
