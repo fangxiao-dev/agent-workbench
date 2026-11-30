@@ -8,6 +8,8 @@
 提示词文件格式:
   开头是给所有轨的公共部分；之后每轨一段，段标记为独占一行的 `## Track A`、
   `## Track C`、`## Track D`（字母大写），段落延续到下一个 `## Track ` 标记或文件末尾。
+  可选的 Track B（architecture checkpoint）用 `--tracks A,B,C,D` 选入，`## Track B` 段按
+  agents/review-track-architecture.md 的合同写（只答 package-checkpoint 的 Q1–Q3）。
   每个会话只收到公共部分 + 自己那一轨的段落 + 报头要求；缺所选轨的段落或完全没有
   段标记时直接报错退出，不发任何 codex 请求。
 
