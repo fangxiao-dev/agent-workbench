@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -13,6 +14,10 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import review_export  # noqa: E402
+import review_ledger  # noqa: E402
+import review_spec  # noqa: E402
 
 
 def load_module():
@@ -41,7 +46,7 @@ class ReviewRoundsTests(unittest.TestCase):
         self.ledger = self.make_ledger()
 
     def make_ledger(self, name: str = "2611211200-t01-abc1234.md", tickets: str = "T01", head: str = "d" * 40) -> Path:
-        directory = self.module.package_review_directory(self.package)[2]
+        directory = review_ledger.package_review_directory(self.package)[2]
         directory.mkdir(parents=True, exist_ok=True)
         ledger = directory / name
         ledger.write_text(
@@ -311,7 +316,7 @@ class ReviewRoundsTests(unittest.TestCase):
                    "phase": "initial", "closed": True, "openSeq": 1, "closeSeq": 2,
                    "tracks": {"Track A": {"leaf": None, "verdict": "PASS", "report": "a.md",
                                           "reviewedHead": "d" * 40, "reviewRun": "r"}}}]
-        artifact = self.module.review_home_ref(other)
+        artifact = review_ledger.review_home_ref(other)
         (self.package / ".impl-package" / "state.json").write_text(json.dumps({
             "attempt": {"id": "initial"}, "tickets": {"T01": {"state": "PENDING"}},
             "evidenceIndex": {"review:T01": [{
@@ -319,8 +324,8 @@ class ReviewRoundsTests(unittest.TestCase):
                 "artifact": artifact, "conclusion": "supporting",
                 "reviewGroup": "g1", "reviewRound": 1}]},
         }), encoding="utf-8")
-        self.assertFalse(self.module.exported(self.ledger, "g1", rounds))
-        self.assertTrue(self.module.exported(other, "g1", rounds))
+        self.assertFalse(review_export.exported(self.ledger, "g1", rounds))
+        self.assertTrue(review_export.exported(other, "g1", rounds))
 
     def test_open_succeeds_refuses_an_untriaged_fail_round(self) -> None:
         self.run_round("g1", "initial", "FAIL")
@@ -371,7 +376,7 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertIn("--group g1", payload["next"])
         self.assertIn("triage done", payload["alternatives"][0])
         self.assertIn("--group g1", payload["alternatives"][0])
-        generated_table = self.module.render_spec_table()
+        generated_table = review_spec.render_spec_table()
         self.assertIn("导出链阻塞且有候选：`triage add --group {blocked_group}", generated_table)
         self.assertIn("非导出链阻塞时，本组候选不成立：`triage done --group {tail}", generated_table)
         self.assertEqual((payload["state"], payload["groupState"]), ("needs-triage", "converged"))

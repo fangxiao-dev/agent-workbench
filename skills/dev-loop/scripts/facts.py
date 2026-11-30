@@ -57,16 +57,16 @@ def review_decision(rounds_path: str | Path, state: dict | None = None) -> dict 
     try:
         path = Path(rounds_path)
         ledger = _ledger_for_rounds(path)
-        module = _review_rounds_module(ledger)
+        ledger_module, state_module, next_module, _export_module = _review_modules(ledger)
         if state is None:
             state = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(state, dict):
             return None
         rounds = state.get("rounds") if isinstance(state.get("rounds"), list) else []
-        decision = module.derive_next(
+        decision = next_module.derive_next(
             ledger, rounds,
             state.get("findings") if isinstance(state.get("findings"), list) else [],
-            module.build_report_facts(ledger, rounds),
+            state_module.build_report_facts(ledger, rounds),
             state.get("triageDone") if isinstance(state.get("triageDone"), list) else [])
         return decision if isinstance(decision, dict) else None
     except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError):
@@ -75,7 +75,8 @@ def review_decision(rounds_path: str | Path, state: dict | None = None) -> dict 
 
 def review_workflow() -> dict:
     """State table and its deterministic board projection."""
-    return _review_rounds_module(Path(__file__)).review_workflow()
+    _ledger_module, _state_module, next_module, _export_module = _review_modules(Path(__file__))
+    return next_module.review_workflow()
 
 
 def _review_fields(decision: dict | None) -> dict:
@@ -84,19 +85,25 @@ def _review_fields(decision: dict | None) -> dict:
             "review_next": decision.get("next"), "review_alternatives": decision.get("alternatives") or []}
 
 
-def _review_rounds_module(ledger: Path):
+def _review_modules(ledger: Path):
     for parent in Path(__file__).resolve().parents:
-        candidate = parent / "plugin-marketplace" / "plugins" / "impl-package" / "skills" / "do-review" / "scripts" / "review_rounds.py"
-        if candidate.is_file():
-            name = "_dev_loop_review_rounds_" + hashlib.sha256(str(candidate).encode("utf-8")).hexdigest()[:12]
-            spec = importlib.util.spec_from_file_location(name, candidate)
-            if spec is None or spec.loader is None:
-                raise ImportError(f"无法加载 {candidate}")
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[name] = module
-            spec.loader.exec_module(module)
-            return module
-    raise FileNotFoundError(f"同仓库未找到 review_rounds.py（{ledger}）")
+        scripts = parent / "plugin-marketplace" / "plugins" / "impl-package" / "skills" / "do-review" / "scripts"
+        if (scripts / "review_rules.py").is_file():
+            scripts_text = str(scripts)
+            inserted = scripts_text not in sys.path
+            if inserted:
+                sys.path.insert(0, scripts_text)
+            try:
+                modules = tuple(importlib.import_module(name) for name in
+                                ("review_ledger", "review_state", "review_next", "review_export"))
+                if any(Path(module.__file__).resolve() != (scripts / f"{name}.py").resolve()
+                       for name, module in zip(("review_ledger", "review_state", "review_next", "review_export"), modules)):
+                    raise ImportError(f"审阅模块已从其他路径加载：{scripts}")
+                return modules
+            finally:
+                if inserted:
+                    sys.path.remove(scripts_text)
+    raise FileNotFoundError(f"同仓库未找到 do-review modules（{ledger}）")
 
 
 def read_rounds_summary(path: str | Path) -> dict:
@@ -146,11 +153,11 @@ def read_rounds_summary(path: str | Path) -> dict:
             reasons.append(f"{track['track']} verdict 为 {verdict}")
 
     try:
-        review_rounds = _review_rounds_module(ledger)
-        group_summary = review_rounds.group_status(ledger, group)
+        _ledger_module, state_module, _next_module, _export_module = _review_modules(ledger)
+        group_summary = state_module.group_status(ledger, group)
         findings = [{"id": finding.get("id"), "status": finding.get("status"), "ledger": str(source)}
-                    for source, _, finding in review_rounds.group_findings(ledger, group)
-                    if review_rounds.blocking(finding)]
+                    for source, _, finding in state_module.group_findings(ledger, group)
+                    if state_module.blocking(finding)]
     except Exception as error:
         return {"path": str(ledger), "status": "undetermined", "group": group, "round": number,
                 "review_round": review_round, "phase": phase, "open_seq": latest.get("openSeq", 0),
@@ -230,7 +237,8 @@ def _review_directories(package: Path) -> list[Path]:
     if isinstance(attempt, str) and attempt not in {"", ".", ".."} and Path(attempt).name == attempt:
         directories.append(package / "execution" / attempt / "reviews")
     try:
-        directories.append(_review_rounds_module(package).package_review_directory(package)[2])
+        ledger_module, _state_module, _next_module, _export_module = _review_modules(package)
+        directories.append(ledger_module.package_review_directory(package)[2])
     except (OSError, ValueError, RuntimeError, ImportError):
         pass
     return directories
@@ -251,7 +259,7 @@ def review_ledgers(package: Path) -> list[dict]:
     if not package.is_dir():
         return []
     try:
-        module = _review_rounds_module(package)
+        module, _state_module, _next_module, _export_module = _review_modules(package)
     except (OSError, ValueError, RuntimeError, ImportError):
         return []
     result = []

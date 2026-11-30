@@ -2,7 +2,7 @@
 
 对应规格 `review-workflow-state-table-261129.md` 的 13 行。节点是局面（括号内为表中行号），边上是 `next` 给出的命令。
 
-状态图由 `review_rounds.py` 的 `STATE_TABLE` 生成；局面、条件、命令模板、出边、看板列和 round-open 阶段节点都从表派生。坐标和边路径由看板布局算法计算：
+状态图由 `review_rules.py` 的 `STATE_TABLE` 生成；局面、谓词名、命令模板、出边、看板列和 round-open 阶段节点都从表派生。谓词实现在 `review_state.py`，命令求值与投影在 `review_next.py`；坐标和边路径由看板布局算法计算：
 
 - 文字版：`python skills/dev-loop/scripts/dev_loop.py diagram`（审阅子流程在主链图下方）
 - 图形版：`dev-loop view` 看板中的“审阅流程”

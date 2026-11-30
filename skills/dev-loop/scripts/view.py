@@ -15,7 +15,7 @@ from . import engine, facts
 
 FINDING_FIELDS = ("id", "round", "severity", "status", "summary", "class", "track")
 SUMMARY_ORDER = ("审阅中", "修复中", "方案已通过", "待新组确认", "开发中", "阻塞")
-# Board capsules and graph metadata are declared in review_rounds.STATE_TABLE.
+# Board capsules and graph metadata are declared in review_rules.STATE_TABLE.
 @lru_cache(maxsize=1)
 def _review_workflow_data() -> dict:
     return facts.review_workflow()
@@ -101,7 +101,7 @@ def collect_extra(package: str | Path) -> dict:
         paths = sorted(reviews.glob("*.rounds.json"))
         review_dirs = [reviews]
         try:
-            external = facts._review_rounds_module(root).package_review_directory(root)[2]
+            external = facts._review_modules(root)[0].package_review_directory(root)[2]
             review_dirs.append(external)
             paths += sorted(external.glob("*.rounds.json"))
         except (OSError, ValueError, RuntimeError, ImportError):
@@ -119,7 +119,7 @@ def collect_extra(package: str | Path) -> dict:
                 pass
         if has_review_evidence and not any(d.is_dir() and any(d.iterdir()) for d in review_dirs):
             try:
-                home = facts._review_rounds_module(root).review_home()
+                home = facts._review_modules(root)[0].review_home()
             except (OSError, ValueError, RuntimeError, ImportError):
                 home = external or reviews
             extra["warnings"].append(

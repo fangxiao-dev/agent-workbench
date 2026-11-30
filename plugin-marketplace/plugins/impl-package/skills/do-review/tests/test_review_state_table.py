@@ -1,4 +1,4 @@
-"""The declared state table in review_rounds.py drives the whole review.
+"""The declared state table in review_rules.py drives the whole review.
 
 Pure rows are unit-tested here; the driver executes only the printed `next` command
 (with placeholders substituted) and asserts `ticket satisfy` succeeds and the step cap.
@@ -25,6 +25,10 @@ DO_REVIEW = ROOT / "plugin-marketplace" / "plugins" / "impl-package" / "skills" 
 SCRIPTS = DO_REVIEW / "scripts"
 ROUNDS = SCRIPTS / "review_rounds.py"
 LEDGER = SCRIPTS / "review_ledger.py"
+sys.path.insert(0, str(SCRIPTS))
+import review_commands  # noqa: E402
+import review_next  # noqa: E402
+import review_state  # noqa: E402
 STATE_CLI = ROOT / "plugin-marketplace" / "plugins" / "impl-package" / "scripts" / "impl_package_state.py"
 FIXTURE = ROOT / "tests" / "fixtures" / "impl-package-state"
 FAKE_LEDGER = Path("/review-home/demo/2601010900-t01-abc1234.md")
@@ -60,7 +64,7 @@ def finding_row(finding_id: str, group: str, number: int, status: str = "open",
 
 class StateTableRowTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.module = load_module(ROUNDS, "review_rounds_rows")
+        self.module = review_next
 
     def decide(self, rounds, findings=None, facts=None, done=None):
         return self.module.derive_next(FAKE_LEDGER, rounds, findings or [], facts or {}, done or [])
@@ -200,7 +204,7 @@ class Driver:
         self.transitions: list[dict] = []
 
     def decision(self) -> dict:
-        return self.module.payload(self.ledger)
+        return review_commands.payload(self.ledger)
 
     def run_next(self, alternative: int | None = None) -> dict:
         decision = self.decision()
@@ -351,7 +355,7 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         return Driver(self.module, self.repo, self.package_dir, ledger, head, verdicts, findings, path)
 
     def record_path(self, driver: Driver) -> None:
-        edges = {(source, target) for source, target, _label in self.module.SITUATION_EDGES}
+        edges = {(source, target) for source, target, _label in review_next.SITUATION_EDGES}
         invalid = [row for row in driver.transitions if (row["src"], row["dst"]) not in edges]
         self.assertFalse(invalid, "transitions outside SITUATION_EDGES:" + chr(10) + json.dumps(invalid, ensure_ascii=False, indent=1))
         self.PATHS[driver.path] = driver.transitions
@@ -376,7 +380,7 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         self.assertTrue(driver.decision()["state"] == "exported")
         self.assert_satisfies()
         # Re-applying the same export is idempotent: no second review record appears.
-        driver.run_command(driver.module.command(driver.ledger, "export", "--apply"), record=False)
+        driver.run_command(review_next.command(driver.ledger, "export", "--apply"), record=False)
         state = json.loads((self.package_dir / ".impl-package" / "state.json").read_text(encoding="utf-8"))
         self.assertEqual(len(state["evidenceIndex"]["review:TKT-01"]), 1)
 
@@ -428,7 +432,7 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
             ["- gap | plan.md:1 | P1 | plan misses a rule", None, None, None, None, None],
             "scenario-5",
         )
-        driver.run_command(driver.module.command(driver.ledger, "open", "--phase", "plan",
+        driver.run_command(review_next.command(driver.ledger, "open", "--phase", "plan",
                                                  "--track", '"Track C"'))
         steps = driver.run_until_done()
         self.record_path(driver)
@@ -487,7 +491,7 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         self.assert_satisfies()
 
     def test_z_situation_edges_are_all_exercised(self) -> None:
-        edges = [(source, target) for source, target, _label in self.module.SITUATION_EDGES]
+        edges = [(source, target) for source, target, _label in review_next.SITUATION_EDGES]
         covered = {(row["src"], row["dst"]) for rows in self.PATHS.values() for row in rows}
         missing = [edge for edge in edges if edge not in covered]
         self.assertFalse(missing, "SITUATION_EDGES never exercised:" + chr(10) + json.dumps(missing, ensure_ascii=False, indent=1))

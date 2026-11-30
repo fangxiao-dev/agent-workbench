@@ -69,7 +69,7 @@ def _current_attempt_round(row: dict, state: dict | None, package: str | Path | 
     root = Path(package).expanduser().absolute()
     expected = [root / "execution" / attempt / "reviews"]
     try:
-        expected.append(facts._review_rounds_module(root).package_review_directory(root)[2])
+        expected.append(facts._review_modules(root)[0].package_review_directory(root)[2])
     except (OSError, ValueError, RuntimeError, ImportError):
         pass
     try:
