@@ -1822,6 +1822,74 @@ class ImplPackageStateTests(unittest.TestCase):
         self.assertEqual(set(archive["tickets"]), {"TKT-01", "TKT-02", "TKT-03", "TKT-04"})
         self.assertEqual(set(self.state(package)["tickets"]), {"TKT-05"})
 
+    def _reinit(self, repo: Path, package: Path, *, ok: bool = True):
+        return self.cli(repo, package, "package", "init", "--attempt", "initial", "--plan", "docs/implementations/20260813-example/plan.md", ok=ok)
+
+    def _recut(self, package: Path) -> None:
+        source = (package / "tickets/01-source.md").read_text(encoding="utf-8")
+        for number in ("05", "06"):
+            (package / f"tickets/{number}-recut.md").write_text(source.replace("TKT-01", f"TKT-{number}"), encoding="utf-8")
+        plan = package / "plan.md"
+        text = plan.read_text(encoding="utf-8").replace("@ TKT-01", "@ TKT-05")
+        for action in ("setup", "precheck", "cleanup"):
+            text = text.replace(f"harness.py {action}", f"harness_v2.py {action}")
+        plan.write_text(text, encoding="utf-8")
+
+    def test_init_rerun_adds_recut_tickets_and_syncs_harness(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self.cli(repo, package, "ticket", "block", "TKT-02", "--expect", "PENDING", "--evidence", "evidence.md")
+        before = self.state(package)
+        self._recut(package)
+
+        result = json.loads(self._reinit(repo, package).stdout)
+
+        self.assertEqual(result["addedTickets"], ["TKT-05", "TKT-06"])
+        self.assertTrue(result["harnessUpdated"])
+        after = self.state(package)
+        self.assertEqual(after["tickets"], {**before["tickets"], "TKT-05": {"state": "PENDING"}, "TKT-06": {"state": "PENDING"}})
+        self.assertEqual(after["evidenceIndex"], before["evidenceIndex"])
+        self.assertEqual(after["acceptance"]["harness"]["setup"], "python harness_v2.py setup")
+        self.assertEqual(after["acceptance"]["harness"]["firstVisibleStep"]["ticket"], "TKT-05")
+        self.assertEqual({key: value for key, value in after["acceptance"].items() if key != "harness"}, {key: value for key, value in before["acceptance"].items() if key != "harness"})
+        self.assertIn("Approved", (package / "tickets/05-recut.md").read_text(encoding="utf-8"))
+        self.cli(repo, package, "package", "validate")
+
+        state_bytes = (package / ".impl-package/state.json").read_bytes()
+        again = json.loads(self._reinit(repo, package).stdout)
+        self.assertNotIn("addedTickets", again)
+        self.assertNotIn("harnessUpdated", again)
+        self.assertEqual((package / ".impl-package/state.json").read_bytes(), state_bytes)
+
+        self.cli(repo, package, "ticket", "retire", "TKT-02", "--expect", "BLOCKED", "--disposition", "superseded", "--successor", "TKT-05", "--evidence", "evidence.md")
+        self.assertEqual(self.state(package)["tickets"]["TKT-02"]["successor"], "TKT-05")
+
+    def test_init_rerun_refuses_to_drop_a_ticket(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self._recut(package)
+        (package / "tickets/02-transform.md").unlink()
+        state_bytes = (package / ".impl-package/state.json").read_bytes()
+
+        failed = self._reinit(repo, package, ok=False)
+
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("TKT-02", failed.stderr)
+        self.assertIn("ticket retire", failed.stderr)
+        self.assertEqual((package / ".impl-package/state.json").read_bytes(), state_bytes)
+
+    def test_init_rerun_leaves_a_frozen_attempt_unchanged(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self.cli(repo, package, "gate", "defer", "--comparison-commit", git(repo, "rev-parse", "HEAD"), "--reason", "fixture", "--no-durable-delta-reason", "fixture")
+        self._recut(package)
+        state_bytes = (package / ".impl-package/state.json").read_bytes()
+
+        failed = self._reinit(repo, package, ok=False)
+
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual((package / ".impl-package/state.json").read_bytes(), state_bytes)
+
     def test_situation_footer_covers_each_trigger_class(self) -> None:
         temp, repo, package = self.make_repo()
         self.addCleanup(temp.cleanup)

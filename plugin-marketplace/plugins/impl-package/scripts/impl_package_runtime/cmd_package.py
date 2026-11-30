@@ -12,6 +12,7 @@ from .attempt_store import (
     _best_effort_result,
     _ensure_execution_record,
     _execution_record_path,
+    _lifecycle,
     _ticket_snapshot,
     _write_attempt_archive,
 )
@@ -94,6 +95,37 @@ def command_archive_attempt(package: Path, attempt: str, revision: str) -> dict[
     return {"attempt": attempt, "revision": resolved, "idempotent": not created}
 
 
+def _reconcile_active_attempt(package: Path, current: dict[str, Any], info: dict[str, Any], documents: list[dict[str, Any]]) -> dict[str, Any]:
+    """Re-run of init on the active Attempt: add re-cut Tickets and resync the Plan harness; never drop a Ticket."""
+    candidate = json.loads(json.dumps(current, ensure_ascii=False))
+    tickets, acceptance = candidate.get("tickets"), candidate.get("acceptance")
+    added: list[str] = []
+    harness_updated = False
+    # Malformed sections are left untouched so that _validate_state reports them.
+    if isinstance(tickets, dict) and isinstance(acceptance, dict):
+        identifiers = [document["id"] for document in documents]
+        missing = sorted(set(tickets) - set(identifiers))
+        if missing:
+            raise StateError(
+                f"state 中的 Ticket 在 tickets/ 中找不到：{', '.join(missing)}；init 不删票，"
+                "请保留票文件，需要废弃时用 `ticket retire`"
+            )
+        added = [identifier for identifier in identifiers if identifier not in tickets]
+        tickets.update({identifier: {"state": "PENDING"} for identifier in added})
+        harness_updated = acceptance.get("harness") != info["harness"]
+        acceptance["harness"] = info["harness"]
+    summary = _validate_state(package, candidate, projections=False)
+    if added or harness_updated:
+        _write_json(package / STATE_PATH, candidate)
+    for document in summary["_documents"]:
+        _approve_ticket(document)
+    _refresh_projections(package, candidate)
+    result = _public(_validate_state(package, candidate))
+    if added or harness_updated:
+        result.update({"addedTickets": added, "harnessUpdated": harness_updated})
+    return result
+
+
 def command_init(package: Path, attempt: str, plan: str) -> dict[str, Any]:
     if PACKAGE_ID_RE.fullmatch(package.name) is None:
         raise StateError("package directory must use an immutable date-prefixed ID")
@@ -127,6 +159,9 @@ def command_init(package: Path, attempt: str, plan: str) -> dict[str, Any]:
     path = package / STATE_PATH
     if path.exists():
         current = _load_json(path)
+        recorded = current.get("attempt")
+        if isinstance(recorded, dict) and recorded.get("id") == attempt and not _lifecycle(package, attempt, repo).frozen:
+            return _reconcile_active_attempt(package, current, info, documents)
         current_summary = _validate_state(package, current, projections=False)
         if current_summary["attempt"] == attempt:
             for document in current_summary["_documents"]:
