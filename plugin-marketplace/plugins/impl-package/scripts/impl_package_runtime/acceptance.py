@@ -362,15 +362,19 @@ def _render_progress(package: Path, state: dict[str, Any], summary: dict[str, An
     return "\n".join(lines) + "\n"
 
 
-def _validate_projections(package: Path, state: dict[str, Any], summary: dict[str, Any]) -> None:
-    for document in summary["_documents"]:
-        if document["publication"] != "Approved":
-            raise StateError(f"Ticket {document['id']} must be Approved")
+def _validate_execution_record_projection(package: Path, summary: dict[str, Any]) -> None:
     er_path = _execution_record_path(package, summary["attempt"])
     metadata, _ = _parse_execution_record(er_path, summary["attempt"], entries=False)
     lifecycle: Lifecycle = summary["_lifecycle"]
     if metadata != {"attempt": lifecycle.attempt, "lifecycle": lifecycle.value, "gate": lifecycle.gate_verdict}:
         raise StateError("current Attempt Execution Record lifecycle projection mismatch")
+
+
+def _validate_projections(package: Path, state: dict[str, Any], summary: dict[str, Any]) -> None:
+    for document in summary["_documents"]:
+        if document["publication"] != "Approved":
+            raise StateError(f"Ticket {document['id']} must be Approved")
+    _validate_execution_record_projection(package, summary)
     expected_progress = _render_progress(package, state, summary)
     if not (package / PROGRESS_PATH).is_file() or _read(package / PROGRESS_PATH) != expected_progress:
         raise StateError("progress projection mismatch; run refresh-progress")

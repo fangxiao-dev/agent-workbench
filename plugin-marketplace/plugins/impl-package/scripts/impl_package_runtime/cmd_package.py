@@ -7,6 +7,10 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .acceptance import (
+    _render_progress,
+    _validate_execution_record_projection,
+)
 from .attempt_store import (
     _approve_ticket,
     _best_effort_result,
@@ -105,6 +109,12 @@ def _apply_predecessors(state: dict[str, Any], predecessors: list[str] | None) -
 
 def _reconcile_active_attempt(package: Path, current: dict[str, Any], info: dict[str, Any], documents: list[dict[str, Any]]) -> dict[str, Any]:
     """Re-run of init on the active Attempt: add re-cut Tickets and resync the Plan harness and Predecessors; never drop a Ticket."""
+    recorded = current["attempt"].get("plan")
+    if isinstance(recorded, str) and _repo_relative(_repo_root(package), recorded, "plan", must_exist=False) != info["path"]:
+        raise StateError(
+            f"--plan {info['path']} 与 state 记录的 Plan 不同：{recorded}；请运行 "
+            f"`package init --attempt {info['attempt']} --plan {recorded}`"
+        )
     candidate = json.loads(json.dumps(current, ensure_ascii=False))
     tickets, acceptance = candidate.get("tickets"), candidate.get("acceptance")
     added: list[str] = []
@@ -125,6 +135,23 @@ def _reconcile_active_attempt(package: Path, current: dict[str, Any], info: dict
         predecessors_updated = _apply_predecessors(candidate, info["predecessors"])
     changed = bool(added) or harness_updated or predecessors_updated
     summary = _validate_state(package, candidate, projections=False)
+    unreleased = [
+        f"{identifier}（依赖新增的 {dependency}）"
+        for identifier, edges in summary["_ticketDependencies"].items()
+        if candidate["tickets"][identifier]["state"] == "SATISFIED"
+        for kind, dependency in edges
+        if kind in {"implementation", "acceptance"} and dependency in added
+    ]
+    if unreleased:
+        # needs-revalidation 要求 state 与票文件一致，所以必须先撤掉依赖行完成对齐。
+        raise StateError(
+            f"已 SATISFIED 的 Ticket 新增了未释放入边：{', '.join(unreleased)}；先从这些票中撤掉该依赖行并运行 "
+            "`package init`，再对它们运行 `ticket needs-revalidation <id> --expect SATISFIED --invalidated-by <reason>`，然后恢复依赖行"
+        )
+    # 写入前预检投影；_approve_ticket 与 _refresh_projections 在写 state 之后，不能到那时才失败。
+    if _execution_record_path(package, summary["attempt"]).exists() or summary["_lifecycle"].gate_verdict != "open":
+        _validate_execution_record_projection(package, summary)
+    _render_progress(package, candidate, summary)
     if changed:
         _write_json(package / STATE_PATH, candidate)
     for document in summary["_documents"]:

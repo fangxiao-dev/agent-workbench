@@ -1882,6 +1882,63 @@ class ImplPackageStateTests(unittest.TestCase):
         self.assertEqual(self.state(package)["predecessors"], ["upstream"])
         self.cli(repo, package, "package", "validate")
 
+    def _package_bytes(self, package: Path) -> dict[str, bytes]:
+        paths = [package / ".impl-package/state.json", package / "progress.md", *sorted((package / "tickets").glob("*.md"))]
+        return {path.name: path.read_bytes() for path in paths if path.is_file()}
+
+    def test_init_rerun_rejects_new_unreleased_edge_on_satisfied_ticket(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self.add_evidence(repo, package)
+        self.satisfy(repo, package, "TKT-01")
+        self._recut(package)
+        satisfied = package / "tickets/01-source.md"
+        original = satisfied.read_text(encoding="utf-8")
+        self.assertIn("- None", original)
+        satisfied.write_text(original.replace("- None", "- implementation: TKT-05"), encoding="utf-8")
+        before = self._package_bytes(package)
+
+        failed = self._reinit(repo, package, ok=False)
+
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("TKT-01", failed.stderr)
+        self.assertIn("ticket needs-revalidation", failed.stderr)
+        self.assertEqual(self._package_bytes(package), before)
+
+        # the correction named by the error works with the existing commands
+        satisfied.write_text(original, encoding="utf-8")
+        self._reinit(repo, package)
+        self.cli(repo, package, "ticket", "needs-revalidation", "TKT-01", "--expect", "SATISFIED", "--invalidated-by", "re-cut")
+        satisfied.write_text(original.replace("- None", "- implementation: TKT-05"), encoding="utf-8")
+        self._reinit(repo, package)
+        self.cli(repo, package, "package", "validate")
+
+    def test_init_rerun_preflight_failure_writes_nothing(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self._recut(package)
+        record = package / "execution/initial/execution-record.md"
+        record.write_text(record.read_text(encoding="utf-8").replace("- Gate: open", "- Gate: blocked"), encoding="utf-8")
+        before = self._package_bytes(package)
+
+        failed = self._reinit(repo, package, ok=False)
+
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("Execution Record", failed.stderr)
+        self.assertEqual(self._package_bytes(package), before)
+
+    def test_init_rerun_rejects_a_different_plan_path(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        shutil.copy2(package / "plan.md", package / "other-plan.md")
+        before = self._package_bytes(package)
+
+        failed = self.cli(repo, package, "package", "init", "--attempt", "initial", "--plan", "docs/implementations/20260813-example/other-plan.md", ok=False)
+
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("--plan docs/implementations/20260813-example/plan.md", failed.stderr)
+        self.assertEqual(self._package_bytes(package), before)
+
     def test_init_rerun_refuses_to_drop_a_ticket(self) -> None:
         temp, repo, package = self.make_repo()
         self.addCleanup(temp.cleanup)
