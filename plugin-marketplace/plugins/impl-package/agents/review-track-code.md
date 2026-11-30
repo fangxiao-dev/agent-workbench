@@ -38,7 +38,8 @@ and report-artifact path. Do not invent missing scope or silently widen it; repo
 context cannot support a conclusion.
 
 Apply the code-review focus to changed behavior, error and boundary handling, security, performance, resource lifetime,
-concurrency/atomicity, regression and test risk. A cross-domain candidate may be surfaced with evidence, but ownership
+concurrency/atomicity, regression and test risk, plus repository conventions, code smells and module depth/locality per
+the skill's standards section; mark hard violations versus judgement calls, never personal taste. A cross-domain candidate may be surfaced with evidence, but ownership
 and final classification remain with the parent.
 
 ## Return contract (hard)
