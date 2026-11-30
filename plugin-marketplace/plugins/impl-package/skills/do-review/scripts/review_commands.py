@@ -20,9 +20,11 @@ from review_state import (
     blocking,
     build_report_facts,
     chain_depth,
+    chain_view,
     default_phase,
     default_tracks,
     fresh_group,
+    group_numbers,
     load,
     parse_findings_section,
     resolve_report_path,
@@ -125,7 +127,7 @@ def open_defaults(ledger: Path, group: str | None, phase: str | None, succeeds: 
     tail = latest_group(ledger)
     if group is None:
         if tail is None:
-            group = "g1"
+            group = f"g{max(group_numbers(all_rounds(ledger)), default=0) + 1}"
         else:
             status = group_status(ledger, tail)
             group = fresh_group(all_rounds(ledger), tail) if (status["complete"] or status["capReached"]) else tail
@@ -134,7 +136,7 @@ def open_defaults(ledger: Path, group: str | None, phase: str | None, succeeds: 
         if previous["complete"] or previous["capReached"]:
             succeeds = tail
     phase = phase or default_phase(ledger, group)
-    return group, phase, succeeds, tracks or default_tracks(phase, all_rounds(ledger))[0]
+    return group, phase, succeeds, tracks or default_tracks(phase, chain_view(ledger, succeeds)[0])[0]
 
 
 def open_round(args) -> int:
@@ -473,7 +475,7 @@ def triage(args) -> int:
 
 def status(args) -> int:
     ledger = validate_ledger_path(args.ledger, args.package)
-    if not all_rounds(ledger):
+    if not all_rounds(ledger) or not (args.group or latest_group(ledger)):
         return emit(payload(ledger))
     group = require_latest_group(ledger, args.group)
     summary = group_status(ledger, group)

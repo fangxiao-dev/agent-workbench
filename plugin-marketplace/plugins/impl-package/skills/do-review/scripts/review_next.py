@@ -11,9 +11,9 @@ from review_rules import FULL_SCOPE_PHASES, STATE_TABLE, TRACK_OPTIONAL
 from review_state import (
     CONDITIONS,
     _ordered,
-    all_findings,
     all_rounds,
     build_report_facts,
+    chain_view,
     default_tracks,
     finding_conclusion,
     fresh_group,
@@ -23,7 +23,6 @@ from review_state import (
     later_closed_round,
     overall,
     round_key,
-    triage_done_rows,
     unhandled_fail_rounds,
 )
 
@@ -89,6 +88,8 @@ def _decision_context(ledger: Path, rounds: list[dict], findings: list[dict], fa
            "tail": None, "status": None, "group_state": None, "open_round": None, "unhandled": [],
            "impl": [], "covered": [], "fixed": [], "open_gaps": [], "fixed_gaps": [],
            "open_findings": [], "export_blockers": None, "already_exported": False}
+    # Group names are unique per review directory, wider than the chain being judged.
+    ctx["names"] = rounds + (all_rounds(ledger) if ledger.is_file() else [])
     full_phase = full_scope_phase(ledger)
     tracks, variants, _note = default_tracks(full_phase, rounds)
     ctx.update(full_phase=full_phase, rerun_tracks=_track_args(tracks),
@@ -201,7 +202,7 @@ def _template_command(ledger: Path, template: dict, ctx: dict) -> str | None:
         "rerun_tracks": ctx.get("rerun_tracks") or '--track "Track A" --track "Track C"',
         "full_phase": ctx.get("full_phase"),
         "variant_tracks": ctx.get("variant_tracks") or "",
-        "fresh_group": fresh_group(ctx["rounds"], ctx["tail"]) if ctx.get("tail") else "<new-group>",
+        "fresh_group": fresh_group(ctx["names"], ctx["tail"]) if ctx.get("tail") else "<new-group>",
     }
     parts = []
     for part in shlex.split(pattern):
@@ -392,9 +393,8 @@ def derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: d
 
 
 def payload(ledger_path: Path, **extra) -> dict:
-    rounds, findings = all_rounds(ledger_path), [f for _, _, f in all_findings(ledger_path)]
-    decision = derive_next(ledger_path, rounds, findings,
-                           build_report_facts(ledger_path, rounds), triage_done_rows(ledger_path))
+    rounds, findings, done = chain_view(ledger_path)
+    decision = derive_next(ledger_path, rounds, findings, build_report_facts(ledger_path, rounds), done)
     return {**decision, **{k: v for k, v in extra.items() if not k.startswith("_")}}
 
 

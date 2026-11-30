@@ -224,6 +224,24 @@ class ReviewRoundsTests(unittest.TestCase):
         with mock.patch("sys.stdin", io.StringIO(header)):
             args.handler(args)
 
+    def test_explicit_takeover_from_another_ledger_follows_the_named_chain(self) -> None:
+        first = self.ledger
+        self.assertEqual(self.run_cli("open", "--track", "Track A", "--track", "Safety")[0], 0)
+        self.record("Track A", "FAIL", findings="- s | a.py:1 | P1 | breaks")
+        self.record("Safety")
+        self.run_cli("triage", "add", "--candidate", "1", "--severity", "P1", "--class", "control")
+        self.run_cli("triage", "fixed", "--id", "F1", "--commit", "abc", "--self-verified")
+        self.ledger = self.make_ledger("2611211300-t02-abc1234.md")
+        self.assertEqual(self.run_cli("status")[1]["state"], "no-group")
+        code, opened, err = self.run_cli("open", "--succeeds", "g1")
+        # The predecessor's Safety track carries over, as it does within one ledger.
+        self.assertEqual((code, opened["group"], opened["tracks"]), (0, "g2", ["Track A", "Track C", "Safety"]), err)
+        for track in opened["tracks"]:
+            self.record(track)
+        self.assertEqual(self.run_cli("status")[1]["state"], "converged")
+        self.ledger = first
+        self.assertEqual(self.run_cli("status")[1]["group"], "g1")
+
     def test_rejected_command_adds_no_row(self) -> None:
         self.assertEqual(self.run_cli("open")[0], 0)
         self.assertEqual(self.run_cli("open")[0], 2)

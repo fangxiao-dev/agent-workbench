@@ -392,16 +392,18 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         self._git("add", "implementation.py")
         self._git("commit", "-qm", "implement")
         head = self._git("rev-parse", "HEAD")
+        self.create_args = ["--base", base, "--head", head, "--source", rel + "/spec.md"]
+        return self.package_dir, self.create_ledger("2611291200", *create_flags), head
+
+    def create_ledger(self, timestamp: str, *create_flags: str) -> Path:
         created = subprocess.run(
             [sys.executable, str(LEDGER), "create", "--package", str(self.package_dir), "--ticket", "TKT-01",
-             "--base", base, "--head", head, "--source", rel + "/spec.md", "--timestamp", "2611291200",
-             *create_flags],
+             *self.create_args, "--timestamp", timestamp, *create_flags],
             cwd=self.repo, capture_output=True, text=True, encoding="utf-8", check=False,
         )
         if created.returncode:
             raise AssertionError(created.stderr or created.stdout)
-        ledger = Path(json.loads(created.stdout)["ledgerPath"])
-        return self.package_dir, ledger, head
+        return Path(json.loads(created.stdout)["ledgerPath"])
 
     PATHS: dict[str, list[dict]] = {}
 
@@ -583,6 +585,34 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
                          [("g1", "terminal-final", None, ["Track A", "Track C"]),
                           ("g2", "terminal-final", "g1", ["Track A", "Track C"])])
         self.assertEqual([row["choice"] for row in driver.recorded()], ["next"] * 3)
+        self.assert_satisfies()
+
+    def test_scenario_10_ledgers_in_one_directory_keep_their_own_chains(self) -> None:
+        first = self.driver(["PASS"] * 4, [None] * 4, "scenario-10")
+        first.run_until_done()
+        ledgers = [first.ledger]
+        transitions = list(first.transitions)
+        for timestamp, flags in (("2611291210", ()), ("2611291220", ("--terminal",))):
+            ledger = self.create_ledger(timestamp, *flags)
+            ledgers.append(ledger)
+            driver = Driver(self.module, self.repo, self.package_dir, ledger, self.head,
+                            ["PASS"] * 4, [None] * 4, "scenario-10")
+            self.assertEqual(driver.decision()["state"], "no-group")
+            driver.run_until_done()
+            transitions += driver.transitions
+            self.assertEqual([row["choice"] for row in driver.recorded()], ["next"] * 3)
+        first.transitions = transitions
+        self.record_path(first)
+        chains = []
+        for ledger in ledgers:
+            self.assertEqual(review_commands.payload(ledger)["state"], "exported")
+            rows = json.loads(ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))["rounds"]
+            chains.append([(row["group"], row["phase"], row.get("succeeds")) for row in rows])
+        self.assertEqual(chains, [
+            [("g1", "initial", None), ("g2", "initial", "g1")],
+            [("g3", "initial", None), ("g4", "initial", "g3")],
+            [("g5", "terminal-final", None), ("g6", "terminal-final", "g5")],
+        ])
         self.assert_satisfies()
 
     def test_z_situation_edges_are_all_exercised(self) -> None:

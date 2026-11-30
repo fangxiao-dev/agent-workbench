@@ -154,8 +154,28 @@ def chain_depth(ledger: Path, group: str) -> int:
 
 
 def latest_group(ledger: Path) -> str | None:
-    groups = [(r.get("openSeq", 0), r["group"]) for r in all_rounds(ledger)]
+    """The newest group this ledger opened."""
+    groups = [(r.get("openSeq", 0), r["group"]) for r in load(state_path(ledger))["rounds"]]
     return max(groups)[1] if groups else None
+
+
+def chain_view(ledger: Path, succeeds: str | None = None) -> tuple[list[dict], list[dict], list[dict]]:
+    """Rounds, findings and triage-done rows along the group chains this ledger owns.
+
+    Sibling ledgers contribute only the predecessors a chain names (plus `succeeds`, about to be named)
+    and this ledger's findings that a successor elsewhere has moved on.
+    """
+    every = all_rounds(ledger)
+    own = load(state_path(ledger))["rounds"]
+    heads = {r["group"] for r in own} | ({succeeds} if succeeds else set())
+    groups = {group for head in heads for group in chain_groups(every, head)}
+    own_rounds = {round_key(r) for r in own}
+    return (
+        [r for r in every if r["group"] in groups],
+        [f for _, _, f in all_findings(ledger)
+         if f.get("group") in groups or finding_round_key(f) in own_rounds],
+        [row for row in triage_done_rows(ledger) if row.get("group") in groups],
+    )
 
 
 def chain_groups(rounds: list[dict], tail: str) -> list[str]:
@@ -397,8 +417,12 @@ def group_status_data(rounds: list[dict], findings: list[dict], group: str) -> d
     return view._status(group)
 
 
+def group_numbers(rounds: list[dict]) -> list[int]:
+    return [int(match.group(1)) for r in rounds if (match := re.fullmatch(r"g(\d+)", r["group"]))]
+
+
 def fresh_group(rounds: list[dict], current: str) -> str:
-    numbers = [int(match.group(1)) for r in rounds if (match := re.fullmatch(r"g(\d+)", r["group"]))]
+    numbers = group_numbers(rounds)
     return f"g{max(numbers, default=0) + 1}" if numbers else f"{current}-next"
 
 

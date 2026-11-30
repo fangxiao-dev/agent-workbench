@@ -10,8 +10,9 @@ Every command prints `state`, `next` (one complete executable command) and
 against the group chain, rounds, findings and report candidates. Errors print
 `<state>: <reason>` and `改正：<command>` on stderr.
 
-The only ledger is the package-external review directory; round counts are shared by
-every ledger in that directory. A group stops at CODE_ROUND_CAP code rounds and a
+Ledgers live in the package-external review directory. A group belongs to the ledger
+that opened it, and each ledger follows only its own group chains; group names are
+unique across the directory. A group stops at CODE_ROUND_CAP code rounds and a
 fresh group takes over through `open --succeeds`.
 """
 

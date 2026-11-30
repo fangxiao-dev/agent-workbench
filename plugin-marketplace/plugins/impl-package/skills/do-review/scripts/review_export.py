@@ -144,17 +144,16 @@ def export_blockers(ledger: Path, rounds: list[dict], findings: list[dict], fact
 
 def export_command(args) -> int:
     from review_commands import emit, payload, require_latest_group
-    from review_state import all_findings, all_rounds, triage_done_rows
+    from review_state import chain_view
 
     ledger = validate_ledger_path(args.ledger, args.package)
-    rounds, findings = all_rounds(ledger), [f for _, _, f in all_findings(ledger)]
+    rounds, findings, done = chain_view(ledger)
     tail = require_latest_group(ledger, None)
     status = group_status_data(rounds, findings, tail)
     if not status["converged"]:
         reason = "; ".join(status["reasons"]) or "group is not converged"
         raise ValueError(f"group {tail} is not converged: {reason}")
-    blocked = export_blockers(ledger, rounds, findings, build_report_facts(ledger, rounds),
-                              triage_done_rows(ledger), tail)
+    blocked = export_blockers(ledger, rounds, findings, build_report_facts(ledger, rounds), done, tail)
     if blocked:
         raise ValueError(blocked["reason"])
     latest = latest_code_round(rounds, tail)

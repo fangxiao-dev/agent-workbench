@@ -13,13 +13,11 @@ from review_commands import find_finding, open_defaults, require_latest_group, t
 from review_ledger import validate_ledger_path
 from review_next import derive_next
 from review_state import (
-    all_findings,
-    all_rounds,
     build_report_facts,
+    chain_view,
     load,
     save,
     state_path,
-    triage_done_rows,
 )
 
 DEVIATION_HINT = "本步偏离建议；以后偏离时可加 --reason 说明"
@@ -55,10 +53,9 @@ def signature(ledger: Path, raw: dict) -> dict:
 
 def _classify(args) -> dict:
     ledger = validate_ledger_path(args.ledger, args.package)
-    rounds = all_rounds(ledger)
+    rounds, findings, done = chain_view(ledger)
     actions: dict = {}
-    decision = derive_next(ledger, rounds, [f for _, _, f in all_findings(ledger)],
-                           build_report_facts(ledger, rounds), triage_done_rows(ledger), actions)
+    decision = derive_next(ledger, rounds, findings, build_report_facts(ledger, rounds), done, actions)
     action = signature(ledger, vars(args))
     offered = signature(ledger, actions[decision["next"]]) if decision["next"] else None
     if action == offered:
