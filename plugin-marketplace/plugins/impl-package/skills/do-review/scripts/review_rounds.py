@@ -342,10 +342,18 @@ def build_report_facts(ledger: Path, rounds: list[dict]) -> dict:
 
 def command(ledger: Path, *parts: str) -> str:
     def quote(value: str) -> str:
+        if value.startswith('<') and value.endswith('>'):
+            return value
+        if value.startswith('"') and value.endswith('"'):
+            return value
+        if "'" in value and '"' not in value:
+            return f'"{value}"'
+        if any(char in value for char in "'\";|&$`()\\"):
+            return shlex.quote(value)
         return f'"{value}"' if (" " in value or "\t" in value) else value
 
     return " ".join([quote(Path(sys.executable).as_posix()), quote(SCRIPT.as_posix()),
-                     *parts, "--ledger", f'"{ledger.as_posix()}"'])
+                     *(quote(part) for part in parts), "--ledger", f'"{ledger.as_posix()}"'])
 
 
 def default_tracks(phase: str, rounds: list[dict]) -> tuple[list[str], list[str], list[str]]:
@@ -561,6 +569,7 @@ def _template_command(ledger: Path, template: CommandTemplate, ctx: dict) -> str
         return None
     values = {
         "tail": ctx.get("tail") or "<group>",
+        "blocked_group": ctx.get("template_group") or ctx.get("tail") or "<group>",
         "finding": ctx.get("template_finding") or "<id>",
         "round": ctx.get("template_round") or "<round>",
         "phase": ctx.get("template_phase") or "<phase>",
@@ -568,7 +577,15 @@ def _template_command(ledger: Path, template: CommandTemplate, ctx: dict) -> str
         "rerun_tracks": ctx.get("rerun_tracks") or '--track "Track A" --track "Track C"',
         "fresh_group": _fresh_group(ctx["rounds"], ctx["tail"]) if ctx.get("tail") else "<new-group>",
     }
-    parts = shlex.split(template.pattern.format_map(values))
+    parts = []
+    for part in shlex.split(template.pattern):
+        if part == "{rerun_tracks}":
+            parts.extend(shlex.split(values["rerun_tracks"]))
+            continue
+        for key, value in values.items():
+            if key != "rerun_tracks":
+                part = part.replace("{" + key + "}", str(value))
+        parts.append(part)
     for index, part in enumerate(parts[:-1]):
         if part == "--track":
             parts[index + 1] = f'"{parts[index + 1]}"'
@@ -604,19 +621,24 @@ def _triage_context(ctx: dict) -> None:
             ctx["template_candidate"] = pending[0][0]
     elif ctx["export_blockers"]:
         blocked = ctx["export_blockers"]
-        ctx.update(template_round=blocked["candidates"][0].get("round") if blocked["candidates"] else "<round>",
+        parts = shlex.split(blocked["next"])
+        start = parts.index("triage")
+        action = parts[start:parts.index("--ledger", start)]
+        group = action[action.index("--group") + 1]
+        round_number = action[action.index("--round") + 1]
+        ctx.update(export_gate_blocked=True, template_group=group, template_round=round_number,
                    pending_candidates=[(row["index"], row) for row in blocked["candidates"]])
+        if "--candidate" in action:
+            ctx["template_candidate"] = action[action.index("--candidate") + 1]
 
 
 def _triage_reason(ctx: dict) -> str:
-    if ctx["export_blockers"] and not ctx["unhandled"]:
+    if ctx.get("export_gate_blocked"):
         return ctx["export_blockers"]["reason"]
     return f"round {ctx['offending']['round']} did not pass and has no triage record"
 
 
 def _triage_alternatives(ctx: dict) -> list[str]:
-    if ctx["export_blockers"] and not ctx["unhandled"]:
-        return ctx["export_blockers"]["alternatives"]
     return _commands_for(ctx["ledger"], _row_by_name("needs-triage").alternatives_template, ctx)  # type: ignore[return-value]
 
 
@@ -756,8 +778,6 @@ def _next_open_round(ctx: dict) -> str | None:
 
 def _next_triage(ctx: dict) -> str | None:
     _triage_context(ctx)
-    if ctx["export_blockers"] and not ctx["unhandled"]:
-        return ctx["export_blockers"]["next"]
     return _commands_for(ctx["ledger"], _row_by_name("needs-triage").next_template, ctx, first_only=True)  # type: ignore[return-value]
 
 
@@ -833,12 +853,28 @@ def _reason_triage(ctx: dict) -> str:
     return _triage_reason(ctx)
 
 
+def _export_gate_blocked(ctx: dict) -> bool:
+    return bool(ctx.get("export_gate_blocked"))
+
+
+def _export_gate_candidate(ctx: dict) -> bool:
+    return _export_gate_blocked(ctx) and bool(ctx.get("pending_candidates"))
+
+
+def _export_gate_manual(ctx: dict) -> bool:
+    return _export_gate_blocked(ctx) and not ctx.get("pending_candidates")
+
+
+def _normal_triage(ctx: dict) -> bool:
+    return not _export_gate_blocked(ctx)
+
+
 def _pending(ctx: dict) -> bool:
-    return bool(ctx.get("pending_candidates"))
+    return _normal_triage(ctx) and bool(ctx.get("pending_candidates"))
 
 
 def _manual(ctx: dict) -> bool:
-    return not ctx.get("pending_candidates")
+    return _normal_triage(ctx) and not ctx.get("pending_candidates")
 
 
 def _covered(ctx: dict) -> bool:
@@ -891,7 +927,7 @@ STATE_TABLE = (
                      main_source_phases=("finding-closure",)),
                _edge("complete", "全范围轮 PASS，无未决 finding", "outer-right",
                      source_phases=FULL_SCOPE_PHASES),
-               _edge("fixing", "record（接替组仍有未决 finding）", "inner-left",
+               _edge("fixing", "record（接替组仍有未决 finding）", "inner-right",
                      source_phases=("initial", "terminal-final")),
                _edge("converged", "最后一轨 record（本组接替完成组且未提出 design finding）", "outer-right",
                      source_phases=("initial", "terminal-final", "finding-closure")),
@@ -906,13 +942,16 @@ STATE_TABLE = (
               (_edge("fixing", "triage add（impl-drift）", main=True),
                _edge("plan-fixing", "triage add（plan-gap）", "cross"),
                _edge("complete", "triage done（候选不成立）", "left-gap"),
-               _edge("round-open", "证据不足，同 phase 重跑", "return",
+               _edge("round-open", "证据不足，同 phase 重跑", "return-left",
                      target_phases=FULL_SCOPE_PHASES)),
               "main", "修复中",
-              next_template=(CommandTemplate('triage add --group {tail} --round {round} --candidate {candidate} --severity <P0|P1|P2>', _pending, "有候选"),
-                             CommandTemplate('triage add --group {tail} --round {round} --summary <summary> --severity <P?>', _manual, "无待登记候选")),
-              alternatives_template=(CommandTemplate('triage done --group {tail} --round {round} --reason <原因>'),
-                                     CommandTemplate('open --group {tail} --phase {phase} {rerun_tracks}')),
+              next_template=(CommandTemplate('triage add --group {blocked_group} --round {round} --candidate {candidate} --severity <P0|P1|P2>', _export_gate_candidate, "导出链阻塞且有候选"),
+                             CommandTemplate('triage add --group {blocked_group} --round {round} --summary <summary> --severity <P?>', _export_gate_manual, "导出链阻塞且无候选"),
+                             CommandTemplate('triage add --group {tail} --round {round} --candidate {candidate} --severity <P0|P1|P2>', _pending, "本组有候选"),
+                             CommandTemplate('triage add --group {tail} --round {round} --summary <summary> --severity <P?>', _manual, "本组无待登记候选")),
+              alternatives_template=(CommandTemplate('triage done --group {blocked_group} --round {round} --reason <原因>', _export_gate_blocked, "导出链阻塞"),
+                                     CommandTemplate('triage done --group {tail} --round {round} --reason <原因>', _normal_triage, "非导出链阻塞时，本组候选不成立"),
+                                     CommandTemplate('open --group {tail} --phase {phase} {rerun_tracks}', _normal_triage, "非导出链阻塞且证据不足时同 phase 重跑")),
               extra=_detail_row3),
     Situation(4, "needs-verify", "待核实", _needs_verify, "fixed 的 impl-drift finding 有后续已关闭轮",
               _verify_next, _verify_alternatives, _verify_reason,
@@ -950,7 +989,7 @@ STATE_TABLE = (
                _edge("complete", "fixed --self-verified / downgrade（最后一条）", "left-gap")),
               "main", "修复中",
               next_template=(CommandTemplate('triage fixed --id {finding} --commit <修复提交>'),),
-              alternatives_template=(CommandTemplate('triage fixed --id {finding} --commit <修复提交> --self-verified', _control),
+              alternatives_template=(CommandTemplate('triage fixed --id {finding} --commit <修复提交> --self-verified', _control, "仅 control finding"),
                                      CommandTemplate('triage downgrade --id {finding} --reason <原因>'),
                                      CommandTemplate('triage add --summary <summary> --severity <P?>'))),
     Situation(9, "needs-closure", "待复审", _has_fixed_finding, "存在 fixed finding，且没有后续已关闭轮",
@@ -1030,7 +1069,8 @@ def review_workflow() -> dict:
                 route = edge.channel
                 if route == "return":
                     route = ("return-left" if source["column"] == "main" and target["column"] == "plan"
-                             else "return-right" if target["column"] == "cap"
+                             else "return-right" if (target["column"] == "cap"
+                                                       or source["column"] == target["column"] == "main")
                              else "return-inner")
                 key = (source["name"], target["name"], row.name, edge.target, edge.label)
                 edges[key] = {"source": source["name"], "target": target["name"],

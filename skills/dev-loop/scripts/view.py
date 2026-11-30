@@ -403,17 +403,24 @@ def _workflow() -> dict:
     for node in nodes:
         node.update(positions[node["name"]])
     lanes: dict[str, int] = {}
+    lane_group = {"outer-right": "right", "return-right": "right", "return-left": "left",
+                  "inner-left": "inner", "inner-right": "inner-right",
+                  "return-inner": "inner", "left-gap": "gap"}
     for edge in edges:
-        if edge["channel"] in ("outer-right", "return-right", "return-left"):
-            edge["lane"] = lanes.get(edge["channel"], 0)
-            lanes[edge["channel"]] = edge["lane"] + 1
+        group = lane_group.get(edge["channel"])
+        if group:
+            edge["lane"] = lanes.get(group, 0)
+            lanes[group] = edge["lane"] + 1
+    min_x = min((node["x"] for node in nodes), default=500)
     max_x = max((node["x"] for node in nodes), default=500)
     max_y = max((node["y"] for node in nodes), default=40)
-    right = max_x + WF_NODE_WIDTH / 2 + 96 + max(lanes.values(), default=0) * WF_EDGE_LANE_GAP
+    left = min(0, min_x - WF_NODE_WIDTH / 2 - 24
+               - max(0, lanes.get("left", 0) - 1) * WF_EDGE_LANE_GAP - 16)
+    right = max_x + WF_NODE_WIDTH / 2 + 96 + lanes.get("right", 0) * WF_EDGE_LANE_GAP
     bottom = max_y + WF_NODE_HEIGHT / 2 + 40
     return {"situations": nodes, "edges": edges, "nodeWidth": WF_NODE_WIDTH,
             "nodeHeight": WF_NODE_HEIGHT, "laneGap": WF_EDGE_LANE_GAP,
-            "viewBox": f"0 -16 {max(1000, right + 24)} {bottom + 16}"}
+            "viewBox": f"{left} -16 {max(1000, right - left + 24)} {bottom + 16}"}
 
 
 def _phase_node(phase: str | None) -> str:
@@ -808,9 +815,14 @@ function workflowPath(edge,from,to,nodes){
   const lane=minX-24-(edge.lane||0)*WFLANE;
   return `M${x1-WF_NODE.w/2},${y1} C${lane},${y1} ${lane},${y2} ${x2-WF_NODE.w/2},${y2}`;
  }
+ if(route==='inner-right'){
+  const main=nodes.find(n=>n.column==='main')?.x??x1;
+  const lane=main+140+(edge.lane||0)*WFLANE;
+  return `M${x1+WF_NODE.w/2},${y1} C${lane},${y1} ${lane},${y2} ${x2+WF_NODE.w/2},${y2}`;
+ }
  if(route==='return-inner'||route==='inner-left'||route==='left-gap'){
   const plan=nodes.find(n=>n.column==='plan')?.x??(minX+WF_NODE.w/2),main=nodes.find(n=>n.column==='main')?.x??x1;
-  const lane=route==='left-gap'?(plan+main)/2:main-140-(edge.lane||0)*16;
+  const lane=route==='left-gap'?(plan+main)/2-(edge.lane||0)*WFLANE:main-140-(edge.lane||0)*WFLANE;
   return `M${x1-WF_NODE.w/2},${y1} C${lane},${y1} ${lane},${y2} ${x2-WF_NODE.w/2},${y2}`;
  }
  if(Math.abs(x2-x1)<1)return `M${x1},${y1+WF_NODE.h/2} L${x2},${y2-WF_NODE.h/2}`;

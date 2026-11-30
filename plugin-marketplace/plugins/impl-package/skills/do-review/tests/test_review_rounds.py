@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import subprocess
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -256,6 +257,14 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertEqual((code, finding["round"], finding["source"], finding["class"]),
                          (0, 1, "impl-drift", "design"))
 
+    def test_triage_payload_renders_a_finding_id_with_a_quote(self) -> None:
+        self.run_round("g1", "initial", "FAIL")
+        code, finding, err = self.run_cli("triage", "add", "--id", "F'custom",
+                                         "--severity", "P1", "--summary", "quoted id")
+        self.assertEqual(code, 0, err)
+        parts = shlex.split(finding["next"])
+        self.assertEqual(parts[parts.index("--id") + 1], "F'custom")
+
     def test_candidate_index_supplies_track_and_source(self) -> None:
         self.open("g1", "Track C", phase="plan")
         report = self.write_report(
@@ -359,7 +368,12 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertIn("failed without a triage record", err)
         _, payload, _ = self.run_cli("status", "--group", "g2")
         self.assertIn("triage add", payload["next"])
+        self.assertIn("--group g1", payload["next"])
         self.assertIn("triage done", payload["alternatives"][0])
+        self.assertIn("--group g1", payload["alternatives"][0])
+        generated_table = self.module.render_spec_table()
+        self.assertIn("导出链阻塞且有候选：`triage add --group {blocked_group}", generated_table)
+        self.assertIn("非导出链阻塞时，本组候选不成立：`triage done --group {tail}", generated_table)
         self.assertEqual((payload["state"], payload["groupState"]), ("needs-triage", "converged"))
 
 
@@ -376,6 +390,7 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertIn("前置说明。", generated)
         self.assertIn("后续说明。", generated)
         self.assertIn("| 13 | `exported`", generated)
+        self.assertIn("仅 control finding", generated)
         self.assertEqual(self.module.main([*args, "--check"]), 0)
 
         document.write_text(generated.replace("| 1 | `no-group`", "| 1 | `stale`", 1), encoding="utf-8")

@@ -180,6 +180,20 @@ class BoardTest(unittest.TestCase):
                     f"overlapping nodes: {first['name']} and {second['name']}",
                 )
 
+    def test_inner_review_returns_use_separate_routing_lanes(self) -> None:
+        edges = view.build_board(self.status)["workflow"]["edges"]
+        lanes = {(edge["source"], edge["target"]): (edge["channel"], edge["lane"])
+                 for edge in edges if (edge["source"], edge["target"]) in {
+                     ("ro-initial", "fixing"), ("needs-triage", "ro-initial"),
+                     ("needs-verify", "fixing"), ("ro-initial", "complete")}}
+        routes = [lanes[("ro-initial", "fixing")], lanes[("needs-triage", "ro-initial")],
+                  lanes[("needs-verify", "fixing")]]
+        self.assertEqual([channel for channel, _lane in routes],
+                         ["inner-right", "return-left", "return-right"])
+        return_to_initial = lanes[("needs-triage", "ro-initial")]
+        forward_to_complete = lanes[("ro-initial", "complete")]
+        self.assertEqual((return_to_initial[0], forward_to_complete[0]), ("return-left", "outer-right"))
+
     def test_a_plan_round_goes_to_triage_and_can_be_rerun(self) -> None:
         drawn = {(edge["source"], edge["target"])
                  for edge in view.build_board(self.status)["workflow"]["edges"]}
