@@ -133,7 +133,11 @@ def _v36_gate_items(
             f"evidence carry-forward --key {key} --to <HEAD> --reason <理由> --judged-by <人>",
             f"{state_cmd} evidence carry-forward --key {key} --to {comparison_commit} --reason <理由> --judged-by <人>")
     for ticket, row in state["tickets"].items():
-        if row["state"] != "SATISFIED":
+        if row["state"] == "RETIRED":
+            if not _ticket_released(state["tickets"], ticket):
+                gap("ticket", f"Ticket {ticket} 已 RETIRED/superseded，但 successor {row.get('successor')} 未释放",
+                    f"先让 Ticket {row.get('successor')} 达到 SATISFIED")
+        elif row["state"] != "SATISFIED":
             gap("ticket", f"Required Ticket {ticket} 状态为 {row['state']}，需要 SATISFIED", f"{state_cmd} ticket satisfy {ticket} --expect {row['state']}")
     for ticket, edges in summary["_ticketDependencies"].items():
         for kind, dependency in edges:
