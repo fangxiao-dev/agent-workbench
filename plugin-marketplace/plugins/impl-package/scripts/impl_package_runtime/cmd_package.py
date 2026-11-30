@@ -7,11 +7,16 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .acceptance import (
+    _render_progress,
+    _validate_execution_record_projection,
+)
 from .attempt_store import (
     _approve_ticket,
     _best_effort_result,
     _ensure_execution_record,
     _execution_record_path,
+    _lifecycle,
     _ticket_snapshot,
     _write_attempt_archive,
 )
@@ -94,6 +99,70 @@ def command_archive_attempt(package: Path, attempt: str, revision: str) -> dict[
     return {"attempt": attempt, "revision": resolved, "idempotent": not created}
 
 
+def _apply_predecessors(state: dict[str, Any], predecessors: list[str] | None) -> bool:
+    """Put the Plan's Predecessors into state; True when they changed."""
+    if predecessors == state["predecessors"]:
+        return False
+    state["predecessors"] = predecessors
+    return True
+
+
+def _reconcile_active_attempt(package: Path, current: dict[str, Any], info: dict[str, Any], documents: list[dict[str, Any]]) -> dict[str, Any]:
+    """Re-run of init on the active Attempt: add re-cut Tickets and resync the Plan harness and Predecessors; never drop a Ticket."""
+    recorded = current["attempt"].get("plan")
+    if isinstance(recorded, str) and _repo_relative(_repo_root(package), recorded, "plan", must_exist=False) != info["path"]:
+        raise StateError(
+            f"--plan {info['path']} 与 state 记录的 Plan 不同：{recorded}；请运行 "
+            f"`package init --attempt {info['attempt']} --plan {recorded}`"
+        )
+    candidate = json.loads(json.dumps(current, ensure_ascii=False))
+    tickets, acceptance = candidate.get("tickets"), candidate.get("acceptance")
+    added: list[str] = []
+    harness_updated = predecessors_updated = False
+    # Malformed sections are left untouched so that _validate_state reports them.
+    if isinstance(tickets, dict) and isinstance(acceptance, dict) and "predecessors" in candidate:
+        identifiers = [document["id"] for document in documents]
+        missing = sorted(set(tickets) - set(identifiers))
+        if missing:
+            raise StateError(
+                f"state 中的 Ticket 在 tickets/ 中找不到：{', '.join(missing)}；init 不删票，"
+                "请保留票文件，需要废弃时用 `ticket retire`"
+            )
+        added = [identifier for identifier in identifiers if identifier not in tickets]
+        tickets.update({identifier: {"state": "PENDING"} for identifier in added})
+        harness_updated = acceptance.get("harness") != info["harness"]
+        acceptance["harness"] = info["harness"]
+        predecessors_updated = _apply_predecessors(candidate, info["predecessors"])
+    changed = bool(added) or harness_updated or predecessors_updated
+    summary = _validate_state(package, candidate, projections=False)
+    unreleased = [
+        f"{identifier}（依赖新增的 {dependency}）"
+        for identifier, edges in summary["_ticketDependencies"].items()
+        if candidate["tickets"][identifier]["state"] == "SATISFIED"
+        for kind, dependency in edges
+        if kind in {"implementation", "acceptance"} and dependency in added
+    ]
+    if unreleased:
+        # needs-revalidation 要求 state 与票文件一致，所以必须先撤掉依赖行完成对齐。
+        raise StateError(
+            f"已 SATISFIED 的 Ticket 新增了未释放入边：{', '.join(unreleased)}；先从这些票中撤掉该依赖行并运行 "
+            "`package init`，再对它们运行 `ticket needs-revalidation <id> --expect SATISFIED --invalidated-by <reason>`，然后恢复依赖行"
+        )
+    # 写入前预检投影；_approve_ticket 与 _refresh_projections 在写 state 之后，不能到那时才失败。
+    if _execution_record_path(package, summary["attempt"]).exists() or summary["_lifecycle"].gate_verdict != "open":
+        _validate_execution_record_projection(package, summary)
+    _render_progress(package, candidate, summary)
+    if changed:
+        _write_json(package / STATE_PATH, candidate)
+    for document in summary["_documents"]:
+        _approve_ticket(document)
+    _refresh_projections(package, candidate)
+    result = _public(_validate_state(package, candidate))
+    if changed:
+        result.update({"addedTickets": added, "harnessUpdated": harness_updated, "predecessorsUpdated": predecessors_updated})
+    return result
+
+
 def command_init(package: Path, attempt: str, plan: str) -> dict[str, Any]:
     if PACKAGE_ID_RE.fullmatch(package.name) is None:
         raise StateError("package directory must use an immutable date-prefixed ID")
@@ -127,6 +196,9 @@ def command_init(package: Path, attempt: str, plan: str) -> dict[str, Any]:
     path = package / STATE_PATH
     if path.exists():
         current = _load_json(path)
+        recorded = current.get("attempt")
+        if isinstance(recorded, dict) and recorded.get("id") == attempt and not _lifecycle(package, attempt, repo).frozen:
+            return _reconcile_active_attempt(package, current, info, documents)
         current_summary = _validate_state(package, current, projections=False)
         if current_summary["attempt"] == attempt:
             for document in current_summary["_documents"]:
@@ -407,9 +479,8 @@ def command_sync_predecessors(package: Path) -> dict[str, Any]:
     plan = _repo_relative(repo, state["attempt"]["plan"], "plan")
     candidate = json.loads(json.dumps(state, ensure_ascii=False))
     new = _predecessors_from_plan(package, repo, _read(repo / plan))
-    if new == state["predecessors"]:
+    if not _apply_predecessors(candidate, new):
         return {"predecessors": new, "idempotent": True}
-    candidate["predecessors"] = new
     summary = _validate_state(package, candidate, projections=False)
     _assert_mutable(summary)
     _write_json(package / STATE_PATH, candidate)

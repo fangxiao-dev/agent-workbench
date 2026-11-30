@@ -1,6 +1,6 @@
 # Patch 与 Follow-Up 规则
 
-Patch 归属于 package 已有 terminal gate 之后的生命周期，并继续复用 owning package-id；terminal 前的工作沿用当前 attempt。initial Decision/Spec/Plan bundle approval 是同一 package 唯一的 owner approval gate。
+Patch 归属于 package 已有 terminal gate 之后的生命周期，并继续复用 owning package-id；terminal 前的工作沿用当前 attempt。同一 Attempt 内修订 Plan/Ticket（含重切票）后，保留旧票文件，先用 `package init` 对齐 state，再用 `ticket retire` 处置旧票。initial Decision/Spec/Plan bundle approval 是同一 package 唯一的 owner approval gate。
 
 ## 进入 patch 前
 
