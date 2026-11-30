@@ -194,15 +194,16 @@ def _template_command(ledger: Path, template: dict, ctx: dict) -> str | None:
         "phase": ctx.get("template_phase") or "<phase>",
         "candidate": ctx.get("template_candidate") or "<下一条>",
         "rerun_tracks": ctx.get("rerun_tracks") or '--track "Track A" --track "Track C"',
+        "other_tracks": ctx.get("other_tracks") or "",
         "fresh_group": fresh_group(ctx["rounds"], ctx["tail"]) if ctx.get("tail") else "<new-group>",
     }
     parts = []
     for part in shlex.split(pattern):
-        if part == "{rerun_tracks}":
-            parts.extend(shlex.split(values["rerun_tracks"]))
+        if part in ("{rerun_tracks}", "{other_tracks}"):
+            parts.extend(shlex.split(values[part[1:-1]]))
             continue
         for key, value in values.items():
-            if key != "rerun_tracks":
+            if not key.endswith("_tracks"):
                 part = part.replace("{" + key + "}", str(value))
         parts.append(part)
     for index, part in enumerate(parts[:-1]):
@@ -255,6 +256,10 @@ def _triage_context(ctx: dict) -> None:
             ctx["template_candidate"] = action[action.index("--candidate") + 1]
 
 
+def _track_args(tracks: list[str]) -> str:
+    return " ".join(f'--track "{track}"' for track in tracks)
+
+
 def _prepare(name: str | None, ctx: dict) -> None:
     if name == "triage":
         _triage_context(ctx)
@@ -267,14 +272,10 @@ def _prepare(name: str | None, ctx: dict) -> None:
         ctx["template_finding"] = ctx["open_findings"][0]["id"]
     elif name == "fixed-finding":
         ctx["template_finding"] = ctx["fixed"][0]["id"]
-    elif name == "fresh-group":
-        ctx["template_phase"] = "initial"
-        ctx["rerun_tracks"] = " ".join(f'--track "{track}"'
-                                        for track in default_tracks("initial", ctx["rounds"])[0])
-    elif name == "plan-pass":
-        ctx["template_phase"] = "initial"
-        ctx["rerun_tracks"] = " ".join(f'--track "{track}"'
-                                        for track in default_tracks("initial", ctx["rounds"])[0])
+    elif name in ("fresh-group", "plan-pass"):
+        tracks, others, _note = default_tracks("initial", ctx["rounds"])
+        ctx.update(template_phase="initial", rerun_tracks=_track_args(tracks),
+                   other_tracks=_track_args(others[0]))
 
 
 def _reason(row: dict, ctx: dict) -> str:

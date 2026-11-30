@@ -186,6 +186,28 @@ class StateTableRowTests(unittest.TestCase):
         self.assertIn("--succeeds g1", decision["next"])
         self.assertEqual((decision["state"], decision["groupState"]), ("complete", "code-closed"))
 
+    def test_rows_7_10_11_offer_the_other_safety_choice(self) -> None:
+        def tracks(command: str) -> list[str]:
+            parts = shlex.split(command)
+            return [parts[i + 1] for i, part in enumerate(parts) if part == "--track"]
+
+        capped = ([round_row("g1", number, verdict="FAIL") for number in range(1, 6)],
+                  [finding_row(f"F{number}", "g1", number) for number in range(1, 6)])
+        cases = {"capped": capped, "plan-pass": ([round_row("g1", 1, phase="plan", verdict="PASS")], []),
+                 "complete": ([round_row("g1", 1)], [])}
+        base, safety = ["Track A", "Track C"], ["Track A", "Track C", "Safety"]
+        for state, (rows, findings) in cases.items():
+            with self.subTest(state=state):
+                decision = self.decide(rows, findings)
+                self.assertEqual((decision["state"], tracks(decision["next"])), (state, base))
+                self.assertEqual([tracks(command) for command in decision["alternatives"]], [safety])
+        # The previous initial round ran Safety: `next` keeps it and the alternative drops it.
+        previous = round_row("g1", 1)
+        previous["tracks"]["Safety"] = dict(previous["tracks"]["Track A"])
+        decision = self.decide([previous])
+        self.assertEqual(tracks(decision["next"]), safety)
+        self.assertEqual([tracks(command) for command in decision["alternatives"]], [base])
+
     def test_row_12_converged_exports_and_row_13_stops(self) -> None:
         rows = [round_row("g1", 1), round_row("g2", 2, succeeds="g1")]
         with mock.patch.object(self.module, "exported", return_value=False):

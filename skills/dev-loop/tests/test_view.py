@@ -86,7 +86,8 @@ class BoardTest(unittest.TestCase):
         tickets = {row["id"]: row for row in _embedded(html)["tickets"]}
         shown = tickets["T03"]["decisions"]
         self.assertEqual((len(shown), shown[-2]["choice"], shown[-1]["choice"]), (5, "deviation", "alternative"))
-        self.assertEqual((shown[-2]["action"]["candidate"], shown[-2]["offeredNext"]["candidate"]), (2, 1))
+        self.assertEqual((shown[-2]["action"]["tracks"], shown[-2]["offeredNext"]["command"]),
+                         (["Track A"], "triage fixed"))
         self.assertEqual(tickets["T01"]["decisions"], [])
         for fragment in ("deviation:['偏离','#ef4444']", "alternative:['备选','#f59e0b']",
                          "当时建议：'+actionText(d.offeredNext)", "decisionList(t.decisions)"):

@@ -164,6 +164,23 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual([row["choice"] for row in self.decisions()], ["next", "next", "next"])
 
+    def test_adding_safety_is_an_alternative_after_plan_pass_cap_and_completion(self) -> None:
+        def open_with_safety(state: str) -> None:
+            self.assertEqual(self.run_cli("status")[1]["state"], state)
+            code, _, err = self.run_cli("open", "--track", "Track A", "--track", "Track C", "--track", "Safety")
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual((self.decisions()[-1]["state"], self.decisions()[-1]["choice"]), (state, "alternative"))
+            self.ledger.with_suffix(".rounds.json").unlink()
+
+        self.run_round("g1", "plan", track="Track C")
+        open_with_safety("plan-pass")
+        self.run_round("g1")
+        open_with_safety("complete")
+        for number in range(1, 6):
+            self.run_round("g1", verdict="FAIL")
+            self.add("g1", round_number=number)
+        open_with_safety("capped")
+
     def test_rejected_command_adds_no_row(self) -> None:
         self.assertEqual(self.run_cli("open")[0], 0)
         self.assertEqual(self.run_cli("open")[0], 2)
