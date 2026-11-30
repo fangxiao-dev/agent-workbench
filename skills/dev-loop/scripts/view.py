@@ -68,9 +68,11 @@ def _read_ledgers(paths: list[Path], warnings: list[str]) -> list[dict]:
             if any(not isinstance(value, list) or any(not isinstance(row, dict) for row in value)
                    for value in rows.values()):
                 raise ValueError("rounds/findings 结构无效")
-            done = ledger.get("triageDone")
+            done, decisions = ledger.get("triageDone"), ledger.get("decisions")
             result.append({"path": str(path), **rows,
-                           "triageDone": done if isinstance(done, list) else []})
+                           "triageDone": done if isinstance(done, list) else [],
+                           "decisions": [row for row in decisions if isinstance(row, dict)]
+                           if isinstance(decisions, list) else []})
         except (OSError, ValueError, KeyError, TypeError) as error:
             warnings.append(f"轮次文件无法读取：{path}（{error}）")
     return result
@@ -239,6 +241,14 @@ def _groups(status: dict) -> list[dict]:
             targets = targets if isinstance(targets, list) and all(isinstance(t, str) for t in targets) else []
             group["findings"].append({**{k: finding.get(k) for k in FINDING_FIELDS}, "tickets": targets})
     return sorted(groups.values(), key=lambda g: g["order"])
+
+
+def _recent_decisions(status: dict, groups: list[dict]) -> list[dict]:
+    """The last 5 recorded decisions of the ledgers behind these groups, oldest first."""
+    keys = {group["order"][1] for group in groups}
+    rows = [row for ledger in (status.get("view_extra") or {}).get("ledgers") or []
+            if _key(ledger["path"]) in keys for row in ledger.get("decisions") or []]
+    return sorted(rows, key=lambda row: str(row.get("at") or ""))[-5:]
 
 
 def _group_complete(group: dict) -> bool:
@@ -578,6 +588,7 @@ def build_board(status: dict) -> dict:
         tickets.append({
             "id": ticket, "title": (extra.get("titles") or {}).get(ticket, ""), "state": item.get("state"),
             "status": capsule, "note": note, "bounced": bounced, "groups": own, "review": review,
+            "decisions": _recent_decisions(status, own),
             "deps": [d for d in item.get("edges") or [] if d.get("on") in ids],
             **{k: current[k] for k in ("tracks", "openFindings", "groupNo", "round")}})
     _layout(tickets)

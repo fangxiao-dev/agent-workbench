@@ -44,6 +44,7 @@ button.dep{cursor:pointer}
 .finding{display:flex;gap:6px;margin-top:4px;font-size:12px}.finding .s{flex:1;overflow-wrap:anywhere}.finding.closed{opacity:.6}
 .grid{display:grid;gap:3px;margin-top:4px}.grid div{min-height:22px;border-radius:4px;font-size:11px;text-align:center;line-height:22px;white-space:nowrap;overflow:hidden}
 .hint{color:var(--mute);font-size:12px}
+.decision{padding:2px 0 2px 10px;margin-bottom:10px}.decision code{display:block;font:12px ui-monospace,Consolas,monospace;overflow-wrap:anywhere;margin-top:4px}
 .wf{width:min(1080px,96vw);max-height:94vh;border:1px solid var(--line);border-radius:18px;padding:20px 24px;color:var(--ink);box-shadow:0 24px 60px #0f172a33}
 .wf::backdrop{background:#0f172a59}
 .wf h2{margin:0;font-size:20px}.wf p{margin:2px 0 0}
@@ -204,6 +205,15 @@ function reviewBlock(r){
   h('div',{style:'margin-top:8px'},h('button',{class:'dep',onclick:()=>openWorkflow(r.node)},'审阅流程'))
  ];
 }
+const CHOICE={next:['照建议','#64748b'],alternative:['备选','#f59e0b'],deviation:['偏离','#ef4444']};
+const actionText=a=>a?[a.command,...Object.entries(a).filter(([k])=>k!=='command').map(([k,v])=>v===true?'--'+k:`--${k==='tracks'?'track':k} ${[].concat(v).join(', ')}`)].join(' '):'无';
+function decisionRow(d){const [label,color]=CHOICE[d.choice]||[d.choice,IDLE];
+ return h('div',{class:'decision '+d.choice,style:'border-left:3px solid '+color},
+  h('div',null,tag(label,color,d.choice==='deviation'),hint(WF[d.state]||d.state)),
+  h('code',null,actionText(d.action)),
+  d.choice==='deviation'?h('div',{class:'hint'},'当时建议：'+actionText(d.offeredNext)):null,
+  d.reason?h('div',{class:'hint'},'理由：'+d.reason):null)}
+const decisionList=rows=>rows&&rows.length?[h('h3',null,'最近判断'),rows.slice().reverse().map(decisionRow)]:[];
 // display only: drop the interpreter, script path and --ledger; anything else is shown as is
 const shortCmd=c=>c.replace(/^.*?review_rounds\.py"?\s+/,'').replace(/\s+--ledger\s+"[^"]*"$/,'');
 function copyButton(full,label){const b=h('button',{class:'chip',title:full},label);
@@ -260,6 +270,7 @@ function openTicket(t,from){
  show(from,t.id+' '+t.title,
   h('div',{style:'margin-top:8px'},tag(t.status,COL[t.status]||IDLE),hint('state '+(t.state||'—'))),
   h('h3',null,'审阅下一步'),...reviewBlock(t.review),
+  decisionList(t.decisions),
   section('依赖',t.deps.map(d=>h('span',{class:'dep'},d.on+' · '+({implementation:'实现',acceptance:'验收',release:'发布'}[d.kind]||d.kind))),'无'),
   section(`审阅组（${t.groups.length}）`,t.groups.slice().reverse().map((g,i)=>{const box=h('details',{class:'round'},
     h('summary',null,h('b',null,g.id||'—'),' ',hint(count(g))),

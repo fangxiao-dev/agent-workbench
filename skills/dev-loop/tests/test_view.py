@@ -78,6 +78,20 @@ class BoardTest(unittest.TestCase):
         self.assertEqual([c["kind"] for c in runs["r3-R3"]["cells"]], ["pass"] * 5)
         self.assertEqual((runs["r1"]["type"], runs["r2-R1"]["type"]), ("未登记", "R1"))
 
+    def test_drawer_gets_the_ledger_decisions_and_marks_deviation(self) -> None:
+        ledger = next(row for row in self.status["view_extra"]["ledgers"] if row["path"].endswith("t03.rounds.json"))
+        deviation, alternative = ledger["decisions"]
+        ledger["decisions"] = [{**alternative, "at": f"2026-11-29T00:00:0{n}Z"} for n in range(5)] + [deviation, alternative]
+        html = view.render_html(self.status)
+        tickets = {row["id"]: row for row in _embedded(html)["tickets"]}
+        shown = tickets["T03"]["decisions"]
+        self.assertEqual((len(shown), shown[-2]["choice"], shown[-1]["choice"]), (5, "deviation", "alternative"))
+        self.assertEqual((shown[-2]["action"]["candidate"], shown[-2]["offeredNext"]["candidate"]), (2, 1))
+        self.assertEqual(tickets["T01"]["decisions"], [])
+        for fragment in ("deviation:['偏离','#ef4444']", "alternative:['备选','#f59e0b']",
+                         "当时建议：'+actionText(d.offeredNext)", "decisionList(t.decisions)"):
+            self.assertIn(fragment, html)
+
     def test_longest_path_layers_follow_every_dependency_kind(self) -> None:
         board = view.build_board(self.status)
         self.assertEqual({t["id"]: t["column"] for t in board["tickets"]},

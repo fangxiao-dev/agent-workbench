@@ -595,6 +595,44 @@
        "T03"
       ]
      }
+    ],
+    "decisions": [
+     {
+      "at": "2026-11-30T08:00:00Z",
+      "state": "needs-triage",
+      "group": "g4",
+      "action": {
+       "command": "triage add",
+       "group": "g4",
+       "round": 1,
+       "candidate": 2
+      },
+      "choice": "deviation",
+      "offeredNext": {
+       "command": "triage add",
+       "group": "g4",
+       "round": 1,
+       "candidate": 1
+      },
+      "reason": "候选 1 与已登记 finding 重复"
+     },
+     {
+      "at": "2026-11-30T08:05:00Z",
+      "state": "fixing",
+      "group": "g4",
+      "action": {
+       "command": "triage downgrade",
+       "group": "g4",
+       "id": "F2"
+      },
+      "choice": "alternative",
+      "offeredNext": {
+       "command": "triage fixed",
+       "group": "g4",
+       "id": "F1"
+      },
+      "reason": "示例理由"
+     }
     ]
    },
    {
