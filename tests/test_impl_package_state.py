@@ -1859,10 +1859,28 @@ class ImplPackageStateTests(unittest.TestCase):
         again = json.loads(self._reinit(repo, package).stdout)
         self.assertNotIn("addedTickets", again)
         self.assertNotIn("harnessUpdated", again)
+        self.assertNotIn("predecessorsUpdated", again)
         self.assertEqual((package / ".impl-package/state.json").read_bytes(), state_bytes)
 
         self.cli(repo, package, "ticket", "retire", "TKT-02", "--expect", "BLOCKED", "--disposition", "superseded", "--successor", "TKT-05", "--evidence", "evidence.md")
         self.assertEqual(self.state(package)["tickets"]["TKT-02"]["successor"], "TKT-05")
+
+    def test_init_rerun_syncs_predecessors_together_with_recut_tickets(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self._recut(package)
+        (repo / "upstream").mkdir()
+        plan = package / "plan.md"
+        text = plan.read_text(encoding="utf-8")
+        self.assertIn("前置包（Predecessors）：None", text)
+        plan.write_text(text.replace("前置包（Predecessors）：None", "前置包（Predecessors）：upstream"), encoding="utf-8")
+
+        result = json.loads(self._reinit(repo, package).stdout)
+
+        self.assertTrue(result["predecessorsUpdated"])
+        self.assertEqual(result["addedTickets"], ["TKT-05", "TKT-06"])
+        self.assertEqual(self.state(package)["predecessors"], ["upstream"])
+        self.cli(repo, package, "package", "validate")
 
     def test_init_rerun_refuses_to_drop_a_ticket(self) -> None:
         temp, repo, package = self.make_repo()

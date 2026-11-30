@@ -95,14 +95,22 @@ def command_archive_attempt(package: Path, attempt: str, revision: str) -> dict[
     return {"attempt": attempt, "revision": resolved, "idempotent": not created}
 
 
+def _apply_predecessors(state: dict[str, Any], predecessors: list[str] | None) -> bool:
+    """Put the Plan's Predecessors into state; True when they changed."""
+    if predecessors == state["predecessors"]:
+        return False
+    state["predecessors"] = predecessors
+    return True
+
+
 def _reconcile_active_attempt(package: Path, current: dict[str, Any], info: dict[str, Any], documents: list[dict[str, Any]]) -> dict[str, Any]:
-    """Re-run of init on the active Attempt: add re-cut Tickets and resync the Plan harness; never drop a Ticket."""
+    """Re-run of init on the active Attempt: add re-cut Tickets and resync the Plan harness and Predecessors; never drop a Ticket."""
     candidate = json.loads(json.dumps(current, ensure_ascii=False))
     tickets, acceptance = candidate.get("tickets"), candidate.get("acceptance")
     added: list[str] = []
-    harness_updated = False
+    harness_updated = predecessors_updated = False
     # Malformed sections are left untouched so that _validate_state reports them.
-    if isinstance(tickets, dict) and isinstance(acceptance, dict):
+    if isinstance(tickets, dict) and isinstance(acceptance, dict) and "predecessors" in candidate:
         identifiers = [document["id"] for document in documents]
         missing = sorted(set(tickets) - set(identifiers))
         if missing:
@@ -114,15 +122,17 @@ def _reconcile_active_attempt(package: Path, current: dict[str, Any], info: dict
         tickets.update({identifier: {"state": "PENDING"} for identifier in added})
         harness_updated = acceptance.get("harness") != info["harness"]
         acceptance["harness"] = info["harness"]
+        predecessors_updated = _apply_predecessors(candidate, info["predecessors"])
+    changed = bool(added) or harness_updated or predecessors_updated
     summary = _validate_state(package, candidate, projections=False)
-    if added or harness_updated:
+    if changed:
         _write_json(package / STATE_PATH, candidate)
     for document in summary["_documents"]:
         _approve_ticket(document)
     _refresh_projections(package, candidate)
     result = _public(_validate_state(package, candidate))
-    if added or harness_updated:
-        result.update({"addedTickets": added, "harnessUpdated": harness_updated})
+    if changed:
+        result.update({"addedTickets": added, "harnessUpdated": harness_updated, "predecessorsUpdated": predecessors_updated})
     return result
 
 
@@ -442,9 +452,8 @@ def command_sync_predecessors(package: Path) -> dict[str, Any]:
     plan = _repo_relative(repo, state["attempt"]["plan"], "plan")
     candidate = json.loads(json.dumps(state, ensure_ascii=False))
     new = _predecessors_from_plan(package, repo, _read(repo / plan))
-    if new == state["predecessors"]:
+    if not _apply_predecessors(candidate, new):
         return {"predecessors": new, "idempotent": True}
-    candidate["predecessors"] = new
     summary = _validate_state(package, candidate, projections=False)
     _assert_mutable(summary)
     _write_json(package / STATE_PATH, candidate)

@@ -120,7 +120,7 @@ python <plugin>/scripts/impl_package_state.py --package <package> gate pass --co
 python <plugin>/scripts/impl_package_state.py --package <package> gate blocked --comparison-commit <commit> --reason <gap and next action>
 ```
 
-对当前 active 的同名 Attempt 再次 `package init`，会把新出现的 Ticket 以 `PENDING` 追加进 state、按 Plan 同步 `acceptance.harness`，其余记录不变；它不删票，废弃旧票用 `ticket retire`。
+对当前 active 的同名 Attempt 再次 `package init`，会把新出现的 Ticket 以 `PENDING` 追加进 state、按 Plan 同步 `acceptance.harness` 与 Predecessors，其余记录不变；它不删票，废弃旧票用 `ticket retire`。
 
 `evidence add` 从 stdin 接受一个 evidence object 或一个非空 evidence object array。单对象输出为 `{evidenceKey, idempotent}`；数组输出为 `{records: [按输入顺序的单条结果], added, duplicates}`。批量输入会先完成全部记录的规范化与校验，任一元素非法则整批失败且不写入 state；完全重复（含批内重复）只返回幂等结果，不写入 state 或刷新 projection。含新增记录的批量调用只原子保存一次 state、刷新一次 projection，CLI 处境尾注仍按调用追加一次。
 
