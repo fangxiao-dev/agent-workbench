@@ -58,16 +58,18 @@ def review_decision(rounds_path: str | Path, state: dict | None = None) -> dict 
         path = Path(rounds_path)
         ledger = _ledger_for_rounds(path)
         ledger_module, state_module, next_module, _export_module = _review_modules(ledger)
-        if state is None:
-            state = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(state, dict):
-            return None
-        rounds = state.get("rounds") if isinstance(state.get("rounds"), list) else []
+        if ledger.is_file() and path.is_file():
+            # A ledger on disk is judged on the same view as `review_rounds.py status`.
+            rounds, findings, done = state_module.chain_view(ledger)
+        else:
+            if state is None:
+                state = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(state, dict):
+                return None
+            rounds, findings, done = (state.get(key) if isinstance(state.get(key), list) else []
+                                      for key in ("rounds", "findings", "triageDone"))
         decision = next_module.derive_next(
-            ledger, rounds,
-            state.get("findings") if isinstance(state.get("findings"), list) else [],
-            state_module.build_report_facts(ledger, rounds),
-            state.get("triageDone") if isinstance(state.get("triageDone"), list) else [])
+            ledger, rounds, findings, state_module.build_report_facts(ledger, rounds), done)
         return decision if isinstance(decision, dict) else None
     except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError):
         return None
@@ -140,6 +142,11 @@ def read_rounds_summary(path: str | Path) -> dict:
     if any(not isinstance(item, dict) for item in state["findings"]):
         return _rounds_failure(ledger, "undetermined", "findings 中存在无效记录")
     decision = review_decision(ledger, state)
+    try:
+        # The latest round of a terminal ledger may be a closure round, so the header names the ledger.
+        terminal = _review_modules(ledger)[0].is_terminal_ledger(_ledger_for_rounds(ledger))
+    except (OSError, ValueError, ImportError):
+        terminal = False
     reasons = []
     if latest.get("closed") is not True:
         reasons.append("当前轮次尚未关闭")
@@ -160,7 +167,8 @@ def read_rounds_summary(path: str | Path) -> dict:
                     if state_module.blocking(finding)]
     except Exception as error:
         return {"path": str(ledger), "status": "undetermined", "group": group, "round": number,
-                "review_round": review_round, "phase": phase, "open_seq": latest.get("openSeq", 0),
+                "review_round": review_round, "phase": phase, "terminal": terminal,
+                "open_seq": latest.get("openSeq", 0),
                 "closed": latest.get("closed") is True,
                 "tracks": tracks, "open_findings": [], "open_findings_count": 0, "converged": False,
                 "group_state": None, "group_complete": False, "group_next_action": None,
@@ -177,7 +185,7 @@ def read_rounds_summary(path: str | Path) -> dict:
     converged = round_passed and bool(group_summary.get("converged"))
     return {"path": str(ledger), "status": "confirmed" if converged else "unconfirmed",
             "group": group, "round": number, "review_round": review_round,
-            "phase": phase, "open_seq": latest.get("openSeq", 0),
+            "phase": phase, "terminal": terminal, "open_seq": latest.get("openSeq", 0),
             "closed": latest.get("closed") is True, "tracks": tracks, "open_findings": findings,
             "open_findings_count": len(findings), "group_state": group_summary.get("state"),
             "group_complete": bool(group_summary.get("complete")),

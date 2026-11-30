@@ -431,6 +431,45 @@ class TerminalReviewPriorityTest(unittest.TestCase):
         self.assertEqual(verify["status"], "done")
 
 
+class DiskLedgerTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory(prefix="dev-loop-ledger-")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def ledger(self, name: str, rounds: list[dict], findings: list[dict] = (), header: str = "") -> Path:
+        (self.root / f"{name}.md").write_text(f"# ledger\n\n{header}", encoding="utf-8")
+        path = self.root / f"{name}.rounds.json"
+        path.write_text(json.dumps({"rounds": rounds, "findings": list(findings), "triageDone": []}),
+                        encoding="utf-8")
+        return path
+
+    @staticmethod
+    def round(name: str, number: int, group: str, phase: str, verdict: str = "PASS", **extra) -> dict:
+        return {"round": number, "ledger": f"{name}.md", "group": group, "phase": phase, "closed": True,
+                "openSeq": number * 2 - 1, "closeSeq": number * 2, "tracks": {"A": {"verdict": verdict}}, **extra}
+
+    def test_terminal_ledger_ending_in_a_closure_round_is_still_the_final_review(self) -> None:
+        finding = {"id": "F1", "group": "g2", "ledger": "final.md", "round": 2, "status": "verified",
+                   "class": "control", "source": "impl-drift", "severity": "P1", "fixedSeq": 5}
+        rounds = [self.round("final", 1, "g1", "terminal-final"),
+                  self.round("final", 2, "g2", "terminal-final", "FAIL", succeeds="g1"),
+                  self.round("final", 3, "g2", "finding-closure")]
+        summary = facts.read_rounds_summary(self.ledger("final", rounds, [finding], "- Terminal: `true`\n"))
+        self.assertEqual((summary["phase"], summary["terminal"], summary["converged"]),
+                         ("finding-closure", True, True), summary["reasons"])
+        summary["path"] = "execution/attempt-1/reviews/final.rounds.json"
+        stages = engine.derive_pipeline(_pipeline_facts(rounds=[summary]))
+        self.assertEqual(next(row for row in stages if row["id"] == "final-review")["status"], "done")
+
+    def test_board_decision_reads_the_chain_beyond_its_own_file(self) -> None:
+        self.ledger("old", [self.round("old", 1, "g1", "initial")])
+        successor = self.ledger("new", [self.round("new", 2, "g2", "initial", succeeds="g1")])
+        # The caller's one-file snapshot lacks g1; the ledger on disk is read through chain_view.
+        decision = facts.review_decision(successor, json.loads(successor.read_text(encoding="utf-8")))
+        self.assertEqual(decision["state"], "converged")
+
+
 class BatchCoverageTest(_PackageMixin, unittest.TestCase):
     def _two_returns(self) -> Path:
         trail = _return_events("TKT-1", 1) + _return_events("TKT-2", 2)

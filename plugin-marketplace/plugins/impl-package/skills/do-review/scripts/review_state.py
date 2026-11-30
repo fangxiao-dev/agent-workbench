@@ -159,21 +159,14 @@ def latest_group(ledger: Path) -> str | None:
     return max(groups)[1] if groups else None
 
 
-def chain_view(ledger: Path, succeeds: str | None = None) -> tuple[list[dict], list[dict], list[dict]]:
-    """Rounds, findings and triage-done rows along the group chains this ledger owns.
-
-    Sibling ledgers contribute only the predecessors a chain names (plus `succeeds`, about to be named)
-    and this ledger's findings that a successor elsewhere has moved on.
-    """
+def chain_view(ledger: Path) -> tuple[list[dict], list[dict], list[dict]]:
+    """Rounds, findings and triage-done rows along the group chains this ledger owns."""
     every = all_rounds(ledger)
-    own = load(state_path(ledger))["rounds"]
-    heads = {r["group"] for r in own} | ({succeeds} if succeeds else set())
-    groups = {group for head in heads for group in chain_groups(every, head)}
-    own_rounds = {round_key(r) for r in own}
+    # chain_groups reaches outside this file only for takeovers recorded before they were refused.
+    groups = {group for r in load(state_path(ledger))["rounds"] for group in chain_groups(every, r["group"])}
     return (
         [r for r in every if r["group"] in groups],
-        [f for _, _, f in all_findings(ledger)
-         if f.get("group") in groups or finding_round_key(f) in own_rounds],
+        [f for _, _, f in all_findings(ledger) if f.get("group") in groups],
         [row for row in triage_done_rows(ledger) if row.get("group") in groups],
     )
 

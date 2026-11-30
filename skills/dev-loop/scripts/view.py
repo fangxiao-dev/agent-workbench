@@ -148,7 +148,7 @@ def _latest_only_ledgers(status: dict) -> list[dict]:
             continue
         tracks = {t["track"]: {"verdict": t.get("verdict")} for t in row.get("tracks") or []}
         result[_key(row["path"])] = {
-            "path": row["path"], "findings": [], "known_findings": False, "partial": True,
+            "path": row["path"], "findings": [], "known_findings": False, "partial": True, "terminal": row.get("terminal") is True,
             "rounds": [{**{k: row.get(k) for k in ("round", "group", "phase", "closed")},
                         "openSeq": row.get("open_seq", 0), "tracks": tracks}]}
     return list(result.values())
@@ -228,7 +228,7 @@ def _groups(status: dict) -> list[dict]:
                 "id": row.get("group"), "order": (row.get("openSeq") or 0, key), "tickets": sorted(owners),
                 "final": False, "rounds": [], "findings": [], "review": review,
                 "known_findings": ledger.get("known_findings", True)})
-            group["final"] = group["final"] or row.get("phase") == "terminal-final"
+            group["final"] = group["final"] or bool(ledger.get("terminal")) or row.get("phase") == "terminal-final"
             tracks = [{"track": name, "verdict": (t or {}).get("verdict"), "report": (t or {}).get("report")}
                       for name, t in (row.get("tracks") or {}).items()]
             group["rounds"].append({"n": row.get("round"), "phase": row.get("phase"),

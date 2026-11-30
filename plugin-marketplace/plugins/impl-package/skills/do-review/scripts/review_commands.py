@@ -77,6 +77,10 @@ def check_predecessor(ledger: Path, group: str, predecessor: str) -> None:
         raise ValueError("a group cannot succeed itself")
     if group_rounds(ledger, group):
         raise ValueError("--succeeds belongs on the first round of a fresh group")
+    for path, state in sibling_states(ledger)[1:]:
+        if any(round_["group"] == predecessor for round_ in state["rounds"]):
+            owner = path.name[: -len(".rounds.json")] + ".md"
+            raise ValueError(f"组 {predecessor} 属于 {owner}，只能接替本 ledger 的组")
     previous = group_status(ledger, predecessor)
     if not (previous["complete"] or previous["capReached"]):
         raise ValueError(
@@ -94,6 +98,7 @@ def check_predecessor(ledger: Path, group: str, predecessor: str) -> None:
 
 
 def take_over(ledger: Path, predecessor: str, group: str) -> list[str]:
+    # Sibling files too: `triage --group` from another ledger records the finding there.
     moved: list[str] = []
     for path, state in sibling_states(ledger):
         changed = False
@@ -116,8 +121,7 @@ def check_group_owner(ledger: Path, group: str) -> None:
         raise ValueError(
             f"group {group} already belongs to {path.name} in this review directory; "
             f"改正：回原 ledger 续审 `review_rounds.py status --ledger \"{other}\" --group {group}`，"
-            f"或换新组 `review_rounds.py open --ledger \"{ledger}\" --group <new-group> --phase <phase> "
-            f'--track "<track>" --succeeds {group}`'
+            f"或在本 ledger 省略 --group 开新组 `review_rounds.py open --ledger \"{ledger}\"`"
         )
 
 
@@ -136,7 +140,7 @@ def open_defaults(ledger: Path, group: str | None, phase: str | None, succeeds: 
         if previous["complete"] or previous["capReached"]:
             succeeds = tail
     phase = phase or default_phase(ledger, group)
-    return group, phase, succeeds, tracks or default_tracks(phase, chain_view(ledger, succeeds)[0])[0]
+    return group, phase, succeeds, tracks or default_tracks(phase, chain_view(ledger)[0])[0]
 
 
 def open_round(args) -> int:

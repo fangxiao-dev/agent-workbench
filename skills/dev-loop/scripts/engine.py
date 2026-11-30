@@ -119,7 +119,8 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
                   if row.get("status") != "superseded" and isinstance(row.get("rounds_summary"), dict))
     rounds = [round_ for round_ in rounds if isinstance(round_, dict)
               and _current_attempt_round(round_, state, package)]
-    final_rounds = [round_ for round_ in rounds if round_.get("phase") == "terminal-final"]
+    final_rounds = [round_ for round_ in rounds
+                    if round_.get("terminal") or round_.get("phase") == "terminal-final"]
     final_paths = {_rounds_path_key(row.get("path"), package) for row in final_rounds}
     final_paths.discard(None)
     ambiguous_final_source = False
