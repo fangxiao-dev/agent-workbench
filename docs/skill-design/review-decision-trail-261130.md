@@ -1,4 +1,4 @@
-# 正式审阅：记录主控判断（规格 v3）
+# 正式审阅：记录主控判断（规格 v4）
 
 目标：主控每执行一条会改变审阅状态的命令，自动记下这一步是照 `next` 走、选了 `alternatives`，还是偏离，实际做了什么，以及理由。只记录，不改变任何审阅行为。对应 06 文档演进方向第 4 条。
 
@@ -19,8 +19,8 @@
 
 ## 2. 范围
 
-- **记录**：`open`、`record`、`triage *`（含 reclassify）、`export --apply`，以及实际关了轮的 `close`（报告已齐、轮仍未关的恢复局面）。
-- **不记录**：`status`、`export` 预览、轮已关闭时的幂等 `close`、`review_ledger.py create`、被拒绝的命令。
+- **记录**：`open`、`triage *`（含 reclassify）、`export --apply`。
+- **不记录**：`record` 与 `close`（只在轮次进行中合法，而那里唯一的建议就是它们，记录不含判断信息）、`status`、`export` 预览、`review_ledger.py create`、被拒绝的命令。
 - **不在本次**：dev-loop 包级主线与 Ticket/Gate；包 trail 的 `escape` 保持现状。
 
 ## 3. 记录位置与写入
@@ -61,7 +61,7 @@
 
 **签名字段**：子命令（含 triage 动作）+ `group`、`phase`、`round`、`id`、`candidate`、`succeeds`、轨名集合，以及改变动作含义的开关 `self-verified`、`apply`。不含理由、报告路径、提交值、`--root-cut` 文本等调用者独有内容。
 
-**规范化（两边同一规则）**：给出的命令和实际的命令都经同一个解析函数，在同一个执行前局面上按执行器自己的缺省规则（`open` 的 group/phase/succeeds/tracks，`triage` 的 group/round，布尔开关缺省为 false）补全有效参数，`Track A=<leaf>` 拆成轨名，再生成签名。占位参数不进签名。
+**规范化（两边同一规则）**：给出的命令和实际的命令都经同一个解析函数，在同一个执行前局面上按执行器自己的缺省规则（`open` 的 group/phase/succeeds/tracks，`triage` 的 group/round，布尔开关缺省为 false）补全有效参数，`Track A=<leaf>` 拆成轨名，再生成签名。占位参数不进签名。缺省推导从现有 `open_round`、`triage` 中抽成一个函数，执行与规范化共用，不另写一份。
 
 **给出的命令**：`derive_next` 在生成每条命令时同时产出结构化动作，包括状态表模板生成的命令和动态追加的候选 `triage add`，再经上述规范化得到签名。
 
@@ -71,20 +71,13 @@
 
 ## 6. 理由
 
-- 新增通用可选参数 `--why <一句话>`，所有会记录的命令都接受，需在执行时一并给出。
-- `reason` 取值：命令自带的 `--reason`（`triage done`、`downgrade`）优先，否则 `--why`，都没有则不写。
-- `deviation` 且无理由时照常执行，输出提示：`本步偏离建议；以后偏离时可加 --why 说明`。不拒绝，不新增必填参数，不提供事后补录命令。
+- 理由一律用 `--reason`。`triage` 各动作已接受它（`done`、`downgrade` 必填，语义不变）；`open`、`export` 新增同名可选参数。不另设参数名。
+- `deviation` 且无 `--reason` 时照常执行，stderr 提示：`本步偏离建议；以后偏离时可加 --reason 说明`。不拒绝，不新增必填参数，不提供事后补录命令。
 - `next`、`alternative` 不需要理由。
 
 ## 7. CLI 输出
 
-会记录的命令在现有输出中多一个字段：
-
-```json
-"decision": {"choice": "deviation", "state": "complete", "hint": "本步偏离建议；以后偏离时可加 --why 说明"}
-```
-
-`hint` 仅在偏离且无理由时出现。`status` 输出不变。
+stdout 不变（仍是 `state/next/alternatives`）。唯一的新输出是上面那条偏离提示，走 stderr。
 
 ## 8. 看板
 
@@ -94,7 +87,7 @@
 
 - 不把判断写进状态机，不因偏离拒绝命令。
 - 不镜像到包 trail，不改 `escape`。
-- 不做统计命令；需要时按 `action.command` 过滤 `decisions`（`record` 多为机械步骤，统计判断质量时应排除）。
+- 不做统计命令；需要时直接读 `decisions`。
 - 不保证跨文件原子，不记录被拒绝的命令，不做事后补录。
 
 ## 10. 验收
@@ -105,10 +98,10 @@
 2. 路径 2 中 reopen 走 alternatives：该步为 `alternative`，`action` 带正确的 `id`。
 3. 路径 3 的同 phase 重跑：为 `alternative`。
 4. 路径 7（control 自验）：`triage fixed --self-verified` 为 `alternative`，不是 `next`。
-5. 单测：`open` 只带 `--track "Track A"` → `deviation`、无 `reason`、输出带 `hint`；加 `--why` 后写入 `reason` 且无 `hint`。
+5. 单测：`open` 只带 `--track "Track A"` → `deviation`、无 `reason`、stderr 有偏离提示；加 `--reason` 后写入 `reason` 且无提示。
 6. 单测：建议 candidate 1，登记 candidate 2 → `action.candidate == 2`，按是否在动态 alternatives 中判 `alternative` 或 `deviation`。
 7. 单测：`triage done --reason X` → `alternative`，`reason == X`。
 8. 单测：被拒绝的命令不新增 `decisions` 行；判断写入失败（模拟）时状态已更新、stderr 有告警、退出码为 0；快照失败（模拟）时命令照常成功、无判断行、stderr 有告警。
-9. 单测：无参数 `open`（无组局面）与不带 `--group` 的 `triage fixed --id F1` 均判 `next`；恢复局面下实际关轮的 `close` 有记录，幂等 `close` 无记录。
-10. `status` 输出与改动前逐字一致；驱动器双向边校验、两处 `--check` 照常通过。
+9. 单测：无参数 `open`（无组局面）与不带 `--group` 的 `triage fixed --id F1` 均判 `next`；`record`、`close` 不产生判断行。
+10. 所有命令 stdout 与改动前逐字一致；驱动器双向边校验、两处 `--check` 照常通过。
 11. 看板：fixture 增加一条偏离记录，抽屉显示实际动作与当时建议，且标红。
