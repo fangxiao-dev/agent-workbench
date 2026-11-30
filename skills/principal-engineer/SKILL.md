@@ -13,7 +13,7 @@ description: 常驻在项目里的工程负责人视角：判断需求值不值�
 
 - 只在主线对话进场。`grilling`、`req-align`、`grill-me-smartly`、`business-alignment` 运行中向 Owner 提问时不重入本 skill；它们可以只读 `docs/principal/`。
 - 要进入 Spec / 实现、需要正式 Decision Gate 的，走 `req-align`；难以撤销、需要长期解释的架构决定写 ADR（`domain-modeling`）；本 skill 的 `decisions/` 只记轻量取舍与「不做 / 何时再议」，并链接前两者。
-- 系统性架构体检交 `architecture-review`。
+- 系统性架构体检交 `impl-package:architecture-review`。
 
 ## 判断
 

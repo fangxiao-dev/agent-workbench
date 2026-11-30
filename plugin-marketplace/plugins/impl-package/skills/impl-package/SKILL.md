@@ -31,6 +31,7 @@ Impl-Package 把一次变更组织为可裁剪的链路：Decision/Spec contract
 | `impl-review-code` | `/impl-package:review-code` | 审查实现正确性、仓库规范与可维护性 |
 | `impl-review-code-by-spec` | `/impl-package:review-code-by-spec` | 按需求、Spec、Plan 审查实现忠实度 |
 | `impl-safety-review` | `/impl-package:safety-review` | 审查安全、数据完整性、并发和外部副作用 |
+| `impl-architecture-review` | `/impl-package:architecture-review` | 架构审查：系统分层体检、基础 PR、实施包的设计/终审 checkpoint（终审轮的可选 Track B） |
 | `impl-backfill-stable-docs` | `/impl-package:backfill-stable-docs` | 回刷稳定知识或退休 package |
 
 仅询问体系时停在本页；用户已明确阶段和动作时直达对应 skill。执行前授权、异常对账和 completion claim 不再有 standalone 入口，统一在 `dev-with-track`（Verify and Gate）。

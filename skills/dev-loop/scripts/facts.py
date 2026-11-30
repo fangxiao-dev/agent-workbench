@@ -38,26 +38,74 @@ def read_package_state(package: str | Path) -> tuple[dict | None, str | None, st
 
 
 def _rounds_failure(path: Path, status: str, reason: str) -> dict:
-    return {"path": str(path), "status": status, "group": None, "round": None,
+    return {"path": str(path), "status": status, "group": None, "round": None, "review_round": None,
             "phase": None, "open_seq": 0, "closed": False, "tracks": [],
             "open_findings": [], "open_findings_count": 0, "converged": False,
             "group_state": None, "group_complete": False, "group_next_action": None,
-            "reasons": [reason]}
+            "review_state": None, "review_group_state": None, "review_next": None,
+            "review_alternatives": [],
+            "reviewed_head": None, "reasons": [reason]}
 
 
-def _review_rounds_module(ledger: Path):
+def _ledger_for_rounds(path: Path) -> Path:
+    name = path.name
+    return path.with_name(name[: -len(".rounds.json")] + ".md") if name.endswith(".rounds.json") else path.with_suffix(".md")
+
+
+def review_decision(rounds_path: str | Path, state: dict | None = None) -> dict | None:
+    """do-review's `derive_next` result for one ledger; None when it cannot be derived."""
+    try:
+        path = Path(rounds_path)
+        ledger = _ledger_for_rounds(path)
+        ledger_module, state_module, next_module, _export_module = _review_modules(ledger)
+        if ledger.is_file() and path.is_file():
+            # A ledger on disk is judged on the same view as `review_rounds.py status`.
+            rounds, findings, done = state_module.chain_view(ledger)
+        else:
+            if state is None:
+                state = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(state, dict):
+                return None
+            rounds, findings, done = (state.get(key) if isinstance(state.get(key), list) else []
+                                      for key in ("rounds", "findings", "triageDone"))
+        decision = next_module.derive_next(
+            ledger, rounds, findings, state_module.build_report_facts(ledger, rounds), done)
+        return decision if isinstance(decision, dict) else None
+    except (OSError, ValueError, RuntimeError, ImportError, KeyError, TypeError):
+        return None
+
+
+def review_workflow() -> dict:
+    """State table and its deterministic board projection."""
+    _ledger_module, _state_module, next_module, _export_module = _review_modules(Path(__file__))
+    return next_module.review_workflow()
+
+
+def _review_fields(decision: dict | None) -> dict:
+    decision = decision or {}
+    return {"review_state": decision.get("state"), "review_group_state": decision.get("groupState"),
+            "review_next": decision.get("next"), "review_alternatives": decision.get("alternatives") or []}
+
+
+def _review_modules(ledger: Path):
     for parent in Path(__file__).resolve().parents:
-        candidate = parent / "plugin-marketplace" / "plugins" / "impl-package" / "skills" / "do-review" / "scripts" / "review_rounds.py"
-        if candidate.is_file():
-            name = "_dev_loop_review_rounds_" + hashlib.sha256(str(candidate).encode("utf-8")).hexdigest()[:12]
-            spec = importlib.util.spec_from_file_location(name, candidate)
-            if spec is None or spec.loader is None:
-                raise ImportError(f"无法加载 {candidate}")
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[name] = module
-            spec.loader.exec_module(module)
-            return module
-    raise FileNotFoundError(f"同仓库未找到 review_rounds.py（{ledger}）")
+        scripts = parent / "plugin-marketplace" / "plugins" / "impl-package" / "skills" / "do-review" / "scripts"
+        if (scripts / "review_rules.py").is_file():
+            scripts_text = str(scripts)
+            inserted = scripts_text not in sys.path
+            if inserted:
+                sys.path.insert(0, scripts_text)
+            try:
+                modules = tuple(importlib.import_module(name) for name in
+                                ("review_ledger", "review_state", "review_next", "review_export"))
+                if any(Path(module.__file__).resolve() != (scripts / f"{name}.py").resolve()
+                       for name, module in zip(("review_ledger", "review_state", "review_next", "review_export"), modules)):
+                    raise ImportError(f"审阅模块已从其他路径加载：{scripts}")
+                return modules
+            finally:
+                if inserted:
+                    sys.path.remove(scripts_text)
+    raise FileNotFoundError(f"同仓库未找到 do-review modules（{ledger}）")
 
 
 def read_rounds_summary(path: str | Path) -> dict:
@@ -83,8 +131,22 @@ def read_rounds_summary(path: str | Path) -> dict:
         return _rounds_failure(ledger, "undetermined", "最新轮次缺少 group/round/phase")
     tracks = [{"track": name, "verdict": result.get("verdict") if isinstance(result, dict) else None}
               for name, result in latest["tracks"].items()]
+    code_rounds = [row for row in state["rounds"]
+                   if isinstance(row, dict) and row.get("group") == group and row.get("phase") != "plan"
+                   and row.get("closed") is True]
+    review_round = max((row.get("round") for row in code_rounds if isinstance(row.get("round"), int)), default=None)
+    head_source = max(code_rounds, key=lambda row: row.get("openSeq", 0)) if code_rounds else latest
+    heads = {result.get("reviewedHead") for result in (head_source.get("tracks") or {}).values()
+             if isinstance(result, dict) and isinstance(result.get("reviewedHead"), str)}
+    reviewed_head = heads.pop() if len(heads) == 1 else None
     if any(not isinstance(item, dict) for item in state["findings"]):
         return _rounds_failure(ledger, "undetermined", "findings 中存在无效记录")
+    decision = review_decision(ledger, state)
+    try:
+        # The latest round of a terminal ledger may be a closure round, so the header names the ledger.
+        terminal = _review_modules(ledger)[0].is_terminal_ledger(_ledger_for_rounds(ledger))
+    except (OSError, ValueError, ImportError):
+        terminal = False
     reasons = []
     if latest.get("closed") is not True:
         reasons.append("当前轮次尚未关闭")
@@ -98,16 +160,19 @@ def read_rounds_summary(path: str | Path) -> dict:
             reasons.append(f"{track['track']} verdict 为 {verdict}")
 
     try:
-        review_rounds = _review_rounds_module(ledger)
-        group_summary = review_rounds.group_status(ledger, group)
+        _ledger_module, state_module, _next_module, _export_module = _review_modules(ledger)
+        group_summary = state_module.group_status(ledger, group)
         findings = [{"id": finding.get("id"), "status": finding.get("status"), "ledger": str(source)}
-                    for source, _, finding in review_rounds.group_findings(ledger, group)
-                    if review_rounds.blocking(finding)]
+                    for source, _, finding in state_module.group_findings(ledger, group)
+                    if state_module.blocking(finding)]
     except Exception as error:
         return {"path": str(ledger), "status": "undetermined", "group": group, "round": number,
-                "phase": phase, "open_seq": latest.get("openSeq", 0), "closed": latest.get("closed") is True,
+                "review_round": review_round, "phase": phase, "terminal": terminal,
+                "open_seq": latest.get("openSeq", 0),
+                "closed": latest.get("closed") is True,
                 "tracks": tracks, "open_findings": [], "open_findings_count": 0, "converged": False,
                 "group_state": None, "group_complete": False, "group_next_action": None,
+                "reviewed_head": reviewed_head, **_review_fields(decision),
                 "reasons": [*reasons, f"无法确认 do-review group 收敛：{error}"]}
     if findings:
         reasons.append(f"仍有 {len(findings)} 个 open/fixed finding")
@@ -119,11 +184,13 @@ def read_rounds_summary(path: str | Path) -> dict:
                     and all(track["verdict"] == "PASS" for track in tracks) and not findings)
     converged = round_passed and bool(group_summary.get("converged"))
     return {"path": str(ledger), "status": "confirmed" if converged else "unconfirmed",
-            "group": group, "round": number, "phase": phase, "open_seq": latest.get("openSeq", 0),
+            "group": group, "round": number, "review_round": review_round,
+            "phase": phase, "terminal": terminal, "open_seq": latest.get("openSeq", 0),
             "closed": latest.get("closed") is True, "tracks": tracks, "open_findings": findings,
             "open_findings_count": len(findings), "group_state": group_summary.get("state"),
             "group_complete": bool(group_summary.get("complete")),
             "group_next_action": group_summary.get("nextAction"),
+            "reviewed_head": reviewed_head, **_review_fields(decision),
             "converged": converged, "reasons": reasons}
 
 
@@ -170,11 +237,56 @@ def read_situation(package: str | Path) -> tuple[dict | None, str | None]:
             sys.path.remove(scripts)
 
 
+def _review_directories(package: Path) -> list[Path]:
+    """Legacy package-local review dir plus the derived external dir for the current Attempt."""
+    directories = []
+    state, _, _ = read_package_state(package)
+    attempt = (state.get("attempt") or {}).get("id") if isinstance(state, dict) else None
+    if isinstance(attempt, str) and attempt not in {"", ".", ".."} and Path(attempt).name == attempt:
+        directories.append(package / "execution" / attempt / "reviews")
+    try:
+        ledger_module, _state_module, _next_module, _export_module = _review_modules(package)
+        directories.append(ledger_module.package_review_directory(package)[2])
+    except (OSError, ValueError, RuntimeError, ImportError):
+        pass
+    return directories
+
+
 def _round_files(package: Path) -> list[Path]:
     if not package.is_dir():
         return []
-    return sorted(path for path in package.rglob("*.rounds.json")
-                  if ".git" not in path.parts and not path.is_symlink())
+    legacy = [path for path in package.rglob("*.rounds.json")
+              if ".git" not in path.parts and not path.is_symlink()]
+    external = [path for directory in _review_directories(package) if directory.is_dir()
+                for path in directory.glob("*.rounds.json") if not path.is_symlink()]
+    return sorted(set(legacy + external))
+
+
+def review_ledgers(package: Path) -> list[dict]:
+    """Ledgers in the review directories: Tickets from the header, reviewed head from the round records."""
+    if not package.is_dir():
+        return []
+    try:
+        module, _state_module, _next_module, _export_module = _review_modules(package)
+    except (OSError, ValueError, RuntimeError, ImportError):
+        return []
+    result = []
+    for directory in _review_directories(package):
+        if not directory.is_dir():
+            continue
+        for ledger in sorted(directory.glob("*.md")):
+            rounds = ledger.with_suffix(".rounds.json")
+            if ledger.is_symlink() or not rounds.is_file():
+                continue
+            try:
+                summary = read_rounds_summary(rounds)
+                tickets = module.ledger_tickets(ledger)
+            except Exception:
+                continue
+            result.append({"ledger": str(ledger), "rounds_path": str(rounds),
+                           "tickets": tickets, "reviewed_head": summary.get("reviewed_head"),
+                           "rounds_summary": summary})
+    return result
 
 
 def _package_engine_module():

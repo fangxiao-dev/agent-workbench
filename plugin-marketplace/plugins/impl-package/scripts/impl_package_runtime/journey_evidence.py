@@ -13,6 +13,7 @@ from situation import (
     carried_forward_error,
     evidence_artifact_base,
     evidence_record_valid,
+    review_home_relative,
 )
 
 from .spec_journey import (
@@ -29,6 +30,17 @@ from .state_core import (
 
 # 复验路由：R1 文案/格式，R2 状态显隐，R3 因果链（见 run-acceptance）。
 REVERIFY_ROUTES = ("R1", "R2", "R3")
+
+
+def _evidence_artifact(package: Path, value: Any, field: str, *, must_exist: bool, local_ok: bool = False, allow_review_home: bool = False) -> str:
+    """Review artifacts may live outside the package; review-home paths are checked syntactically only."""
+    if isinstance(value, str) and value.strip().startswith("review-home:"):
+        if not allow_review_home:
+            raise StateError(f"{field}: review-home: paths are only valid for review evidence")
+        if review_home_relative(value) is None:
+            raise StateError(f"{field} must be a relative review-home path without '..': {value!r}")
+        return value.strip().replace("\\", "/")
+    return _package_relative_artifact(package, value, field, must_exist=must_exist, local_ok=local_ok)
 
 
 def _package_relative_artifact(package: Path, value: Any, field: str, *, must_exist: bool, local_ok: bool = False) -> str:
@@ -232,7 +244,10 @@ def _validate_journey_evidence_index(
         "review": {"ticket"},
         "release": set(),
     }
-    optional_fields_by_kind = {"journey-step": {"inputRef", "outputRef", "manualBy", "artifactSha256", "route", "testFile", "testCase"}}
+    optional_fields_by_kind = {
+        "journey-step": {"inputRef", "outputRef", "manualBy", "artifactSha256", "route", "testFile", "testCase"},
+        "review": {"reviewGroup", "reviewRound"},
+    }
     for evidence_key, records in index.items():
         if not isinstance(evidence_key, str) or not evidence_key or not isinstance(records, list):
             raise StateError(f"evidenceIndex[{evidence_key}] must map an evidenceKey to a list")
@@ -258,7 +273,14 @@ def _validate_journey_evidence_index(
             invalidated_by = record.get("invalidatedBy")
             if "invalidatedBy" in record and invalidated_by is not None and (not isinstance(invalidated_by, str) or not invalidated_by.strip()):
                 raise StateError(f"evidenceIndex[{evidence_key}] invalidatedBy must be text or null")
-            normalized_artifact = _package_relative_artifact(package, record["artifact"], f"evidence {evidence_key}", must_exist=live, local_ok=True)
+            normalized_artifact = _evidence_artifact(
+                package,
+                record["artifact"],
+                f"evidence {evidence_key}",
+                must_exist=live,
+                local_ok=True,
+                allow_review_home=kind == "review",
+            )
             for field in ("revision", "environment"):
                 if not isinstance(record[field], str) or not record[field].strip():
                     raise StateError(f"evidence {evidence_key} {field} must be non-empty")
@@ -340,6 +362,7 @@ def _validate_journey_evidence_index(
                     raise StateError(f"evidenceIndex[{evidence_key}] review ticket must be a known Ticket or package")
                 if evidence_key != f"review:{ticket}":
                     raise StateError(f"evidenceIndex[{evidence_key}] must use review:<ticket>")
+                _validate_review_identity(record, f"evidenceIndex[{evidence_key}]")
             elif evidence_key != "release":
                 raise StateError("release evidence key must be release")
             normalized[evidence_key].append(copy)
@@ -353,6 +376,14 @@ def _validate_journey_evidence_index(
     if mismatched_setups:
         raise StateError("Journey run-setup environment must match its Journey run: " + ", ".join(mismatched_setups))
     return normalized
+
+
+def _validate_review_identity(record: dict[str, Any], context: str) -> None:
+    """reviewGroup/reviewRound identify one exported review; old records may omit them."""
+    if "reviewGroup" in record and (not isinstance(record["reviewGroup"], str) or not record["reviewGroup"].strip()):
+        raise StateError(f"{context} reviewGroup must be non-empty text")
+    if "reviewRound" in record and (type(record["reviewRound"]) is not int or record["reviewRound"] < 1):
+        raise StateError(f"{context} reviewRound must be a positive integer")
 
 
 def _evidence_field_error(kind: str, required: set[str], allowed: set[str], record: dict[str, Any]) -> str:
@@ -382,7 +413,10 @@ def _normalize_journey_evidence(
         "review": {"ticket"},
         "release": set(),
     }
-    optional_fields_by_kind = {"journey-step": {"inputRef", "outputRef", "manualBy", "route", "testFile", "testCase"}}
+    optional_fields_by_kind = {
+        "journey-step": {"inputRef", "outputRef", "manualBy", "route", "testFile", "testCase"},
+        "review": {"reviewGroup", "reviewRound"},
+    }
     if not isinstance(kind, str) or kind not in fields_by_kind:
         raise StateError("3.6 evidence kind must be journey-step, run-setup, suite, review, or release")
     required = {"kind", "artifact", "revision", "environment", "conclusion"} | fields_by_kind[kind]
@@ -407,7 +441,9 @@ def _normalize_journey_evidence(
     for field in ("revision", "environment"):
         if not isinstance(record[field], str) or not record[field].strip():
             raise StateError(f"evidence {field} must be non-empty")
-    record["artifact"] = _package_relative_artifact(package, record["artifact"], "evidence artifact", must_exist=False, local_ok=True)
+    record["artifact"] = _evidence_artifact(
+        package, record["artifact"], "evidence artifact", must_exist=False, local_ok=True, allow_review_home=kind == "review",
+    )
     record["revision"] = _validate_commit(repo, record["revision"])
 
     spec = summary["_journeySpec"]
@@ -478,6 +514,7 @@ def _normalize_journey_evidence(
         ticket = record["ticket"]
         if not isinstance(ticket, str) or (ticket != "package" and ticket not in {item["id"] for item in summary["_documents"]}):
             raise StateError("review evidence ticket must be a known Ticket or package")
+        _validate_review_identity(record, "review evidence")
         evidence_key = f"review:{ticket}"
     else:
         evidence_key = "release"

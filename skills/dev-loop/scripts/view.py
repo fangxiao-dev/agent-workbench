@@ -8,12 +8,22 @@ import json
 import os
 import re
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 from . import engine, facts
 
-FINDING_FIELDS = ("id", "round", "severity", "status", "summary")
-SUMMARY_ORDER = ("审阅中", "修复中", "开发中", "阻塞")
+FINDING_FIELDS = ("id", "round", "severity", "status", "summary", "class", "track")
+SUMMARY_ORDER = ("审阅中", "修复中", "方案已通过", "待新组确认", "开发中", "阻塞")
+# Board capsules and graph metadata are declared in review_rules.STATE_TABLE.
+@lru_cache(maxsize=1)
+def _review_workflow_data() -> dict:
+    return facts.review_workflow()
+
+
+def _situation_status(state: str | None) -> str | None:
+    return next((row["status"] for row in _review_workflow_data()["situations"]
+                 if row["name"] == state), None)
 
 
 def ticket_status(state: str | None, in_flight: set[str], open_round: bool,
@@ -58,7 +68,11 @@ def _read_ledgers(paths: list[Path], warnings: list[str]) -> list[dict]:
             if any(not isinstance(value, list) or any(not isinstance(row, dict) for row in value)
                    for value in rows.values()):
                 raise ValueError("rounds/findings 结构无效")
-            result.append({"path": str(path), **rows})
+            done, decisions = ledger.get("triageDone"), ledger.get("decisions")
+            result.append({"path": str(path), **rows,
+                           "triageDone": done if isinstance(done, list) else [],
+                           "decisions": [row for row in decisions if isinstance(row, dict)]
+                           if isinstance(decisions, list) else []})
         except (OSError, ValueError, KeyError, TypeError) as error:
             warnings.append(f"轮次文件无法读取：{path}（{error}）")
     return result
@@ -86,9 +100,35 @@ def collect_extra(package: str | Path) -> dict:
         if dependency_error:
             extra["warnings"].append(dependency_error)
         reviews = root / "execution" / attempt / "reviews"
-        extra["ledgers"] = _read_ledgers(sorted(reviews.glob("*.rounds.json")), extra["warnings"])
-    index = state.get("evidenceIndex")
-    for records in (index.values() if isinstance(index, dict) else []):
+        paths = sorted(reviews.glob("*.rounds.json"))
+        review_dirs = [reviews]
+        try:
+            external = facts._review_modules(root)[0].package_review_directory(root)[2]
+            review_dirs.append(external)
+            paths += sorted(external.glob("*.rounds.json"))
+        except (OSError, ValueError, RuntimeError, ImportError):
+            external = None
+        extra["ledgers"] = _read_ledgers(paths, extra["warnings"])
+        index = state.get("evidenceIndex")
+        records = [row for rows in (index.values() if isinstance(index, dict) else []) for row in rows
+                   if isinstance(row, dict)]
+        has_review_evidence = any(row.get("kind") == "review" for row in records)
+        trail = root / "execution" / attempt / "trail.jsonl"
+        if not has_review_evidence and trail.is_file():
+            try:
+                has_review_evidence = "review" in trail.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError:
+                pass
+        if has_review_evidence and not any(d.is_dir() and any(d.iterdir()) for d in review_dirs):
+            try:
+                home = facts._review_modules(root)[0].review_home()
+            except (OSError, ValueError, RuntimeError, ImportError):
+                home = external or reviews
+            extra["warnings"].append(
+                f"未读取到审阅目录：当前审阅根 {home}；state 已有 review 证据，但该目录不存在或为空，"
+                "可能是 IMPL_PACKAGE_REVIEW_HOME 与建 ledger 时不同。"
+            )
+    for records in (state.get("evidenceIndex", {}).values() if isinstance(state.get("evidenceIndex"), dict) else []):
         extra["journey_steps"] += [row for row in records
                                    if isinstance(row, dict) and row.get("kind") == "journey-step"]
     return extra
@@ -108,7 +148,7 @@ def _latest_only_ledgers(status: dict) -> list[dict]:
             continue
         tracks = {t["track"]: {"verdict": t.get("verdict")} for t in row.get("tracks") or []}
         result[_key(row["path"])] = {
-            "path": row["path"], "findings": [],
+            "path": row["path"], "findings": [], "known_findings": False, "partial": True, "terminal": row.get("terminal") is True,
             "rounds": [{**{k: row.get(k) for k in ("round", "group", "phase", "closed")},
                         "openSeq": row.get("open_seq", 0), "tracks": tracks}]}
     return list(result.values())
@@ -180,11 +220,15 @@ def _groups(status: dict) -> list[dict]:
         if key in superseded:
             continue
         owners = batch_tickets.get(key, set())
+        review = None if ledger.get("partial") else facts.review_decision(ledger["path"], {
+            "rounds": ledger.get("rounds") or [], "findings": ledger.get("findings") or [],
+            "triageDone": ledger.get("triageDone") or []})
         for row in sorted(ledger.get("rounds") or [], key=lambda r: r.get("round") or 0):
             group = groups.setdefault((key, row.get("group")), {
                 "id": row.get("group"), "order": (row.get("openSeq") or 0, key), "tickets": sorted(owners),
-                "final": False, "rounds": [], "findings": []})
-            group["final"] = group["final"] or row.get("phase") == "terminal-final"
+                "final": False, "rounds": [], "findings": [], "review": review,
+                "known_findings": ledger.get("known_findings", True)})
+            group["final"] = group["final"] or bool(ledger.get("terminal")) or row.get("phase") == "terminal-final"
             tracks = [{"track": name, "verdict": (t or {}).get("verdict"), "report": (t or {}).get("report")}
                       for name, t in (row.get("tracks") or {}).items()]
             group["rounds"].append({"n": row.get("round"), "phase": row.get("phase"),
@@ -197,6 +241,27 @@ def _groups(status: dict) -> list[dict]:
             targets = targets if isinstance(targets, list) and all(isinstance(t, str) for t in targets) else []
             group["findings"].append({**{k: finding.get(k) for k in FINDING_FIELDS}, "tickets": targets})
     return sorted(groups.values(), key=lambda g: g["order"])
+
+
+def _recent_decisions(status: dict, groups: list[dict]) -> list[dict]:
+    """The last 5 recorded decisions of the ledgers behind these groups, oldest first."""
+    keys = {group["order"][1] for group in groups}
+    rows = [row for ledger in (status.get("view_extra") or {}).get("ledgers") or []
+            if _key(ledger["path"]) in keys for row in ledger.get("decisions") or []]
+    return sorted(rows, key=lambda row: str(row.get("at") or ""))[-5:]
+
+
+def _group_complete(group: dict) -> bool:
+    """Every finding verified or downgraded and the latest round raised no new design finding."""
+    if not group.get("known_findings", True):
+        return False
+    if not group["rounds"] or any(row["closed"] is not True for row in group["rounds"]):
+        return False
+    if any(f.get("status") not in ("verified", "downgraded") for f in group["findings"]):
+        return False
+    latest = group["rounds"][-1]
+    return not any(f.get("class") == "design" and f.get("status") != "downgraded" and f.get("round") == latest["n"]
+                   for f in group["findings"])
 
 
 def _current(groups: list[dict]) -> dict:
@@ -212,6 +277,25 @@ def _current(groups: list[dict]) -> dict:
     latest = group["rounds"][-1]
     open_findings = sum(1 for f in group["findings"] if f["status"] == "open")
     failed = any(t["verdict"] in facts.BAD_VERDICTS for t in latest["tracks"])
+    if _group_complete(group):
+        # A complete group is done: no pill may still look failed.
+        tracks = {name: "PASS" for name in tracks}
+    else:
+        # Per track: a FAIL whose own findings are all closed reads as pass; without an
+        # attributable finding the track cannot be judged, so do not show the raw FAIL.
+        adjusted = {}
+        for name, value in tracks.items():
+            if value not in facts.BAD_VERDICTS:
+                adjusted[name] = value
+                continue
+            owned = [f for f in group["findings"] if f.get("track") == name]
+            if owned and all(f.get("status") in ("verified", "downgraded") for f in owned):
+                adjusted[name] = "PASS"
+            elif not owned:
+                adjusted[name] = "无法判定"
+            else:
+                adjusted[name] = value
+        tracks = adjusted
     return {"tracks": [{"track": k, "verdict": v} for k, v in tracks.items()],
             "open": not latest["closed"], "openFindings": open_findings,
             "unresolved": bool(open_findings) or failed, "groupNo": len(groups), "round": latest["n"]}
@@ -266,6 +350,208 @@ def _summary_line(tickets: list[dict], final: dict) -> str:
     return "；".join(parts) or "没有在途事项"
 
 
+WF_COLUMN_ORDER = ("plan", "main", "cap")
+WF_COLUMN_CENTERS = {"plan": 130, "main": 500, "cap": 740}
+WF_NODE_WIDTH, WF_NODE_HEIGHT, WF_ROW_GAP = 144, 52, 92
+WF_EDGE_LANE_GAP, WF_LANE_MARGIN = 16, 28
+WF_LABEL_CHAR, WF_LABEL_HEIGHT = 13, 16
+WF_ROUTE_BACK = ("loop", "return-left", "return-right", "return-inner")
+
+
+def _workflow_layout(nodes: list[dict], edges: list[dict]) -> dict[str, dict]:
+    """Topologically order forward edges, then pack each declared column."""
+    by_name = {node["name"]: node for node in nodes}
+    source_order = {node["name"]: index for index, node in enumerate(nodes)}
+    pairs = {(edge["source"], edge["target"]) for edge in edges
+             if edge["channel"] not in WF_ROUTE_BACK}
+    incoming = {name: 0 for name in by_name}
+    outgoing = {name: [] for name in by_name}
+    for source, target in pairs:
+        incoming[target] += 1
+        outgoing[source].append(target)
+    rank = {name: 0 for name in by_name}
+    ready = [name for name, count in incoming.items() if count == 0]
+    order = []
+    while ready:
+        ready.sort(key=lambda name: (rank[name], source_order[name]))
+        source = ready.pop(0)
+        order.append(source)
+        for target in outgoing[source]:
+            rank[target] = max(rank[target], rank[source] + 1)
+            incoming[target] -= 1
+            if incoming[target] == 0:
+                ready.append(target)
+    if len(order) != len(nodes):
+        raise ValueError("审阅状态表的正向边存在环，无法按拓扑序布局")
+
+    columns = list(WF_COLUMN_ORDER) + sorted({node["column"] for node in nodes} - set(WF_COLUMN_ORDER))
+    centers = {column: WF_COLUMN_CENTERS.get(column, 130 + index * 315)
+               for index, column in enumerate(columns)}
+    positions = {}
+    for column in columns:
+        members = [name for name in order if by_name[name]["column"] == column]
+        for index, name in enumerate(members):
+            positions[name] = {"x": centers[column], "y": 40 + index * WF_ROW_GAP}
+
+    # A cap node branches from the main path, so anchor it below its latest predecessor.
+    cap_members = [name for name in order if by_name[name]["column"] == "cap"]
+    for index, name in enumerate(cap_members):
+        parents = [positions[edge["source"]]["y"] for edge in edges
+                   if edge["target"] == name and edge["source"] in positions]
+        y = max(parents, default=40) + WF_ROW_GAP / 2
+        if index and y < positions[cap_members[index - 1]]["y"] + WF_ROW_GAP:
+            y = positions[cap_members[index - 1]]["y"] + WF_ROW_GAP
+        positions[name]["y"] = y
+    return positions
+
+
+def _workflow_routes(nodes: list[dict], edges: list[dict]) -> None:
+    """Orthogonal `points` per edge, from node columns/rows and the table's channel and badge.
+
+    Self edges loop above the node; the next row of the same column is a straight drop. Other edges
+    of the main column run in right-hand lanes ("left-gap": left of main), plan-to-main edges in the
+    gap between them, plan-internal ones left of plan. An edge down into a column further right
+    leaves from the bottom and turns once.
+    """
+    by_name = {node["name"]: node for node in nodes}
+    main_x = next((n["x"] for n in nodes if n["column"] == "main"), 0)
+    columns: dict[str, list[str]] = {}
+    for node in sorted(nodes, key=lambda n: n["y"]):
+        columns.setdefault(node["column"], []).append(node["name"])
+    half_w, half_h = WF_NODE_WIDTH / 2, WF_NODE_HEIGHT / 2
+    lanes: dict[str, list[dict]] = {"right": [], "gap": [], "outer": []}
+    ports: dict[tuple, list] = {}
+    for edge in edges:
+        a, b = by_name[edge["source"]], by_name[edge["target"]]
+        x, y = a["x"], a["y"]
+        column = columns[a["column"]]
+        if a is b:
+            top = y - half_h
+            edge["points"] = [[x + 24, top], [x + 24, top - 14], [x + 56, top - 14], [x + 56, top]]
+        elif a["column"] == b["column"] and column.index(b["name"]) == column.index(a["name"]) + 1:
+            edge["points"] = [[x, y + half_h], [x, b["y"] - half_h]]
+        elif x >= main_x and b["x"] > x and b["y"] > y:
+            # Down out of the bottom, then right into the side column: nothing else runs there.
+            drop = x + half_w - 24
+            edge["points"] = [[drop, y + half_h], [drop, b["y"]], [b["x"] - half_w, b["y"]]]
+        else:
+            if min(x, b["x"]) >= main_x:
+                group = "gap" if a["column"] == b["column"] and edge["channel"] == "left-gap" else "right"
+            elif max(x, b["x"]) < main_x:
+                group = "outer"
+            else:
+                group = "gap"
+            lanes[group].append(edge)
+
+    def span(edge: dict) -> tuple:
+        return tuple(sorted((by_name[edge["source"]]["y"], by_name[edge["target"]]["y"])))
+
+    right_edge = max((n["x"] for n in nodes), default=0) + half_w
+    main_left = main_x - half_w
+    outer_left = min((n["x"] for n in nodes), default=0) - half_w
+    for group, members in lanes.items():
+        # Short spans sit closest to their nodes; gap edges that stay in main sit next to main.
+        members.sort(key=lambda e: (bool(e["badge"]),
+                                    by_name[e["source"]]["column"] != by_name[e["target"]]["column"],
+                                    span(e)[1] - span(e)[0], span(e)))
+        packed: list[list[tuple]] = []
+        offsets: list[float] = []
+        offset = 0.0
+        for edge in members:
+            low, high = span(edge)
+            # Disjoint spans share a lane; a labelled edge keeps its own and reserves room for the text.
+            index = None if edge["badge"] else next(
+                (i for i, used in enumerate(packed)
+                 if all(low > h + WF_NODE_HEIGHT or high < l - WF_NODE_HEIGHT for l, h in used)), None)
+            if index is None:
+                index = len(packed)
+                packed.append([])
+                offsets.append(offset)
+                offset += WF_EDGE_LANE_GAP + (len(edge["badge"]) * WF_LABEL_CHAR + 8 if edge["badge"] else 0)
+            packed[index].append((low, high))
+            edge["lane"] = index
+            distance = WF_LANE_MARGIN + offsets[index]
+            lane_x = (right_edge + distance if group == "right"
+                      else (main_left if group == "gap" else outer_left) - distance)
+            edge["_x"] = lane_x
+            for end, (own, other) in enumerate(((edge["source"], edge["target"]),
+                                                (edge["target"], edge["source"]))):
+                node = by_name[own]
+                side = 1 if lane_x > node["x"] else -1
+                ports.setdefault((own, side), []).append(
+                    (by_name[other]["y"], abs(lane_x - node["x"]), edge, end))
+
+    ends: dict[tuple, list] = {}
+    for (name, side), members in ports.items():
+        node = by_name[name]
+        # Edges leaving upward take the top ports (inner lane first), downward ones the bottom
+        # (inner lane last), so the stubs of one node side never cross each other.
+        members.sort(key=lambda m: (0, m[1]) if m[0] < node["y"] else (1, -m[1]))
+        step = (WF_NODE_HEIGHT - 12) / max(1, len(members) - 1)
+        for index, (_other, _distance, edge, end) in enumerate(members):
+            offset = 0 if len(members) == 1 else index * step - half_h + 6
+            ends[(id(edge), end)] = [node["x"] + side * half_w, node["y"] + offset]
+    for edge in edges:
+        if "_x" in edge:
+            lane_x = edge.pop("_x")
+            start, end = ends[(id(edge), 0)], ends[(id(edge), 1)]
+            edge["points"] = [start, [lane_x, start[1]], [lane_x, end[1]], end]
+
+
+def _workflow_labels(edges: list[dict]) -> None:
+    """Put each badge right of its edge's longest vertical run, at the clear height nearest its middle."""
+    flat = [(p[1], min(p[0], q[0]), max(p[0], q[0])) for e in edges
+            for p, q in zip(e["points"], e["points"][1:]) if p[1] == q[1]]
+    for edge in edges:
+        if not edge["badge"]:
+            continue
+        runs = [(p, q) for p, q in zip(edge["points"], edge["points"][1:]) if p[0] == q[0]]
+        p, q = max(runs, key=lambda run: abs(run[0][1] - run[1][1]))
+        x, (low, high) = p[0] + 6, sorted((p[1], q[1]))
+        width = len(edge["badge"]) * WF_LABEL_CHAR
+        middle = (low + high) / 2
+        blocked = [y for y, left, right in flat if left < x + width and right > x]
+        choices = sorted(range(int(low) + 10, int(high) - 9, 2), key=lambda y: abs(y - middle))
+        y = next((y for y in choices if all(abs(y - other) > WF_LABEL_HEIGHT / 2 + 2 for other in blocked)),
+                 middle)
+        edge["label_box"] = [x, y - WF_LABEL_HEIGHT / 2, width, WF_LABEL_HEIGHT]
+
+
+def _workflow() -> dict:
+    """The table's split nodes and edges with computed positions and routes."""
+    workflow_data = _review_workflow_data()
+    nodes = [dict(node) for node in workflow_data["display_nodes"]]
+    edges = [dict(edge) for edge in workflow_data["display_edges"]]
+    positions = _workflow_layout(nodes, edges)
+    for node in nodes:
+        node.update(positions[node["name"]])
+    _workflow_routes(nodes, edges)
+    _workflow_labels(edges)
+    xs = [p[0] for e in edges for p in e["points"]]
+    xs += [n["x"] + side * WF_NODE_WIDTH / 2 for n in nodes for side in (-1, 1)]
+    xs += [e["label_box"][0] + e["label_box"][2] for e in edges if "label_box" in e]
+    ys = [p[1] for e in edges for p in e["points"]]
+    ys += [n["y"] + side * WF_NODE_HEIGHT / 2 for n in nodes for side in (-1, 1)]
+    left, top = min(xs, default=0) - 16, min(ys, default=0) - 12
+    return {"situations": nodes, "edges": edges, "nodeWidth": WF_NODE_WIDTH,
+            "nodeHeight": WF_NODE_HEIGHT,
+            "viewBox": f"{left} {top} {max(xs, default=0) + 16 - left} {max(ys, default=0) + 12 - top}"}
+
+
+def _phase_node(phase: str | None) -> str:
+    return next((node["name"] for node in _review_workflow_data()["display_nodes"]
+                 if phase in node["phases"]), "ro-initial")
+
+
+def _graph_node(state: str | None, groups: list[dict]) -> str | None:
+    """Graph node of one Ticket; an open round is placed by its table phase metadata."""
+    if state != "round-open":
+        return state
+    rounds = [row for group in groups for row in group["rounds"]]
+    latest = next((row for row in reversed(rounds) if not row["closed"]), rounds[-1] if rounds else {})
+    return _phase_node(latest.get("phase"))
+
+
 def build_board(status: dict) -> dict:
     extra = status.get("view_extra") or {}
     items = (status.get("tickets") or {}).get("items") or []
@@ -286,8 +572,13 @@ def build_board(status: dict) -> dict:
                      if a.get("returned") is False and a.get("status") == "active" and a.get("mode")}
         returned = (any(a.get("returned") and a.get("mode") in ("implement", "fix") for a in mine)
                     or any(r.get("subject") == f"ticket:{ticket}" for r in status.get("pending_returns") or []))
-        capsule = ticket_status(item.get("state"), in_flight, current["open"], current["unresolved"],
-                                returned or bool(own))
+        review = next((g.get("review") for g in reversed(own) if g.get("review")), None)
+        if review:
+            review = {**review, "node": _graph_node(review.get("state"), own)}
+        capsule = _situation_status((review or {}).get("state"))
+        if capsule is None:
+            capsule = ticket_status(item.get("state"), in_flight, current["open"], current["unresolved"],
+                                    returned or bool(own))
         note = ""
         if not own:
             note = ("实施代理在途" if "implement" in in_flight else
@@ -296,7 +587,8 @@ def build_board(status: dict) -> dict:
                    if ticket in f["tickets"] and f["status"] != "downgraded"]
         tickets.append({
             "id": ticket, "title": (extra.get("titles") or {}).get(ticket, ""), "state": item.get("state"),
-            "status": capsule, "note": note, "bounced": bounced, "groups": own,
+            "status": capsule, "note": note, "bounced": bounced, "groups": own, "review": review,
+            "decisions": _recent_decisions(status, own),
             "deps": [d for d in item.get("edges") or [] if d.get("on") in ids],
             **{k: current[k] for k in ("tracks", "openFindings", "groupNo", "round")}})
     _layout(tickets)
@@ -326,7 +618,7 @@ def build_board(status: dict) -> dict:
                       else "走查中" if any("none" in kinds for kinds in latest) else "已走通")
     gate = stages.get("gate") or {}
     counts = [[name, sum(t["status"] == name for t in tickets)]
-              for name in ("已通过", "审阅中", "修复中", "开发中", "未开始", "阻塞", "已退役")]
+              for name in ("已通过", "方案已通过", "待新组确认", "审阅中", "修复中", "开发中", "未开始", "阻塞", "已退役")]
     path = status.get("package") or ""
     registered = {_key((b.get("rounds_summary") or {}).get("path")) for b in status.get("batches") or []
                   if (b.get("rounds_summary") or {}).get("path")}
@@ -339,6 +631,8 @@ def build_board(status: dict) -> dict:
         "warnings": list(status.get("warnings") or []) + list(extra.get("warnings") or []) + unregistered,
         "tickets": tickets, "final": final, "journeys": journeys, "journeyStatus": journey_status,
         "gate": {"status": gate.get("status") or "pending", "reason": gate.get("reason") or ""},
+        "workflow": _workflow(),
+        "currentSituation": next((t["review"]["node"] for t in reversed(tickets) if t.get("review")), None),
     }
 
 
@@ -377,10 +671,7 @@ def write_view(package: str | Path | None = None, status_file: str | Path | None
 
 
 # Served pages re-read the package on every request; the bar reloads every 5 minutes or on click.
-REFRESH_BAR = """<div style="position:fixed;right:20px;bottom:20px;z-index:20;display:flex;gap:10px;align-items:center;background:#0f172a;color:#fff;border-radius:999px;padding:8px 16px;font-size:13px;box-shadow:0 6px 20px #0f172a40">
-<span id="dlv-at"></span><button onclick="location.reload()" style="border:0;border-radius:999px;padding:4px 12px;cursor:pointer">刷新</button></div>
-<script>document.getElementById("dlv-at").textContent="生成于 "+new Date().toLocaleTimeString()+" · 每 5 分钟自动刷新";setTimeout(()=>location.reload(),300000)</script>
-"""
+REFRESH_BAR = (Path(__file__).with_name("view_assets") / "refresh_bar.html").read_text(encoding="utf-8")
 
 
 def serve(package: str | Path | None, status_file: str | Path | None,
@@ -412,209 +703,4 @@ def serve(package: str | Path | None, status_file: str | Path | None,
     server.serve_forever()
 
 
-TEMPLATE = r"""<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>dev-loop 看板</title>
-<style>
-:root{--ok:#10b981;--bad:#ef4444;--run:#f59e0b;--dev:#3b82f6;--idle:#cbd5e1;--ink:#0f172a;--mute:#64748b;--line:#e2e8f0}
-*{box-sizing:border-box}
-body{margin:0;font:14px/1.5 "Inter",system-ui,"Microsoft YaHei",sans-serif;color:var(--ink);background:radial-gradient(1200px 600px at 10% -10%,#eef2ff 0,transparent 60%),radial-gradient(900px 500px at 100% 0,#ecfeff 0,transparent 55%),#f8fafc;min-height:100vh}
-header{display:flex;align-items:flex-end;justify-content:space-between;padding:36px 56px 8px;gap:24px;flex-wrap:wrap}
-.eyebrow{font-size:12px;letter-spacing:.12em;color:var(--mute);text-transform:uppercase}
-h1{margin:4px 0 0;font-size:26px;font-weight:700;overflow-wrap:anywhere}
-.stats{display:flex;gap:12px;flex-wrap:wrap}
-.stat{background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 16px;min-width:92px;box-shadow:0 1px 2px #0f172a0a}
-.stat b{display:block;font-size:22px}.stat span{font-size:12px;color:var(--mute)}
-.next{margin:14px 56px 0;display:inline-block;max-width:calc(100% - 112px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:999px;padding:6px 14px;font-size:13px}
-.next b{margin-right:10px}
-.legend{display:flex;gap:18px;padding:18px 56px 0;color:var(--mute);font-size:12px;flex-wrap:wrap}
-.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
-.legend .ln{display:inline-block;width:22px;border-top:2px solid #94a3b8;vertical-align:middle;margin-right:6px}
-.legend .ln.d{border-top-style:dashed}
-.warn{margin:10px 56px 0;color:var(--mute);font-size:12px;overflow-wrap:anywhere}
-#wrap{overflow-x:auto;padding:12px 40px 60px}
-svg{display:block;margin:0 auto}
-.card{transition:opacity .15s;outline:none}
-.card[role=button]{cursor:pointer}
-.card .box{transition:filter .15s}
-.card[role=button]:hover .box,.card:focus-visible .box{filter:drop-shadow(0 10px 18px #0f172a22)}
-.card:focus-visible .box{stroke:var(--ink);stroke-width:2.5}
-.dim .card[data-id]:not(.hl),.dim .edge:not(.hl){opacity:.18}
-.edge{transition:opacity .15s}
-.edge.acc{opacity:0}.dim .edge.acc.hl{opacity:1}
-.drawer{position:fixed;inset:0 0 0 auto;width:min(440px,100%);background:#fff;transform:translateX(105%);transition:.25s cubic-bezier(.2,.8,.2,1);overflow:auto;padding:28px;z-index:9}
-.drawer.on{transform:none;box-shadow:-20px 0 40px #0f172a1f}
-.drawer h2{margin:0;padding-right:64px;font-size:20px}.drawer h3{font-size:12px;letter-spacing:.08em;color:var(--mute);text-transform:uppercase;margin:24px 0 10px}
-.close{position:absolute;right:20px;top:20px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:4px 10px;cursor:pointer}
-.tag{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;margin-right:4px}
-.round{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}
-.round summary{cursor:pointer}
-.t{display:flex;gap:12px;flex-wrap:wrap;margin-top:6px}
-.dep{display:inline-block;border:1px solid var(--line);border-radius:8px;padding:2px 8px;margin:0 6px 6px 0;font-size:12px;background:#fff}
-button.dep{cursor:pointer}
-.finding{display:flex;gap:6px;margin-top:4px;font-size:12px}.finding .s{flex:1;overflow-wrap:anywhere}.finding.closed{opacity:.6}
-.grid{display:grid;gap:3px;margin-top:4px}.grid div{min-height:22px;border-radius:4px;font-size:11px;text-align:center;line-height:22px;white-space:nowrap;overflow:hidden}
-.hint{color:var(--mute);font-size:12px}
-</style>
-</head>
-<body>
-<header>
- <div><div class="eyebrow">Impl-Package · Pipeline</div><h1 id="title"></h1></div>
- <div class="stats" id="stats"></div>
-</header>
-<div class="next" id="next"></div>
-<div class="legend">
- <span><i style="background:var(--ok)"></i>已通过</span><span><i style="background:var(--run)"></i>审阅中</span><span><i style="background:var(--bad)"></i>修复中</span><span><i style="background:var(--dev)"></i>开发中</span><span><i style="background:var(--idle)"></i>未开始</span>
- <span><b class="ln"></b>实现依赖</span><span><b class="ln d"></b>验收依赖（悬停时显示）</span><span>卡片上的小标签 = 当前审阅组各轨道</span>
-</div>
-<div id="warnings"></div>
-<div id="wrap"><svg id="g"></svg></div>
-<aside class="drawer" id="dr" role="dialog" aria-label="详情" inert></aside>
-<script type="application/json" id="board-data">__BOARD_DATA__</script>
-<script>
-const B=JSON.parse(document.getElementById('board-data').textContent);
-const $=id=>document.getElementById(id);
-function h(tag,attrs,...kids){const e=document.createElement(tag);for(const k in attrs||{}){if(k==='onclick')e.onclick=attrs[k];else e.setAttribute(k,attrs[k])}e.append(...kids.flat(Infinity).filter(x=>x!==null&&x!==undefined&&x!==false));return e}
-const hint=s=>h('span',{class:'hint'},s);
-const IDLE='#cbd5e1';
-const COL={'已通过':'#10b981','已走通':'#10b981','修复中':'#ef4444','有失败':'#ef4444','阻塞':'#ef4444','审阅中':'#f59e0b','开发中':'#3b82f6','走查中':'#3b82f6','未开始':IDLE,'已退役':IDLE};
-const TINT={'#10b981':'#ecfdf5','#ef4444':'#fef2f2','#f59e0b':'#fffbeb','#3b82f6':'#eff6ff'};
-const VERDICT={PASS:'#10b981',FAIL:'#ef4444',UNCERTAIN:'#ef4444',INCOMPLETE:'#ef4444','进行中':'#f59e0b','未返回':'#94a3b8'};
-const TRACK={A:'代码',C:'合同',S:'安全',Safety:'安全'};
-const trackName=t=>{const s=t.replace(/^Track\s+/i,'');return TRACK[s]||s};
-const PHASE={initial:'首轮全量','finding-closure':'只核实关闭','terminal-final':'终审'};
-const FSTATUS={open:'待修',fixed:'已修待核',verified:'已核实',downgraded:'已降级'};
-const SEV={P0:'#b91c1c',P1:'#c2410c'};
-
-$('title').textContent=B.name||'实施包';$('title').title=B.package;
-$('stats').append(...B.counts.map(([n,v])=>h('div',{class:'stat'},h('b',{style:'color:'+(COL[n]===IDLE?'#94a3b8':COL[n])},String(v)),h('span',null,n))));
-const step=B.nextStep.command?'下一步：'+B.nextStep.command:'';
-$('next').append(h('b',null,'当前'),[B.summary,step].filter(Boolean).join(' · '));
-$('next').title=[B.summary,step,B.nextStep.reason].filter(Boolean).join('\n');
-if(B.warnings.length)$('warnings').append(h('details',{class:'warn'},h('summary',null,'数据告警 '+B.warnings.length+' 条'),B.warnings.map(w=>h('div',null,w))));
-
-// graph
-const NS='http://www.w3.org/2000/svg',svg=$('g');
-function el(tag,attrs,parent=svg){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);parent.appendChild(e);return e}
-function tx(parent,x,y,s,attrs={}){const t=el('text',{x,y,...attrs},parent);t.textContent=s;return t}
-function fit(t,width){const full=t.textContent;let n=full.length;while(n>0&&t.getComputedTextLength()>width)t.textContent=full.slice(0,--n)+'…'}
-const T=B.tickets,byId=new Map(T.map(t=>[t.id,t]));
-const CW=232,CH=96,GX=96,GY=36,X0=16,Y0=24,SW=176,SH=120,SG=64;
-const nCols=Math.max(0,...T.map(t=>t.column+1)),graphW=nCols?nCols*(CW+GX)-GX:0;
-const graphH=T.length?Math.max(...T.map(t=>t.row))*(CH+GY)+CH:40;
-const chainW=3*SW+2*SG,W=Math.max(graphW,chainW)+X0*2,chainY=Y0+graphH+80,H=chainY+SH+24;
-svg.setAttribute('width',W);svg.setAttribute('height',H);
-const defs=el('defs',{}),marker=el('marker',{id:'m',viewBox:'0 0 10 10',refX:8,refY:5,markerWidth:6,markerHeight:6,orient:'auto'},defs);
-el('path',{d:'M0,1L9,5L0,9z',fill:'#94a3b8'},marker);
-const shadow=el('filter',{id:'sh',x:'-10%',y:'-10%',width:'120%',height:'140%'},defs);
-el('feDropShadow',{dx:0,dy:2,stdDeviation:3,'flood-color':'#0f172a','flood-opacity':.08},shadow);
-const pos=new Map(T.map(t=>[t.id,{x:(W-graphW)/2+t.column*(CW+GX),y:Y0+t.row*(CH+GY)}]));
-const edges=el('g',{});
-for(const t of T)for(const d of t.deps){
- const a=pos.get(d.on),b=pos.get(t.id),x1=a.x+CW,y1=a.y+CH/2,x2=b.x,y2=b.y+CH/2,m=(x2-x1)*.5,acc=d.kind!=='implementation';
- el('path',{d:`M${x1},${y1} C${x1+m},${y1} ${x2-m},${y2} ${x2-6},${y2}`,class:'edge'+(acc?' acc':''),'data-a':d.on,'data-b':t.id,fill:'none',stroke:acc?'#94a3b8':'#cbd5e1','stroke-width':acc?1.5:2,'stroke-dasharray':acc?'5 5':'','marker-end':'url(#m)'},edges);
-}
-// one collecting line under the graph leads into the terminal review
-const chainX=(W-chainW)/2,finalX=chainX+SW/2;
-if(T.length){
- const busY=Y0+graphH+28,left=Math.min((W-graphW)/2+CW/2,finalX),right=Math.max((W+graphW)/2-CW/2,finalX);
- el('path',{d:`M${left},${busY-10} Q${left},${busY} ${left+10},${busY} H${right-10} Q${right},${busY} ${right},${busY-10}`,fill:'none',stroke:'#cbd5e1','stroke-width':2});
- el('path',{d:`M${finalX},${busY} V${chainY-7}`,fill:'none',stroke:'#94a3b8','stroke-width':2,'marker-end':'url(#m)'});
-}else tx(svg,W/2,Y0+24,'尚无 Ticket',{'text-anchor':'middle',fill:'#64748b'});
-
-function clickable(g,label,open){g.setAttribute('tabindex','0');g.setAttribute('role','button');g.setAttribute('aria-label',label);
- g.addEventListener('click',()=>open(g));g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open(g)}})}
-function trackPills(g,tracks,x,y,room){const gap=Math.min(40,room/Math.max(1,tracks.length));
- tracks.forEach((t,j)=>{const cx=x+j*gap,w=gap-4,c=VERDICT[t.verdict]||'#94a3b8',p=el('g',{},g);
-  el('title',{},p).textContent=t.track+'：'+t.verdict;
-  el('rect',{x:cx,y,width:w,height:22,rx:11,fill:'#fff',stroke:c},p);
-  fit(tx(p,cx+w/2,y+15,trackName(t.track),{'text-anchor':'middle','font-size':11,fill:c,'font-weight':600}),w-4)})}
-
-const cards=new Map();
-for(const t of T){const {x,y}=pos.get(t.id),c=COL[t.status]||IDLE,idle=c===IDLE,g=el('g',{class:'card','data-id':t.id});cards.set(t.id,g);
- el('title',{},g).textContent=t.id+' '+t.title+' · '+t.status;
- el('rect',{class:'box',x,y,width:CW,height:CH,rx:16,fill:TINT[c]||'#fff',stroke:idle?'#e2e8f0':c,'stroke-width':idle?1:1.5,filter:'url(#sh)'},g);
- el('rect',{x:x+14,y:y+16,width:4,height:CH-32,rx:2,fill:c},g);
- const id=tx(g,x+30,y+32,t.id,{'font-weight':700,'font-size':15});
- const meta=t.groupNo?tx(g,x+CW-14,y+32,`第${t.groupNo}组 · R${t.round}`,{'text-anchor':'end','font-size':11,fill:'#64748b'}):null;
- const titleX=x+38+id.getComputedTextLength();
- fit(tx(g,titleX,y+32,t.title,{'font-size':13,fill:'#334155'}),x+CW-14-titleX-(meta?meta.getComputedTextLength()+8:0));
- el('rect',{x:x+30,y:y+50,width:58,height:22,rx:11,fill:idle?'#f1f5f9':c},g);
- tx(g,x+59,y+65,t.status,{'text-anchor':'middle','font-size':12,fill:idle?'#64748b':'#fff','font-weight':600});
- trackPills(g,t.tracks,x+100,y+50,120);
- if(t.openFindings)tx(g,x+CW-14,y+87,`${t.openFindings} 个待修`,{'text-anchor':'end','font-size':11,fill:'#ef4444','font-weight':600});
- if(t.note)tx(g,x+30,y+87,t.note,{'font-size':11,fill:'#94a3b8'});
- clickable(g,`${t.id} ${t.title}，${t.status}`,from=>openTicket(t,from));
- g.addEventListener('mouseenter',()=>focusOn(t.id));g.addEventListener('mouseleave',unfocus);
- g.addEventListener('focus',()=>{if(g.matches(':focus-visible'))focusOn(t.id)});g.addEventListener('blur',unfocus);
-}
-function reach(start,next){const seen=new Set([start]),todo=[start];while(todo.length)for(const n of next(todo.pop()))if(!seen.has(n)){seen.add(n);todo.push(n)}return seen}
-function focusOn(id){
- const up=reach(id,i=>byId.get(i).deps.map(d=>d.on)),down=reach(id,i=>T.filter(t=>t.deps.some(d=>d.on===i)).map(t=>t.id));
- svg.classList.add('dim');
- for(const [key,g] of cards)g.classList.toggle('hl',up.has(key)||down.has(key));
- for(const e of svg.querySelectorAll('.edge')){const {a,b}=e.dataset;e.classList.toggle('hl',(up.has(a)&&up.has(b))||(down.has(a)&&down.has(b)))}
-}
-function unfocus(){svg.classList.remove('dim')}
-
-const GATE={done:['已通过','通过'],active:['审阅中','进行中'],pending:['未开始','未到'],blocked:['阻塞','阻塞'],attention:['审阅中','需核对']};
-const gate=GATE[B.gate.status]||GATE.pending;
-[['包级终审',B.final.status,B.final.status,openFinal,B.final.reason],['Journey 走查',B.journeyStatus,B.journeyStatus,openJourney,''],['Gate',gate[0],gate[1],null,B.gate.reason]]
-.forEach(([name,status,label,open,reason],i)=>{const x=chainX+i*(SW+SG),c=COL[status]||IDLE,idle=c===IDLE,g=el('g',{class:'card station'});
- if(reason)el('title',{},g).textContent=reason;
- el('rect',{class:'box',x,y:chainY,width:SW,height:SH,rx:SH/2,fill:TINT[c]||'#fff',stroke:idle?'#e2e8f0':c,'stroke-width':idle?1:2,filter:'url(#sh)'},g);
- tx(g,x+SW/2,chainY+46,name,{'text-anchor':'middle','font-weight':700,'font-size':15});
- tx(g,x+SW/2,chainY+70,label,{'text-anchor':'middle','font-size':12,fill:idle?'#94a3b8':c});
- if(i===0&&B.final.tracks.length){const room=Math.min(120,B.final.tracks.length*40);trackPills(g,B.final.tracks,x+SW/2-room/2+2,chainY+80,room)}
- if(i<2)el('path',{d:`M${x+SW+6},${chainY+SH/2} H${x+SW+SG-6}`,stroke:'#94a3b8','stroke-width':2,'marker-end':'url(#m)'});
- if(open)clickable(g,name+'，'+label,open);
-});
-
-// drawer
-const dr=$('dr');let opener=null;
-function closeDrawer(){dr.classList.remove('on');dr.inert=true;if(opener)opener.focus({preventScroll:true})}
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!dr.inert)closeDrawer()});
-function show(from,title,...body){
- if(from)opener=from;
- const close=h('button',{class:'close',onclick:closeDrawer},'关闭');
- dr.replaceChildren(close,h('h2',null,title),...body.flat(Infinity).filter(Boolean));
- dr.inert=false;dr.classList.add('on');dr.scrollTop=0;close.focus({preventScroll:true});unfocus();
-}
-const tag=(text,color,solid)=>h('span',{class:'tag',style:solid?`background:${color};color:#fff`:`background:${color}22;color:${color===IDLE?'#64748b':color}`},text);
-const section=(title,items,emptyText)=>[h('h3',null,title),items.length?items:hint(emptyText)];
-const verdicts=r=>h('div',{class:'t'},r.tracks.map(t=>{const v=t.verdict||(r.closed?'未返回':'进行中');return h('span',{title:t.report||'无报告'},trackName(t.track)+' ',tag(v,VERDICT[v]||'#94a3b8',true))}));
-const finding=f=>h('div',{class:'finding'+(f.status==='open'?'':' closed')},h('b',{style:'color:'+(SEV[f.severity]||'#64748b')},f.severity||'—'),h('span',null,f.id),h('span',{class:'s'},f.summary||''),hint(FSTATUS[f.status]||f.status||''));
-const count=g=>`${g.rounds.length} 轮 · finding ${g.findings.length}，待修 ${g.findings.filter(f=>f.status==='open').length}`;
-function openTicket(t,from){
- show(from,t.id+' '+t.title,
-  h('div',{style:'margin-top:8px'},tag(t.status,COL[t.status]||IDLE),hint('state '+(t.state||'—'))),
-  section('依赖',t.deps.map(d=>h('span',{class:'dep'},d.on+' · '+({implementation:'实现',acceptance:'验收',release:'发布'}[d.kind]||d.kind))),'无'),
-  section(`审阅组（${t.groups.length}）`,t.groups.slice().reverse().map((g,i)=>{const box=h('details',{class:'round'},
-    h('summary',null,h('b',null,g.id||'—'),' ',hint(count(g))),
-    g.rounds.map(r=>h('div',{style:'margin-top:8px'},h('b',null,'R'+r.n),' ',hint((PHASE[r.phase]||r.phase||'')+(r.closed?'':' · 未关闭')),verdicts(r))),
-    h('div',{style:'margin-top:10px'},g.findings.length?g.findings.map(finding):hint('无 finding 记录')));box.open=i===0;return box}),'无正式审阅'),
-  section('终审打回记录',t.bounced.map(f=>[h('div',{class:'hint'},`终审 ${f.group} · R${f.round}`),finding(f)]),'未被终审打回'));
-}
-function openFinal(from){
- show(from,'包级终审',h('div',{style:'margin-top:8px'},tag(B.final.status,COL[B.final.status]||IDLE),hint(B.final.reason)),
-  section('轮次',B.final.rounds.slice().reverse().map(r=>h('div',{class:'round'},h('b',null,'R'+r.n),' ',hint(r.group+(r.closed?'':' · 未关闭')),verdicts(r),
-   r.returned.length?h('div',{style:'margin-top:8px;color:#b91c1c'},'打回 ',r.returned.map(id=>h('button',{class:'dep',onclick:()=>openTicket(byId.get(id))},id))):null,
-   r.findings.filter(f=>f.tickets.length).map(finding),
-   r.findings.some(f=>!f.tickets.length)?[h('div',{class:'hint'},'未归属 · finding 未登记 --ticket'),r.findings.filter(f=>!f.tickets.length).map(finding)]:null)),'尚未开始'));
-}
-const CELL={pass:['#10b981','走通'],fail:['#ef4444','失败'],carried:['#93c5fd','沿用'],none:['#e2e8f0','未走']};
-function openJourney(from){
- show(from,'Journey 走查',h('div',{style:'margin-top:8px'},tag(B.journeyStatus,COL[B.journeyStatus]||IDLE)),
-  B.journeys.length?B.journeys.map(j=>[h('h3',null,j.id),hint('步骤：'+j.steps.join('、')),j.runs.map(run=>[
-    h('div',{class:'hint',style:'margin-top:8px'},run.id+' · '+run.type),
-    h('div',{class:'grid',style:`grid-template-columns:repeat(${run.cells.length},minmax(0,1fr))`},run.cells.map((c,i)=>{const [color,text]=CELL[c.kind];
-     return h('div',{style:`background:${color};color:${c.kind==='pass'||c.kind==='fail'?'#fff':'#0f172a'}`,title:[j.steps[i],text,c.note].filter(Boolean).join(' · ')},text+(c.forwarded?' ↓':''))}))])])
-  :h('p',{class:'hint'},'尚无走查记录'));
-}
-</script>
-</body>
-</html>
-"""
+TEMPLATE = (Path(__file__).with_name("view_assets") / "board.html").read_text(encoding="utf-8")

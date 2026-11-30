@@ -148,7 +148,7 @@ EVIDENCE_ADD_EPILOG = """Every record needs kind, artifact, revision, environmen
   journey-step: {"kind":"journey-step","runId":"r1","journeyId":"J1","stepId":"J1-S1","actor":"agent","entry":"<Spec entry>","surface":"page","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
   run-setup:    {"kind":"run-setup","runId":"r1","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
   suite:        {"kind":"suite","suiteId":"<id>","artifact":"<package-relative file>","revision":"<commit>","environment":"<Spec environment>","conclusion":"supporting"}
-  review:       {"kind":"review","ticket":"T01","artifact":"execution/<attempt>/reviews/<file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
+  review:       do not hand-write; run `review_rounds.py export --ledger L --apply` after the group converges
   release:      {"kind":"release","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
 Optional (journey-step): inputRef, outputRef, manualBy, testFile+testCase (R1 only: artifact is component test output), route (R1 text/format | R2 state visibility | R3 causal chain; the re-verification route the controller chose)."""
 
@@ -166,10 +166,12 @@ Terminal review coverage (written once the final terminal-final review has retur
   {"kind":"fact","subject":"attempt","key":"review.terminal_summary","value":{
      "reviewRunId":"<ReviewRun id>","comparisonHead":"<HEAD full SHA>","safetyApplicable":false,
      "results":[
-       {"track":"Track A","verdict":"PASS","reviewedHead":"<HEAD full SHA>","artifact":"<package-relative report>"},
-       {"track":"Track C","verdict":"PASS","reviewedHead":"<SHA>","artifact":"<package-relative report>"}]}}
+       {"track":"Track A","verdict":"PASS","reviewedHead":"<HEAD full SHA>","artifact":"review-home:<report>"},
+       {"track":"Track C","verdict":"PASS","reviewedHead":"<SHA>","artifact":"review-home:<report>"}]}}
+  External artifacts use `review-home:<path relative to the review root>` (state/trail never store absolute paths); legacy package-relative artifacts still validate.
+  Gate syntax-checks `review-home:` (relative, no `..`) only and does not require the file; the first four lines below are validated by `record --report` when the round is recorded.
   Each report's first four lines: verdict: PASS / reviewed-head: <SHA> / review-run: <id> / review-track: Track A|C|D.
-  safetyApplicable=true additionally needs a Track D result. A track reviewed at an older head needs "reused":true and "reuseEvidence":"<package-relative file>" (never Track A)."""
+  safetyApplicable=true additionally needs a Track D result. A track reviewed at an older head needs "reused":true and "reuseEvidence":"review-home:<file>" (never Track A)."""
 
 
 def _parser(group: str) -> argparse.ArgumentParser:

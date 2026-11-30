@@ -1,6 +1,6 @@
 ---
 name: dev-loop
-description: 开发任务的统一闭环：普通任务走“写方案 → 单人审 → 实施 → 同人复审 → 收尾”的轻量循环；实施包（Impl-Package）走由本 Skill 目录下 `scripts/dev_loop.py` 驱动的开发 Pipeline（包级主线、Ticket 概览、审阅批次、agent 与模型路由）。开工时、任何“改完要审一下”的场景，或用户输入 /dev-loop、说“按 loop 来”时使用。
+description: 开发任务的统一闭环：普通任务走“写方案 → 单人审 → 实施 → 同人复审 → 收尾”的轻量循环；实施包（Impl-Package）走由本 Skill 目录下 `scripts/dev_loop.py` 驱动的开发 Pipeline（包级主线、Ticket 概览、审阅轮次、agent 与模型路由）。开工时、任何“改完要审一下”的场景，或用户输入 /dev-loop、说“按 loop 来”时使用。
 ---
 
 # Dev Loop
@@ -63,18 +63,18 @@ description: 开发任务的统一闭环：普通任务走“写方案 → 单�
 DEV_LOOP status  --package <pkg> [--json]
 DEV_LOOP config  show|set-route --package <pkg> ...
 DEV_LOOP agent   register|update|replace|list --package <pkg> ...
-DEV_LOOP batch   register|update|close|list --package <pkg> ...
+DEV_LOOP batch   register|update|close|list --package <pkg> ...   # 可选，常规流程不需要
 DEV_LOOP diagram [--sync-md <file> [--check]]
 DEV_LOOP view    --package <pkg> | --json <status.json> [--out <file.html>]
 ```
 
-- `status`：包级主线（接入 / 恢复 → Ticket 推进 → 包级终审 → 最终验证 → Gate → 收尾）、Ticket 概览、活跃审阅批次与轮次、未派审 return、可续用 agent 与模型路由提示、下一步推荐命令。只读现有权威事实自动推导，不要求手动 `advance`。
-- `view`：看板依赖包内 ledger（`review_ledger.py create --package`）、dev-loop 审阅批次登记的 `tickets`、finding 的 `--ticket`。把当前状态生成一个离线单文件 HTML 看板（Ticket 依赖图为主体，下方是终审 → Journey 走查 → Gate；点卡片看审阅组与 finding），默认写到系统 temp 并打印路径；只读，不实时刷新。
+- `status`：包级主线（接入 / 恢复 → Ticket 推进 → 包级终审 → 最终验证 → Gate → 收尾）、Ticket 概览、审阅目录中的 ledger 与轮次、未派审 return、可续用 agent 与模型路由提示、下一步推荐命令。审阅批次直接从审阅目录的 ledger 读取：票号取 ledger 头 `Tickets`，被审版本取轮次记录，不需要手工 `batch register`。只读现有权威事实自动推导，不要求手动 `advance`。
+- `view`：看板读取包外审阅目录（`review_ledger.py create --package` 的推算目录，`IMPL_PACKAGE_REVIEW_HOME` 优先）与旧 Attempt 的包内 `execution/<attempt>/reviews/`；Ticket 归属取 ledger 头 `Tickets`，finding 归属仍看 `--ticket`。读不到审阅目录而 state 已有 review 证据时，告警区会写明当前审阅根与原因。把当前状态生成一个离线单文件 HTML 看板（Ticket 依赖图为主体，下方是终审 → Journey 走查 → Gate；点卡片看审阅组与 finding），默认写到系统 temp 并打印路径；只读，不实时刷新。
 - `config`：查看 / 设置本包按职责的模型路由建议（`implementer`、`reviewer`、`fixer` 等），只影响后续推荐，不改写已有 agent 记录；`set-inflight-timeout` 设置在途无返回的提醒阈值（默认 60 分钟）。
 - `agent`：agent 池由 trail 里的真实派发自动推导（宿主无关）；`agent register|update|replace` 只补充 trail 没有的信息：宿主 agent ID、自填模型 / 强度、主题、替代关系。trail 有派发但缺宿主 ID 的显示“待补登记”；未走 trail 的临时派发可手工登记兜底。派发超过阈值仍无返回时出现 `【重要】`，先核对代理是否在运行、消息是否送达，再续派或替换。
-- `batch`：登记 / 更新 / 关闭跨 Ticket 的多返回组合审阅批次，记录受审版本、快照类型与逐票备注；未纳入任何批次的 return 继续显示欠审。
+- `batch`：可选。仅在确有 ledger 之外的额外信息（逐票备注、隔离快照说明、替代关系）时登记 / 更新 / 关闭批次；常规流程不登记，未纳入手工批次的 return 按 ledger 头 Tickets 自动归属。
 
-本包只额外保存 `.impl-package/development-pipeline.json`（routing、agents、batches）；Ticket、Evidence、Gate 与审阅轮次仍读原处。写入成功后直接输出刷新后的状态。
+本包只额外保存 `.impl-package/development-pipeline.json`（routing、agents、可选 batches）；Ticket、Evidence、Gate 与审阅轮次仍读原处。写入成功后直接输出刷新后的状态。
 
 ### 主链
 
@@ -95,6 +95,50 @@ flowchart TD
     final-review -->|"terminal-final 收敛"| final-verify
     final-verify -->|"无 acceptance / evidence 缺口"| gate
     gate -->|"Gate pass 且无缺口冲突"| closeout
+
+    subgraph review["正式审阅子流程"]
+        direction TB
+        rv-no_group["无组 (1)"]
+        rv-round_open["轮次进行中 (2)"]
+        rv-needs_triage["待分诊 (3)"]
+        rv-needs_verify["待核实 (4)"]
+        rv-plan_fixing["方案修订中 (5)"]
+        rv-plan_recheck["待方案复审 (6)"]
+        rv-capped["封顶 (7)"]
+        rv-fixing["修复中 (8)"]
+        rv-needs_closure["待复审 (9)"]
+        rv-plan_pass["方案通过 (10)"]
+        rv-complete["组完成 (11)"]
+        rv-converged["已收敛 (12)"]
+        rv-exported["已导出 (13)"]
+        rv-no_group -->|"open（A/C，可加 Safety；或 plan）"| rv-round_open
+        rv-round_open -->|"record（还有轨未回）"| rv-round_open
+        rv-round_open -->|"最后一轨 record，非 PASS"| rv-needs_triage
+        rv-round_open -->|"closure 轮关闭"| rv-needs_verify
+        rv-round_open -->|"全范围轮 PASS，无未决 finding"| rv-complete
+        rv-round_open -->|"record（接替组仍有未决 finding）"| rv-fixing
+        rv-round_open -->|"最后一轨 record（本组接替完成组且未提出 design finding）"| rv-converged
+        rv-round_open -->|"plan 轮 PASS"| rv-plan_pass
+        rv-needs_triage -->|"triage add（impl-drift）"| rv-fixing
+        rv-needs_triage -->|"triage add（plan-gap）"| rv-plan_fixing
+        rv-needs_triage -->|"triage done（候选不成立）"| rv-complete
+        rv-needs_triage -->|"证据不足，同 phase 重跑"| rv-round_open
+        rv-needs_verify -->|"verify（该条 PASS，且无其他未决）"| rv-complete
+        rv-needs_verify -->|"verify（接替组最后一条，且无其他未决）"| rv-converged
+        rv-needs_verify -->|"reopen（该条 FAIL/UNCERTAIN）"| rv-fixing
+        rv-needs_verify -->|"reopen / verify 后已达 5 个代码轮"| rv-capped
+        rv-plan_fixing -->|"triage fixed --commit"| rv-plan_recheck
+        rv-plan_recheck -->|"open --phase plan"| rv-round_open
+        rv-capped -->|"open --succeeds（新组，未决 finding 迁入）"| rv-round_open
+        rv-fixing -->|"triage fixed --commit"| rv-needs_closure
+        rv-fixing -->|"fixed --self-verified / downgrade（最后一条）"| rv-complete
+        rv-needs_closure -->|"open --phase finding-closure"| rv-round_open
+        rv-plan_pass -->|"open（initial）"| rv-round_open
+        rv-complete -->|"open --succeeds（新组全范围确认）"| rv-round_open
+        rv-converged -->|"export --apply（链上 FAIL 轮都有分诊记录）"| rv-exported
+    end
+    tickets -.-> review
+    final-review -.-> review
 ```
 <!-- END:PIPELINE_DIAGRAM -->
 
@@ -102,7 +146,7 @@ flowchart TD
 
 ### 主线状态
 
-每个主线节点由现有事实推导为 `done` / `active` / `pending` / `blocked` / `attention` 之一：依赖未释放是 `blocked`，信息缺失或矛盾是 `attention`。多张 Ticket 与多个审阅批次可以同时为 `active`，不强制全局串行。
+每个主线节点由现有事实推导为 `done` / `active` / `pending` / `blocked` / `attention` 之一：依赖未释放是 `blocked`，信息缺失或矛盾是 `attention`。多张 Ticket 与多个审阅组可以同时为 `active`，不强制全局串行。
 
 ### 接入与恢复
 
@@ -124,9 +168,9 @@ flowchart TD
 
 1. `status` 给出可行动作、对象、应调用的 skill 和理由。标有 `【重要】` 的是当前事实下容易走错的一步，先处理它。
 2. 正式审阅（Ticket 要求或主控判定 material risk）走 `/impl-package:do-review`：先固定 ReviewRun、开轮登记轨道，再派 reviewer；普通代码增量的 delta review 走 Dispatcher。直接派出的 reviewer 回复没有正式轮次关联时，不算正式审阅完成。
-3. 返回后登记 return，或把多个真实返回纳入同一 `batch`；batch 说明合审范围，不替代开轮。
-4. 本轮轨道收齐并关轮后再统一分诊；修复交回原执行者，复验交原审阅组。`UNCERTAIN` / `INCOMPLETE` 或缺有效 verdict 时标未收敛，不以“无 finding”冒充 PASS。
-5. `isolated` 快照或 `reviewed_head` 与当前 HEAD 不一致时，先核对影响范围并按票补 `evidence add`。
+3. 返回后登记 return；正式审阅由 do-review 在审阅目录写 ledger（头里登记 Tickets），dev-loop 直接据此关联，不需要手工 `batch register`。return 归入 ledger 需票号在 `Tickets` 内且 return head 是该 ledger 最新代码轮 reviewed-head 的祖先或相等，否则仍算待审。只有确有额外信息时才补批次备注。
+4. 本轮轨道收齐并关轮后再统一分诊：按报告 `## Findings` 索引逐条 `triage add --candidate N --severity …`，候选不成立时一条 `triage done --reason` 结束；修复交回原执行者，复验交原审阅组。组收敛且所有已关闭非 PASS 代码轮都有分诊记录后，`review_rounds.py export --ledger L --apply` 整批写入 review 证据。`UNCERTAIN` / `INCOMPLETE` 或缺有效 verdict 时标未收敛，不以“无 finding”冒充 PASS。
+5. `isolated` 快照或 `reviewed_head` 与当前 HEAD 不一致时，先核对影响范围、确认等价后处理：等价用 `evidence carry-forward` 承接旧证据，否则按核对结果重新登记。
 6. 记录缺失或事实不可推导时标 `unconfirmed`，只限制受影响的收口，可补登记。
 
 ## 升级规则

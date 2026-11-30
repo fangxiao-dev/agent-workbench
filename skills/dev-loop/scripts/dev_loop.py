@@ -34,6 +34,7 @@ def _register_local_package() -> None:
 _register_local_package()
 engine = importlib.import_module(f"{_PACKAGE_NAME}.engine")
 render = importlib.import_module(f"{_PACKAGE_NAME}.render")
+facts = importlib.import_module(f"{_PACKAGE_NAME}.facts")
 diagram = importlib.import_module(f"{_PACKAGE_NAME}.diagram")
 view = importlib.import_module(f"{_PACKAGE_NAME}.view")
 
@@ -197,7 +198,12 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.command == "diagram":
-            mermaid = diagram.render_mermaid(engine.PIPELINE)
+            review = facts.review_workflow()
+            problems = diagram.review_conflicts(review)
+            if args.check and problems:
+                print("dev-loop: 审阅流程图与状态表不一致：" + "；".join(problems), file=sys.stderr)
+                return 1
+            mermaid = diagram.render_mermaid(engine.PIPELINE, review)
             if not args.sync_md:
                 sys.stdout.write(mermaid)
             elif not diagram.sync_markdown(args.sync_md, mermaid, args.check):

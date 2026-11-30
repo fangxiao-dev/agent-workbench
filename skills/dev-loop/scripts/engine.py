@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agents, batches
+from . import agents, batches, facts
 from .facts import BAD_VERDICTS, read_facts, read_ticket_dependencies
 from .store import load_profile, save_profile
 
@@ -66,12 +66,16 @@ def _current_attempt_round(row: dict, state: dict | None, package: str | Path | 
     path = _rounds_path_key(row.get("path"), package)
     if not isinstance(attempt, str) or not path:
         return False
-    expected = Path(package).expanduser().absolute() / "execution" / attempt / "reviews"
+    root = Path(package).expanduser().absolute()
+    expected = [root / "execution" / attempt / "reviews"]
     try:
-        path.relative_to(expected.resolve())
+        expected.append(facts._review_modules(root)[0].package_review_directory(root)[2])
+    except (OSError, ValueError, RuntimeError, ImportError):
+        pass
+    try:
+        return any(path.is_relative_to(directory.resolve()) for directory in expected)
     except (OSError, RuntimeError, ValueError):
         return False
-    return True
 
 
 def _situation_queues(facts: dict, batch_view: dict) -> dict[str, list]:
@@ -115,7 +119,8 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
                   if row.get("status") != "superseded" and isinstance(row.get("rounds_summary"), dict))
     rounds = [round_ for round_ in rounds if isinstance(round_, dict)
               and _current_attempt_round(round_, state, package)]
-    final_rounds = [round_ for round_ in rounds if round_.get("phase") == "terminal-final"]
+    final_rounds = [round_ for round_ in rounds
+                    if round_.get("terminal") or round_.get("phase") == "terminal-final"]
     final_paths = {_rounds_path_key(row.get("path"), package) for row in final_rounds}
     final_paths.discard(None)
     ambiguous_final_source = False
@@ -289,10 +294,7 @@ def _review_round_state(batch: dict | None, package: str | Path, attempt: str | 
     path = Path(summary.get("path") or batch["rounds_file"]).expanduser()
     if not path.is_absolute():
         path = Path(package).expanduser().absolute() / path
-    expected = Path(package).expanduser().absolute() / "execution" / attempt / "reviews"
-    try:
-        path.resolve().relative_to(expected.resolve())
-    except (OSError, RuntimeError, ValueError):
+    if not _current_attempt_round({"path": str(path)}, {"attempt": {"id": attempt}}, package):
         return "verify", summary
     if summary.get("status") == "undetermined":
         return "verify", summary
@@ -394,7 +396,8 @@ def _review_actions(facts: dict, batch_view: dict, situation: dict,
             rounds_file = summary.get("path") if isinstance(summary, dict) else "当前 Attempt reviews"
             batch_id = batch.get("batch_id") if isinstance(batch, dict) else None
             association = (f"用 dev-loop batch update --batch-id {batch_id} --rounds-file {rounds_file} 关联"
-                           if batch_id else f"先登记 batch，再用 batch update --rounds-file {rounds_file} 关联")
+                           if batch_id else
+                           f"确认对应 ledger 头已登记 Tickets（{rounds_file}）；确有额外信息时再 dev-loop batch update --rounds-file {rounds_file} 关联")
             actions.append({"object": ticket, "return_id": return_id,
                             "skill": "/impl-package:do-review", "command": "核对已有审阅轮次",
                             "reason": f"{ticket} 已有未关联到 batch 的审阅轮次；核对后{association}，再继续，不要重复开轮。",
@@ -506,7 +509,7 @@ def _next_step(facts: dict, stages: list[dict], batch_view: dict,
         return {"command": pending_review["command"], "reason": pending_review["reason"]}
     for row in batch_view.get("items", []):
         if row.get("alerts"):
-            return {"command": "按票执行 evidence add", "reason": "；".join(row["alerts"])}
+            return {"command": "核对影响范围后处理：等价用 evidence carry-forward，否则按核对结果重新登记", "reason": "；".join(row["alerts"])}
     for item in (situation or _situation_queues(facts, batch_view)).get("runnable", []):
         candidate_actions = item.get("actions", []) if isinstance(item, dict) else []
         if candidate_actions and isinstance(candidate_actions[0], dict) and candidate_actions[0].get("do"):
@@ -551,7 +554,8 @@ def status_view(package: str | Path) -> dict:
     """Return the complete read-only package snapshot for either renderer."""
     profile, profile_error = load_profile(package)
     facts = read_facts(package)
-    batch_view = batches.status_view(profile, facts.get("pending_returns", []), package)
+    batch_view = batches.status_view(profile, facts.get("pending_returns", []), package,
+                                     facts.get("code_returns", []))
     facts = {**facts, "uncovered_returns": batch_view["uncovered_returns"]}
     stages = derive_pipeline(facts, batch_view["items"], package)
     situation = _situation_queues(facts, batch_view)

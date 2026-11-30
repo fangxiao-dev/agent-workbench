@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File skills\session-board\scripts\board.ps1 
 | 用途 | 代表能力 | 什么时候用 |
 |------|----------|------------|
 | 调研与需求 | [research](skills/research/SKILL.md)、[req-discover](skills/req-discover/SKILL.md)、[grilling](skills/grilling/SKILL.md)、[business-alignment](skills/business-alignment/SKILL.md) | 先把问题、事实和分歧弄清楚，再谈方案 |
-| 设计与架构 | [codebase-design](skills/codebase-design/SKILL.md)、[architecture-review](skills/architecture-review/SKILL.md)、[prototype](skills/prototype/SKILL.md)、[preview-design](skills/preview-design/SKILL.md) | 定模块边界、验证设计取舍、先看形状 |
+| 设计与架构 | [codebase-design](skills/codebase-design/SKILL.md)、[architecture-review](plugin-marketplace/plugins/impl-package/skills/architecture-review/SKILL.md)（impl-package 插件）、[prototype](skills/prototype/SKILL.md)、[preview-design](skills/preview-design/SKILL.md) | 定模块边界、验证设计取舍、先看形状 |
 | 实施与委派 | [dispatcher](skills/dispatcher/SKILL.md)、[backend-worker](skills/backend-worker/SKILL.md)、[frontend-worker](skills/frontend-worker/SKILL.md)、[tdd](skills/tdd/SKILL.md) | 把工作拆给多个执行者并回收结果 |
 | 验证与排障 | [diagnosing-bugs](skills/diagnosing-bugs/SKILL.md)、[run-acceptance](skills/run-acceptance/SKILL.md)、[validation-harness](skills/validation-harness/SKILL.md)、[security-audit](skills/security-audit/SKILL.md) | 证明结果真的可用，或定位说不清的问题 |
 | 界面与国际化 | [frontend-design](skills/frontend-design/SKILL.md)、[ui-commonsense](skills/ui-commonsense/SKILL.md)、[i18n-advisor](skills/i18n-advisor/SKILL.md) | 界面可用性、视觉质量和多语言 |

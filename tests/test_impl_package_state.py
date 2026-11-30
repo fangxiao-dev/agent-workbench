@@ -1447,8 +1447,14 @@ class ImplPackageStateTests(unittest.TestCase):
         self.add_evidence(repo, package)
         blocked = self.cli(repo, package, "ticket", "satisfy", "TKT-03", "--expect", "PENDING", "--revision", git(repo, "rev-parse", "HEAD"), "--environment", "test", ok=False)
         self.assertIn("dependencies are not released", blocked.stderr)
+        head = git(repo, "rev-parse", "HEAD")
+        preflight = ["gate", "preflight", "--comparison-commit", head, "--no-durable-delta-reason", "fixture"]
+        before = self.cli(repo, package, *preflight, ok=False)
+        self.assertIn("TKT-01 已 RETIRED/superseded，但 successor TKT-02 未释放", before.stdout + before.stderr)
         self.satisfy(repo, package, "TKT-02")
         self.satisfy(repo, package, "TKT-03")
+        after = self.cli(repo, package, *preflight, ok=False)
+        self.assertNotIn("TKT-01", after.stdout + after.stderr)
 
     def test_retired_is_terminal_and_identical_retry_is_idempotent(self) -> None:
         temp, repo, package = self.make_repo()

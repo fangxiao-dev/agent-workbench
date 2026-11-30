@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from difflib import get_close_matches
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Iterable
 
 try:
@@ -483,6 +483,31 @@ def evidence_revision_coverage(
     return "carried"
 
 
+REVIEW_HOME_PREFIX = "review-home:"
+
+
+def review_home_relative(value: Any) -> PurePosixPath | None:
+    """Syntax-only check for `review-home:<relative>`; the artifact need not exist on this machine."""
+    if not isinstance(value, str):
+        return None
+    prefix, separator, relative = value.strip().partition(":")
+    if prefix != "review-home" or not separator:
+        return None
+    text = relative.replace("\\", "/")
+    posix, windows = PurePosixPath(text), PureWindowsPath(text)
+    if (
+        posix.is_absolute()
+        or windows.is_absolute()
+        or windows.drive
+        or windows.root
+        or ".." in posix.parts
+        or any(":" in part for part in posix.parts)
+        or not posix.parts
+    ):
+        return None
+    return posix
+
+
 def evidence_record_valid(
     record: dict[str, Any],
     comparison_commit: str,
@@ -505,6 +530,9 @@ def evidence_record_valid(
         artifact = record.get("artifact")
         if not isinstance(artifact, str) or not artifact.strip():
             return False
+        if artifact.strip().startswith(REVIEW_HOME_PREFIX):
+            # Only review evidence may live outside the package; other kinds stay package-relative.
+            return record.get("kind") == "review" and review_home_relative(artifact) is not None
         relative = PurePosixPath(artifact.replace("\\", "/").partition("#")[0])
         if relative.is_absolute() or ".." in relative.parts or not relative.parts:
             return False
@@ -1123,7 +1151,7 @@ def _state_ticket_errors(state: StateView, tickets: dict[str, TicketInfo]) -> li
                     errors.append(f"evidenceIndex[{key}] kind 无效")
                     continue
                 required = {"kind", "artifact", "revision", "environment", "conclusion"} | fields_by_kind[kind]
-                optional = {"inputRef", "outputRef", "manualBy", "artifactSha256", "route", "testFile", "testCase"} if kind == "journey-step" else set()
+                optional = {"inputRef", "outputRef", "manualBy", "artifactSha256", "route", "testFile", "testCase"} if kind == "journey-step" else {"reviewGroup", "reviewRound"} if kind == "review" else set()
                 allowed = required | optional | {"invalidatedBy", "timing", "recordedAt", "carriedForward"}
                 if kind not in fields_by_kind or not required <= set(record) or set(record) - allowed:
                     errors.append(f"evidenceIndex[{key}] {kind!r} evidence 字段不完整或含未知字段")
@@ -2700,7 +2728,7 @@ def _when_attempt_terminal_coverage_complete(context: FactContext) -> Fact:
         return _fact_value(False, "terminal_summary.reviewRunId 缺失或为空")
     if not isinstance(results, list):
         return _fact_value(False, "terminal_summary.results 缺失或不是数组；每轨一项 {track, verdict, reviewedHead, artifact}")
-    # Track B (retired standards track) stays a readable value for old trails but is not required.
+    # Track B is the optional architecture checkpoint (old trails: the retired standards track); never required.
     required = {"Track A", "Track C"}
     if summary["safetyApplicable"]:
         required.add("Track D")
@@ -2716,6 +2744,10 @@ def _when_attempt_terminal_coverage_complete(context: FactContext) -> Fact:
         return _fact_value(False, f"缺少必需轨的 PASS：{sorted(required - by_track.keys())}")
 
     def artifact_text(value: Any) -> str | None:
+        if review_home_relative(value) is not None:
+            # Package-external review artifacts are validated syntactically only: state must stay readable
+            # when the review home moved or this machine no longer holds the file.
+            return str(value)
         if not isinstance(value, str) or not value or Path(value).is_absolute() or ".." in Path(value).parts:
             return None
         try:
@@ -2727,17 +2759,19 @@ def _when_attempt_terminal_coverage_complete(context: FactContext) -> Fact:
     artifacts = set()
     for track, result in by_track.items():
         reviewed_head = result.get("reviewedHead")
+        external = review_home_relative(result.get("artifact"))
         report = artifact_text(result.get("artifact"))
         if not isinstance(reviewed_head, str) or not reviewed_head or not report:
-            return _fact_value(False, f"{track} 缺少 reviewedHead，或 artifact 报告读不到（须为包内相对路径的已存在文件）：{result.get('artifact')!r}")
-        artifact = _safe_relative_path(context.snapshot.package, result["artifact"])
+            return _fact_value(False, f"{track} 缺少 reviewedHead，或 artifact 报告读不到（须为包内相对路径或 review-home: 路径）：{result.get('artifact')!r}")
+        artifact = f"review-home:{external.as_posix()}" if external is not None else _safe_relative_path(context.snapshot.package, result["artifact"])
         if artifact in artifacts:
             return _fact_value(False, f"{track} 的报告路径与其它轨重复：{artifact}")
         artifacts.add(artifact)
-        header = dict(line.split(": ", 1) for line in report.splitlines()[:4] if ": " in line)
-        if header != {"verdict": "PASS", "reviewed-head": reviewed_head, "review-run": run_id, "review-track": track}:
-            expected_header = {"verdict": "PASS", "reviewed-head": reviewed_head, "review-run": run_id, "review-track": track}
-            return _fact_value(False, f"{track} 报告前四行头不匹配；期望 {expected_header}，实际 {header}")
+        if external is None:
+            header = dict(line.split(": ", 1) for line in report.splitlines()[:4] if ": " in line)
+            if header != {"verdict": "PASS", "reviewed-head": reviewed_head, "review-run": run_id, "review-track": track}:
+                expected_header = {"verdict": "PASS", "reviewed-head": reviewed_head, "review-run": run_id, "review-track": track}
+                return _fact_value(False, f"{track} 报告前四行头不匹配；期望 {expected_header}，实际 {header}")
         if reviewed_head != head and not head_drift_non_runtime(reviewed_head):
             # 复用判据由 parent 对照该轨输入裁决，保留同一 ReviewRun 的 PASS 和 delta 证据。
             if track == "Track A" or result.get("reused") is not True or not artifact_text(result.get("reuseEvidence")):

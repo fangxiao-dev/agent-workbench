@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
@@ -23,6 +25,13 @@ engine = dev_loop.engine
 
 def _embedded(html: str) -> dict:
     return json.loads(re.search(r'id="board-data">(.*?)</script>', html, re.DOTALL).group(1))
+
+
+def _segments(edges: list[dict]) -> list[tuple]:
+    """(edge key, (left, top, right, bottom)) of every straight run."""
+    return [((edge["source"], edge["target"], edge["label"]),
+             (min(p[0], q[0]), min(p[1], q[1]), max(p[0], q[0]), max(p[1], q[1])))
+            for edge in edges for p, q in zip(edge["points"], edge["points"][1:])]
 
 
 class TicketStatusTest(unittest.TestCase):
@@ -69,6 +78,21 @@ class BoardTest(unittest.TestCase):
         self.assertEqual([c["kind"] for c in runs["r3-R3"]["cells"]], ["pass"] * 5)
         self.assertEqual((runs["r1"]["type"], runs["r2-R1"]["type"]), ("未登记", "R1"))
 
+    def test_drawer_gets_the_ledger_decisions_and_marks_deviation(self) -> None:
+        ledger = next(row for row in self.status["view_extra"]["ledgers"] if row["path"].endswith("t03.rounds.json"))
+        deviation, alternative = ledger["decisions"]
+        ledger["decisions"] = [{**alternative, "at": f"2026-11-29T00:00:0{n}Z"} for n in range(5)] + [deviation, alternative]
+        html = view.render_html(self.status)
+        tickets = {row["id"]: row for row in _embedded(html)["tickets"]}
+        shown = tickets["T03"]["decisions"]
+        self.assertEqual((len(shown), shown[-2]["choice"], shown[-1]["choice"]), (5, "deviation", "alternative"))
+        self.assertEqual((shown[-2]["action"]["tracks"], shown[-2]["offeredNext"]["command"]),
+                         (["Track A"], "triage fixed"))
+        self.assertEqual(tickets["T01"]["decisions"], [])
+        for fragment in ("deviation:['偏离','#ef4444']", "alternative:['备选','#f59e0b']",
+                         "当时建议：'+actionText(d.offeredNext)", "decisionList(t.decisions)"):
+            self.assertIn(fragment, html)
+
     def test_longest_path_layers_follow_every_dependency_kind(self) -> None:
         board = view.build_board(self.status)
         self.assertEqual({t["id"]: t["column"] for t in board["tickets"]},
@@ -81,14 +105,58 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(len(view.build_board(self.status)["tickets"]), 7)
 
     def test_open_finding_or_failed_latest_round_means_fixing(self) -> None:
-        for verdict, finding, expected in (("FAIL", "verified", "修复中"), ("PASS", "open", "修复中"),
-                                           ("PASS", "verified", "审阅中")):
+        for verdict, finding, expected in (("FAIL", "verified", "待新组确认"),
+                                           ("PASS", "open", "修复中"),
+                                           ("PASS", "verified", "待新组确认")):
             status = {"batches": [{"tickets": ["T01"], "rounds_summary": {"path": "x-T01-y.rounds.json"}}], "tickets": {"items": [{"id": "T01", "state": "PENDING"}]}, "view_extra": {"ledgers": [{
                 "path": "x-T01-y.rounds.json",
-                "rounds": [{"round": 1, "group": "g", "closed": True, "tracks": {"A": {"verdict": verdict}}}],
-                "findings": [{"id": "F1", "group": "g", "round": 1, "status": finding}]}]}}
+                "rounds": [{"round": 1, "group": "g", "phase": "initial", "closed": True,
+                            "tracks": {"A": {"verdict": verdict}}}],
+                "findings": [{"id": "F1", "group": "g", "round": 1, "status": finding,
+                              "source": "impl-drift", "class": "design"}]}]}}
             with self.subTest(verdict=verdict, finding=finding):
                 self.assertEqual(view.build_board(status)["tickets"][0]["status"], expected)
+
+    def test_board_status_is_carried_to_every_display_node(self) -> None:
+        workflow = view._review_workflow_data()
+        status = {row["name"]: row["status"] for row in workflow["situations"]}
+        self.assertEqual({row["state"] for row in workflow["display_nodes"]}, set(status))
+        for node in workflow["display_nodes"]:
+            with self.subTest(node=node["name"]):
+                self.assertEqual(node["status"], status[node["state"]])
+
+    def test_card_status_and_drawer_take_derive_next(self) -> None:
+        status = {
+            "batches": [{"tickets": ["T01"], "rounds_summary": {"path": "p-T01-x.rounds.json"}}],
+            "tickets": {"items": [{"id": "T01", "state": "PENDING"}]},
+            "view_extra": {"ledgers": [{
+                "path": "p-T01-x.rounds.json",
+                "rounds": [{"round": 1, "group": "g1", "phase": "plan", "closed": True,
+                            "tracks": {"C": {"verdict": "PASS"}}}],
+                "findings": []}]}}
+        ticket = view.build_board(status)["tickets"][0]
+        self.assertEqual(ticket["status"], "方案已通过")
+        self.assertEqual(ticket["review"]["state"], "plan-pass")
+        self.assertIn("--phase initial", ticket["review"]["next"])
+
+    def test_track_pills_pass_once_the_group_is_complete_or_findings_verified(self) -> None:
+        def status(findings):
+            return {
+                "batches": [{"tickets": ["T01"], "rounds_summary": {"path": "r.rounds.json"}}],
+                "tickets": {"items": [{"id": "T01", "state": "PENDING"}]},
+                "view_extra": {"ledgers": [{
+                    "path": "r.rounds.json",
+                    "rounds": [{"round": 1, "group": "g", "closed": True,
+                                "tracks": {"A": {"verdict": "FAIL"}, "C": {"verdict": "PASS"}}},
+                               {"round": 2, "group": "g", "closed": True, "tracks": {"A": {"verdict": "FAIL"}}}],
+                    "findings": findings}]}}
+        complete = status([{"id": "F1", "group": "g", "round": 1, "status": "verified", "class": "design"}])
+        self.assertEqual({d["track"]: d["verdict"] for d in view.build_board(complete)["tickets"][0]["tracks"]},
+                         {"A": "PASS", "C": "PASS"})
+        unattributed = status([{"id": "F1", "group": "g", "round": 2, "status": "open", "class": "design"}])
+        self.assertEqual(view.build_board(unattributed)["tickets"][0]["tracks"][0]["verdict"], "无法判定")
+        attributed = status([{"id": "F1", "group": "g", "round": 2, "status": "open", "class": "design", "track": "A"}])
+        self.assertEqual(view.build_board(attributed)["tickets"][0]["tracks"][0]["verdict"], "FAIL")
 
     def test_superseded_batch_rounds_are_hidden(self) -> None:
         self.status["batches"][-1]["status"] = "superseded"
@@ -99,6 +167,101 @@ class BoardTest(unittest.TestCase):
         board = view.build_board(self.status)
         self.assertEqual([r["n"] for r in board["final"]["rounds"]], [3])
         self.assertEqual(board["journeys"], [])
+
+    def test_workflow_graph_uses_projected_nodes_and_computed_edges(self) -> None:
+        workflow = view.build_board(self.status)["workflow"]
+        names = {row["name"] for row in workflow["situations"]}
+        self.assertTrue(workflow["viewBox"])
+        self.assertEqual({edge["source"] for edge in workflow["edges"]} | {edge["target"] for edge in workflow["edges"]},
+                         names)
+        self.assertNotIn("WF_POS", view.TEMPLATE)
+        self.assertNotIn("WF_PATH", view.TEMPLATE)
+
+    def test_graph_node_and_edge_sets_match_the_table_projection(self) -> None:
+        table = view.facts.review_workflow()
+        drawn = view.build_board(self.status)["workflow"]
+        self.assertEqual({row["state"] for row in drawn["situations"]},
+                         {row["name"] for row in table["situations"]})
+        self.assertEqual({(edge["source_state"], edge["target_state"], edge["label"])
+                          for edge in drawn["edges"]},
+                         {tuple(edge) for edge in table["edges"]})
+        round_nodes = {row["name"] for row in drawn["situations"] if row["state"] == "round-open"}
+        self.assertEqual(round_nodes, {"ro-initial", "ro-closure", "ro-plan"})
+
+    def test_workflow_layout_is_topological_and_nodes_do_not_overlap(self) -> None:
+        nodes = view.build_board(self.status)["workflow"]["situations"]
+        main_path = [row["name"] for row in sorted((node for node in nodes if node["column"] == "main"),
+                                                    key=lambda node: node["y"])]
+        self.assertEqual(main_path, ["no-group", "ro-initial", "needs-triage", "fixing", "needs-closure",
+                                     "ro-closure", "needs-verify", "complete", "converged", "exported"])
+        for index, first in enumerate(nodes):
+            for second in nodes[index + 1:]:
+                self.assertFalse(
+                    abs(first["x"] - second["x"]) < view.WF_NODE_WIDTH
+                    and abs(first["y"] - second["y"]) < view.WF_NODE_HEIGHT,
+                    f"overlapping nodes: {first['name']} and {second['name']}",
+                )
+
+    def test_workflow_routes_are_orthogonal_and_never_overlap_or_cross_nodes(self) -> None:
+        workflow = view.build_board(self.status)["workflow"]
+        segments = _segments(workflow["edges"])
+        half_w, half_h = view.WF_NODE_WIDTH / 2, view.WF_NODE_HEIGHT / 2
+        for index, (key, (x1, y1, x2, y2)) in enumerate(segments):
+            self.assertTrue(x1 == x2 or y1 == y2, f"diagonal segment: {key}")
+            for node in workflow["situations"]:
+                self.assertFalse(x1 < node["x"] + half_w and x2 > node["x"] - half_w
+                                 and y1 < node["y"] + half_h and y2 > node["y"] - half_h,
+                                 f"{key} runs through {node['name']}")
+            for other, (a1, b1, a2, b2) in segments[index + 1:]:
+                if other == key:
+                    continue
+                vertical = x1 == x2 and a1 == a2 and abs(x1 - a1) < 4 and min(y2, b2) > max(y1, b1)
+                horizontal = y1 == y2 and b1 == b2 and abs(y1 - b1) < 4 and min(x2, a2) > max(x1, a1)
+                self.assertFalse(vertical or horizontal, f"overlapping routes: {key} and {other}")
+
+    def test_workflow_main_path_drops_straight_and_returns_use_the_side_away_from_plan(self) -> None:
+        workflow = view.build_board(self.status)["workflow"]
+        nodes = {node["name"]: node for node in workflow["situations"]}
+        main_x = nodes["no-group"]["x"]
+        self.assertTrue(all(n["x"] < main_x for n in nodes.values() if n["column"] == "plan"))
+        for edge in workflow["edges"]:
+            source, target = nodes[edge["source"]], nodes[edge["target"]]
+            if "plan" in (source["column"], target["column"]):
+                continue
+            if edge["main"] and target["y"] - source["y"] == view.WF_ROW_GAP:
+                self.assertEqual([point[0] for point in edge["points"]], [main_x, main_x])
+            if target["y"] < source["y"]:
+                self.assertTrue(all(point[0] >= main_x for point in edge["points"]), edge)
+
+    def test_workflow_labels_sit_next_to_their_own_edge_only(self) -> None:
+        edges = view.build_board(self.status)["workflow"]["edges"]
+        labelled = [edge for edge in edges if edge["badge"]]
+        self.assertTrue(labelled)
+        for edge in labelled:
+            x, y, width, height = edge["label_box"]
+            key = (edge["source"], edge["target"], edge["label"])
+            gaps = {}
+            for other, (x1, y1, x2, y2) in _segments(edges):
+                gap = max(x1 - x - width, x - x2, 0) + max(y1 - y - height, y - y2, 0)
+                gaps[other] = min(gap, gaps.get(other, gap))
+            self.assertLessEqual(gaps.pop(key), 8, f"label far from its edge: {key}")
+            self.assertGreater(min(gaps.values()), 0, f"label of {key} is crossed by another edge")
+        first, second = (edge["label_box"] for edge in labelled[:2])
+        self.assertFalse(first[0] < second[0] + second[2] and second[0] < first[0] + first[2]
+                         and first[1] < second[1] + second[3] and second[1] < first[1] + first[3])
+
+    def test_a_plan_round_goes_to_triage_and_can_be_rerun(self) -> None:
+        drawn = {(edge["source"], edge["target"])
+                 for edge in view.build_board(self.status)["workflow"]["edges"]}
+        self.assertLessEqual({("ro-plan", "needs-triage"), ("needs-triage", "ro-plan")}, drawn)
+
+    def test_open_round_highlights_the_node_of_its_phase(self) -> None:
+        for phase, node in (("initial", "ro-initial"), ("terminal-final", "ro-initial"),
+                            ("finding-closure", "ro-closure"), ("plan", "ro-plan")):
+            with self.subTest(phase=phase):
+                groups = [{"rounds": [{"phase": "initial", "closed": True}, {"phase": phase, "closed": False}]}]
+                self.assertEqual(view._graph_node("round-open", groups), node)
+        self.assertEqual(view._graph_node("fixing", []), "fixing")
 
     def test_data_cannot_close_the_script_element(self) -> None:
         self.status["next_step"]["reason"] = "</script><script>alert(1)</script>"
@@ -142,6 +305,19 @@ class ViewCliTest(unittest.TestCase):
             self.assertEqual([row["rounds"] for row in extra["ledgers"]], [[{"round": 1}]])
             self.assertEqual(extra["journey_steps"], [{"kind": "journey-step"}])
             self.assertTrue(any("bad.rounds.json" in warning for warning in extra["warnings"]))
+
+    def test_missing_review_directory_warns_with_the_current_review_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            package = Path(temp) / "pkg"
+            (package / ".impl-package").mkdir(parents=True)
+            (package / ".impl-package" / "state.json").write_text(json.dumps({
+                "attempt": {"id": "initial"}, "tickets": {},
+                "evidenceIndex": {"review:T01": [{"kind": "review", "ticket": "T01"}]}}), encoding="utf-8")
+            home = Path(temp) / "review-home"
+            with mock.patch.dict(os.environ, {"IMPL_PACKAGE_REVIEW_HOME": str(home)}):
+                extra = view.collect_extra(package)
+            self.assertTrue(any("当前审阅根" in warning and str(home) in warning
+                                for warning in extra["warnings"]), extra["warnings"])
 
     def test_unregistered_package_ledgers_are_warned_and_not_attributed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

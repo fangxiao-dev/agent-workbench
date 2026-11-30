@@ -9,6 +9,7 @@ Review target:
 - Repo/worktree:
 - Target revision or PR:
 - Comparison point input:
+- ReviewRun ID:
 - Resolved base SHA:
 - Resolved head SHA:
 - Diff command/range:
@@ -27,7 +28,7 @@ Review target:
 - User policy:
 - User review-depth preference:
 - Safety applicability / evidence / coverage:
-- Canonical ledger artifact (read-only, package-relative for Impl-Package):
+- Canonical ledger artifact (read-only, in the Impl-Package review directory outside the package):
 - Review report artifact (this leaf's exclusive writable detail file):
 
 Known findings ledger:
@@ -37,7 +38,7 @@ Return format:
 - Track leaf: compact `slug | repo-relative-file:line | severity | one-sentence summary` entries only; full evidence, impact, and suggested handoff belong in the parent-supplied review report artifact.
 - Closure verification: PASS/FAIL/UNCERTAIN per issue.
 - Every finding needs evidence.
-- Write full evidence, impact, and recommendations to the assigned report artifact. Keep business code, issues, source Git state, data, external systems, and the parent canonical ledger unchanged.
+- Write full evidence, impact, and recommendations to the assigned report artifact. Its first four lines must be exactly `verdict: <PASS | FAIL | UNCERTAIN>`, `reviewed-head: <the SHA you reviewed>`, `review-run: <the ReviewRun ID>` and `review-track: <the track label registered with review_rounds.py open>`; `record --report` validates them. After the four lines, append the same compact index under `## Findings` (`- <slug> | <file>:<line> | <severity> | <sentence>`, or `findings: none`); the parent uses its order for `triage add --candidate N`. Keep business code, issues, source Git state, data, external systems, and the parent canonical ledger unchanged.
 ```
 
 ## Generic Leaf Reviewer Brief
@@ -57,6 +58,8 @@ The four track agent definitions already carry this contract; do not append anot
 ```text
 Use the assigned reviewer skill, but run closure verification only. The parent dispatches one independent reviewer for the whole named-finding set; do not split findings by source track or add a separate Safety reviewer.
 
+Write the closure report artifact with the same first four lines as any leaf report (`verdict:`, `reviewed-head:`, `review-run:`, `review-track:` set to the registered closure track label) so `record --report` can read the verdict, head, and track. After the four lines, append `## Findings` with one conclusion line per named finding: `- <finding id> | <PASS | FAIL | UNCERTAIN> | <one sentence>`; `review_rounds.py` uses those conclusions to verify or reopen each finding.
+
 For each assigned issue/finding:
 1. Read the issue body and acceptance criteria.
 2. Inspect only code/tests needed to verify those criteria.
@@ -71,6 +74,10 @@ For FAIL:
 For UNCERTAIN:
 - state exactly what evidence is missing.
 ```
+
+## Track B Architecture Brief
+
+可选的 `terminal-final` 附加轨（`--track "Track B"`）。Track B 在新包里是 architecture checkpoint；旧 trail 中已退役的 standards Track B 仍只读、不必需。leaf（`review-track-architecture`）用 reviewer registry 里的 `architecture-review`，走 Package checkpoint 模式（`references/package-checkpoint.md`），按 terminal checkpoint 只答 Q1–Q3。报告沿用四行头：`verdict:` 取 checkpoint 的 PASS/FAIL，`review-track: Track B`；每个 fail 的问题在 `## Findings` 写一行 `- <slug> | <file>:<line> | <severity> | <sentence>`，severity 由审阅者按影响给，没有 fail 写 `findings: none`。
 
 ## Accepted Track C Source Recheck Brief
 

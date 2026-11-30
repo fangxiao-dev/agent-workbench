@@ -64,6 +64,7 @@ from .plan_tickets import (
     command_check_spec,
 )
 from .journey_evidence import (
+    _evidence_artifact,
     _package_relative_artifact,
     _validate_journey_surface_evidence,
     _normalize_journey_evidence,

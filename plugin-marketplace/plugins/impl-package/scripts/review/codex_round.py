@@ -8,6 +8,8 @@
 提示词文件格式:
   开头是给所有轨的公共部分；之后每轨一段，段标记为独占一行的 `## Track A`、
   `## Track C`、`## Track D`（字母大写），段落延续到下一个 `## Track ` 标记或文件末尾。
+  可选的 Track B（architecture checkpoint）用 `--tracks A,B,C,D` 选入，`## Track B` 段按
+  agents/review-track-architecture.md 的合同写（只答 package-checkpoint 的 Q1–Q3）。
   每个会话只收到公共部分 + 自己那一轨的段落 + 报头要求；缺所选轨的段落或完全没有
   段标记时直接报错退出，不发任何 codex 请求。
 
@@ -128,7 +130,7 @@ def main() -> int:
     p.add_argument("--base", required=True, help="对比基线 commit")
     p.add_argument("--prompt-file", required=True, help="本轮提示词正文")
     p.add_argument("--tracks", default="A,C,D", help="轨道字母，逗号分隔，报头写成 Track <字母>")
-    p.add_argument("--out-dir", help="报告目录，默认 <包>/execution/<当前 Attempt>/reviews")
+    p.add_argument("--out-dir", help="报告目录，默认当前 Attempt 的包外审阅目录")
     p.add_argument("--cwd", default=".", help="codex 与 git 的工作目录")
     p.add_argument("--sessions", help="与 --tracks 一一对应的会话 id，逗号分隔")
     p.add_argument("--new", action="store_true", help="新开会话而不是续接")
@@ -160,8 +162,9 @@ def main() -> int:
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, cwd=args.cwd).strip()
     workdir = Path(args.cwd)
     package = Path(args.package) if Path(args.package).is_absolute() else workdir / args.package
-    attempt = json.loads((package / ".impl-package/state.json").read_text(encoding="utf-8"))["attempt"]["id"]
-    reviews = Path(args.out_dir) if args.out_dir else package / "execution" / attempt / "reviews"
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills" / "do-review" / "scripts"))
+    from review_ledger import package_review_directory, review_home_ref
+    reviews = Path(args.out_dir) if args.out_dir else package_review_directory(package)[2]
     reviews.mkdir(parents=True, exist_ok=True)
 
     with ThreadPoolExecutor(len(tracks)) as pool:
@@ -195,15 +198,21 @@ def main() -> int:
     if failed:
         print("FAIL 轨道: " + ", ".join(failed))
         return 1
-    # 可直接 `trail append` 的 review.terminal_summary；artifact 为包内相对路径（--out-dir 须在包内）
+    # 可直接 `trail append` 的 review.terminal_summary；包外报告写 review-home:，旧 --out-dir 在包内时写包内相对路径
+    def artifact_reference(path: Path) -> str:
+        try:
+            return review_home_ref(path)
+        except ValueError:
+            return path.resolve().relative_to(package.resolve()).as_posix()
+
     try:
-        rel = reviews.resolve().relative_to(package.resolve()).as_posix()
+        references = {k: artifact_reference(reviews / f"{args.run}-track-{k}.md") for k in tracks}
     except ValueError:
-        print("--out-dir 须在包目录内，terminal_summary 的 artifact 要求包内相对路径", file=sys.stderr)
+        print("--out-dir 须在审阅目录或包目录内", file=sys.stderr)
         return 1
     print(json.dumps({"kind": "fact", "subject": "attempt", "key": "review.terminal_summary", "value": {
         "reviewRunId": args.run, "comparisonHead": head, "safetyApplicable": "Track D" in verdicts,
-        "results": [{"track": t, "verdict": "PASS", "reviewedHead": head, "artifact": f"{rel}/{args.run}-track-{k}.md"}
+        "results": [{"track": t, "verdict": "PASS", "reviewedHead": head, "artifact": references[k]}
                     for k, t in tracks.items()]}}, ensure_ascii=False))
     return 0
 

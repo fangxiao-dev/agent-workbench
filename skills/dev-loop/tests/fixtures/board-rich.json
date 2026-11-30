@@ -445,6 +445,7 @@
       "group": "g1",
       "phase": "initial",
       "openSeq": 1,
+      "closeSeq": 2,
       "closed": true,
       "tracks": {
        "A": {
@@ -466,6 +467,7 @@
       "group": "g1",
       "phase": "followup",
       "openSeq": 3,
+      "closeSeq": 4,
       "closed": true,
       "tracks": {
        "A": {
@@ -487,7 +489,9 @@
       "group": "g2",
       "phase": "initial",
       "openSeq": 5,
+      "closeSeq": 6,
       "closed": true,
+      "succeeds": "g1",
       "tracks": {
        "A": {
         "verdict": "PASS",
@@ -590,6 +594,45 @@
       "tickets": [
        "T03"
       ]
+     }
+    ],
+    "decisions": [
+     {
+      "at": "2026-11-30T08:00:00Z",
+      "state": "fixing",
+      "group": "g4",
+      "action": {
+       "command": "open",
+       "group": "g4",
+       "phase": "initial",
+       "tracks": [
+        "Track A"
+       ]
+      },
+      "choice": "deviation",
+      "offeredNext": {
+       "command": "triage fixed",
+       "group": "g4",
+       "id": "F1"
+      },
+      "reason": "改动很小，先只复审代码轨"
+     },
+     {
+      "at": "2026-11-30T08:05:00Z",
+      "state": "fixing",
+      "group": "g4",
+      "action": {
+       "command": "triage downgrade",
+       "group": "g4",
+       "id": "F2"
+      },
+      "choice": "alternative",
+      "offeredNext": {
+       "command": "triage fixed",
+       "group": "g4",
+       "id": "F1"
+      },
+      "reason": "示例理由"
      }
     ]
    },

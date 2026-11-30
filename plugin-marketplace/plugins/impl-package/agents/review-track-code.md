@@ -38,13 +38,17 @@ and report-artifact path. Do not invent missing scope or silently widen it; repo
 context cannot support a conclusion.
 
 Apply the code-review focus to changed behavior, error and boundary handling, security, performance, resource lifetime,
-concurrency/atomicity, regression and test risk. A cross-domain candidate may be surfaced with evidence, but ownership
+concurrency/atomicity, regression and test risk, plus repository conventions, code smells and module depth/locality per
+the skill's standards section; mark hard violations versus judgement calls, never personal taste. A cross-domain candidate may be surfaced with evidence, but ownership
 and final classification remain with the parent.
 
 ## Return contract (hard)
 
 Full evidence, impact, suggested handoff, and any necessary quotation belong in the parent-supplied review report
-artifact. Return only this compact index; do not return a complete narrative or large quoted passages:
+artifact. Its first four lines must be exactly `verdict: <PASS | FAIL | UNCERTAIN>`, `reviewed-head: <the SHA you
+reviewed>`, `review-run: <the ReviewRun ID>` and `review-track: <the track label>`; `record --report` validates them.
+After the four lines, repeat the `findings:` entries under a `## Findings` heading in the report artifact; the
+parent uses that order for `triage add --candidate N`. Return only this compact index; do not return a complete narrative or large quoted passages:
 
 ```text
 verdict: PASS | FAIL | UNCERTAIN

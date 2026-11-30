@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -98,3 +99,28 @@ def test_main_rejects_missing_selected_track_before_launching(tmp_path, monkeypa
     with pytest.raises(SystemExit) as exc:
         codex_round.main()
     assert exc.value.code == 2
+
+
+def test_track_b_runs_like_the_other_tracks(tmp_path, monkeypatch, capsys):
+    (tmp_path / "package").mkdir()
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text("common\n## Track A\ncode\n## Track B\narchitecture\n## Track C\nspec\n", encoding="utf-8")
+    sent = {}
+
+    def fake_run(key, track, args, body, head, codex, workdir):
+        sent[track] = body
+        report = f"verdict: PASS\nreviewed-head: {HEAD}\nreview-run: r\nreview-track: {track}\n"
+        return key, track, report, report, 0
+
+    monkeypatch.setattr(codex_round, "run_track", fake_run)
+    monkeypatch.setattr(codex_round.shutil, "which", lambda _: "codex")
+    monkeypatch.setattr(codex_round.subprocess, "check_output", lambda *a, **k: HEAD + "\n")
+    monkeypatch.setattr(sys, "argv", [
+        "codex_round.py", "--package", str(tmp_path / "package"), "--run", "r", "--base", "b", "--new",
+        "--prompt-file", str(prompt), "--tracks", "A,B,C", "--out-dir", str(tmp_path / "package" / "reviews"),
+        "--model", "m", "--effort", "e"])
+    monkeypatch.setenv("IMPL_PACKAGE_REVIEW_HOME", str(tmp_path / "review-home"))
+    assert codex_round.main() == 0
+    assert "architecture" in sent["Track B"] and "spec" not in sent["Track B"]
+    fact = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert [result["track"] for result in fact["value"]["results"]] == ["Track A", "Track B", "Track C"]
