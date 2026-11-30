@@ -105,6 +105,85 @@ class ReviewRoundsTests(unittest.TestCase):
     def state_of(self, group: str = "g1") -> str:
         return self.run_cli("status", "--group", group)[1]["groupState"]
 
+    # --- decision trail ----------------------------------------------------------
+
+    def decisions(self) -> list[dict]:
+        path = self.ledger.with_suffix(".rounds.json")
+        return json.loads(path.read_text(encoding="utf-8")).get("decisions", []) if path.exists() else []
+
+    def failed_round(self, count: int) -> None:
+        findings = "\n".join(f"- s{n} | a.py:{n} | P1 | breaks {n}" for n in range(1, count + 1))
+        self.assertEqual(self.run_cli("open", "--track", "Track A")[0], 0)
+        self.assertEqual(self.record("Track A", "FAIL", findings=findings)[0], 0)
+
+    def test_deviating_open_hints_at_reason_and_records_it_when_given(self) -> None:
+        code, _, err = self.run_cli("open", "--track", "Track A")
+        self.assertEqual(code, 0, err)
+        self.assertIn("本步偏离建议", err)
+        row = self.decisions()[-1]
+        self.assertEqual((row["choice"], row["state"], row["group"]), ("deviation", "no-group", None))
+        self.assertEqual(row["action"], {"command": "open", "group": "g1", "phase": "initial", "tracks": ["Track A"]})
+        self.assertEqual(row["offeredNext"]["tracks"], ["Track A", "Track C"])
+        self.assertNotIn("reason", row)
+        self.ledger.with_suffix(".rounds.json").unlink()
+        code, _, err = self.run_cli("open", "--track", "Track A=reviewer", "--reason", "small change")
+        self.assertEqual((code, err), (0, ""))
+        row = self.decisions()[-1]
+        self.assertEqual((row["choice"], row["reason"], row["action"]["tracks"]),
+                         ("deviation", "small change", ["Track A"]))
+
+    def test_other_candidate_is_judged_against_the_dynamic_alternatives(self) -> None:
+        self.failed_round(3)
+        # Before anything is registered only candidate 1 is offered.
+        self.assertEqual(self.run_cli("triage", "add", "--candidate", "2", "--severity", "P1")[0], 0)
+        row = self.decisions()[-1]
+        self.assertEqual((row["action"]["candidate"], row["offeredNext"]["candidate"], row["choice"]),
+                         (2, 1, "deviation"))
+        # Afterwards the leftover candidates are appended to the alternatives.
+        self.assertEqual(self.run_cli("triage", "add", "--candidate", "3", "--severity", "P1")[0], 0)
+        row = self.decisions()[-1]
+        self.assertEqual((row["action"]["candidate"], row["choice"]), (3, "alternative"))
+
+    def test_triage_done_is_an_alternative_with_its_reason(self) -> None:
+        self.failed_round(1)
+        code, _, err = self.run_cli("triage", "done", "--reason", "X")
+        self.assertEqual((code, err), (0, ""))
+        row = self.decisions()[-1]
+        self.assertEqual((row["choice"], row["reason"], row["action"]),
+                         ("alternative", "X", {"command": "triage done", "group": "g1", "round": 1}))
+
+    def test_defaults_match_next_and_record_close_leave_no_rows(self) -> None:
+        self.assertEqual(self.run_cli("open")[0], 0)
+        self.assertEqual([row["choice"] for row in self.decisions()], ["next"])
+        self.record("Track A", "FAIL", findings="- s | a.py:1 | P1 | breaks")
+        self.record("Track C")
+        self.assertEqual(self.run_cli("close")[0], 0)
+        self.assertEqual(len(self.decisions()), 1)
+        self.run_cli("triage", "add", "--candidate", "1", "--severity", "P1")
+        code, _, err = self.run_cli("triage", "fixed", "--id", "F1", "--commit", "abc")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([row["choice"] for row in self.decisions()], ["next", "next", "next"])
+
+    def test_rejected_command_adds_no_row(self) -> None:
+        self.assertEqual(self.run_cli("open")[0], 0)
+        self.assertEqual(self.run_cli("open")[0], 2)
+        self.assertEqual(self.run_cli("export", "--apply")[0], 2)
+        self.assertEqual(len(self.decisions()), 1)
+
+    def test_decision_write_failure_keeps_the_state_change_and_exit_code(self) -> None:
+        with mock.patch("review_decisions.save", side_effect=OSError("disk full")):
+            code, opened, err = self.run_cli("open")
+        self.assertEqual((code, opened["state"]), (0, "round-open"))
+        self.assertIn("warning: 状态已更新，判断记录写入失败：disk full", err)
+        self.assertEqual(self.decisions(), [])
+
+    def test_snapshot_failure_runs_the_command_without_a_row(self) -> None:
+        with mock.patch("review_decisions.derive_next", side_effect=RuntimeError("boom")):
+            code, opened, err = self.run_cli("open")
+        self.assertEqual((code, opened["state"]), (0, "round-open"))
+        self.assertIn("warning: 判断快照失败", err)
+        self.assertEqual(self.decisions(), [])
+
     # --- lifecycle ---------------------------------------------------------------
 
     def test_record_auto_closes_and_close_is_idempotent(self) -> None:

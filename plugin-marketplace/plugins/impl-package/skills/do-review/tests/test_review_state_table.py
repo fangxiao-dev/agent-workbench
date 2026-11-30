@@ -202,6 +202,12 @@ class Driver:
         self.path = path
         self.steps: list[dict] = []
         self.transitions: list[dict] = []
+        self.bare_open = False
+
+    def recorded(self) -> list[dict]:
+        """The decision rows the CLI appended to this ledger."""
+        path = self.ledger.with_suffix(".rounds.json")
+        return json.loads(path.read_text(encoding="utf-8")).get("decisions", [])
 
     def decision(self) -> dict:
         return review_commands.payload(self.ledger)
@@ -211,6 +217,8 @@ class Driver:
         command = decision["next"] if alternative is None else decision["alternatives"][alternative]
         if command is None:
             return decision
+        if self.bare_open and " open " in command:
+            command = review_next.command(self.ledger, "open")
         return self.run_command(command)
 
     def run_command(self, command: str, record: bool = True) -> dict:
@@ -224,12 +232,18 @@ class Driver:
             raise AssertionError(f"next failed: {command}\n{errors.getvalue()}") from exit_
         if code:
             raise AssertionError(f"next failed: {command}\n{errors.getvalue()}")
+        self.assert_no_warning(command, errors.getvalue())
         payload = json.loads(out.getvalue())
         after = self.decision()["state"]
         self.steps.append({"command": command, "state": payload.get("state"), "next": payload.get("next")})
         if record:
             self.transitions.append({"path": self.path, "command": command, "src": before, "dst": after})
         return payload
+
+    def assert_no_warning(self, command: str, errors: str) -> None:
+        """A silently failed snapshot or append would leave the decision trail incomplete."""
+        if "warning:" in errors:
+            raise AssertionError(f"decision not recorded: {command}\n{errors}")
 
     def args(self, command: str) -> list[str]:
         parts = shlex.split(command)
@@ -374,9 +388,15 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
 
     def test_scenario_1_initial_pass_then_fresh_group_pass(self) -> None:
         driver = self.driver(["PASS", "PASS", "PASS", "PASS"], [None, None, None, None], "scenario-1")
+        driver.bare_open = True
         steps = driver.run_until_done()
         self.record_path(driver)
         self.assertLessEqual(steps, 40)
+        rows = driver.recorded()
+        self.assertEqual({row["choice"] for row in rows}, {"next"}, rows)
+        self.assertEqual([(row["action"]["command"], row["action"].get("group"), row["action"].get("succeeds"))
+                          for row in rows],
+                         [("open", "g1", None), ("open", "g2", "g1"), ("export", None, None)])
         self.assertTrue(driver.decision()["state"] == "exported")
         self.assert_satisfies()
         # Re-applying the same export is idempotent: no second review record appears.
@@ -388,9 +408,16 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         two = "- alpha | a.py:1 | P1 | alpha breaks\n- beta | b.py:2 | P1 | beta breaks"
         driver = self.driver(
             ["FAIL", "PASS", "FAIL", "PASS", "PASS", "PASS"],
-            [two, None, "- F1 | FAIL | still broken", "- F1 | PASS | closed", None, None],
+            [two, None, None, "- F1 | PASS | closed", None, None],
             "scenario-2",
         )
+        driver.run_until_done()
+        # The closure report has no per-finding line: there is no `next`, the parent picks reopen.
+        self.assertEqual(driver.decision()["state"], "needs-verify")
+        driver.run_next(1)
+        row = driver.recorded()[-1]
+        self.assertEqual((row["action"]["command"], row["action"]["id"], row["choice"], row["offeredNext"]),
+                         ("triage reopen", "F1", "alternative", None))
         steps = driver.run_until_done()
         self.record_path(driver)
         state = json.loads(driver.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
@@ -406,6 +433,10 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         rerun = lambda decision: 1 if decision["next"] and "--summary <summary>" in decision["next"] else None
         steps = driver.run_until_done(alternative=rerun)
         self.record_path(driver)
+        reruns = [row for row in driver.recorded()
+                  if row["state"] == "needs-triage" and row["action"]["command"] == "open"]
+        self.assertEqual([(row["choice"], row["action"]["group"], row["action"]["phase"]) for row in reruns],
+                         [("alternative", "g1", "initial")])
         self.assertLessEqual(steps, 40)
         self.assertTrue(any("--phase initial" in row["command"] and "triage" not in row["command"]
                             for row in driver.steps))
@@ -478,6 +509,9 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         self.record_path(driver)
         self.assertLessEqual(steps, 40)
         self.assertTrue(any("--self-verified" in row["command"] for row in driver.steps))
+        verified = [row for row in driver.recorded() if row["action"].get("self-verified")]
+        self.assertTrue(verified)
+        self.assertEqual({row["choice"] for row in verified}, {"alternative"})
         self.assert_satisfies()
 
 

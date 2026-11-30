@@ -47,6 +47,27 @@ def command(ledger: Path, *parts: str) -> str:
                      *(quote(part) for part in parts), "--ledger", f'"{ledger.as_posix()}"'])
 
 
+def structured_action(parts: list[str]) -> dict:
+    """One offered command as the CLI's parsed arguments; placeholders are left out."""
+    raw: dict = {"command": parts[0]}
+    rest = parts[1:]
+    if parts[0] == "triage":
+        raw["action"], rest = rest[0], rest[1:]
+    while rest:
+        key = rest[0][2:].replace("-", "_")
+        if key in ("self_verified", "apply"):
+            raw[key], rest = True, rest[1:]
+            continue
+        value, rest = rest[1].strip('"'), rest[2:]
+        if value.startswith("<") and value.endswith(">"):
+            continue
+        if key == "track":
+            raw.setdefault(key, []).append(value)
+        else:
+            raw[key] = int(value) if key in ("round", "candidate") else value
+    return raw
+
+
 def _track_flags(tracks: list[str]) -> list[str]:
     result: list[str] = []
     for label in tracks:
@@ -187,7 +208,10 @@ def _template_command(ledger: Path, template: dict, ctx: dict) -> str | None:
     for index, part in enumerate(parts[:-1]):
         if part == "--track":
             parts[index + 1] = f'"{parts[index + 1]}"'
-    return command(ledger, *parts)
+    rendered = command(ledger, *parts)
+    if ctx["actions"] is not None:
+        ctx["actions"][rendered] = structured_action(parts)
+    return rendered
 
 
 def _commands_for(ledger: Path, templates: tuple[dict, ...], ctx: dict,
@@ -301,18 +325,24 @@ def _row_by_name(name: str) -> dict:
     return next(row for row in STATE_TABLE if row["name"] == name)
 
 
-def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict, done: list[dict]) -> dict:
+def _derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict, done: list[dict],
+                 actions: dict | None) -> dict:
     """Evaluate the ordered declarative table; the first matching condition wins."""
     ctx = _decision_context(ledger, rounds, findings, facts, done)
+    ctx["actions"] = actions
     for row in STATE_TABLE:
         if CONDITIONS[row["condition"]](ctx):
             return _render_row(row, ctx)
     raise AssertionError("review state table has no matching row")
 
 
-def derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict, done: list[dict]) -> dict:
-    """The state table, plus leftover report candidates that do not gate the next step."""
-    decision = _derive_next(ledger, rounds, findings, facts, done)
+def derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: dict, done: list[dict],
+                actions: dict | None = None) -> dict:
+    """The state table, plus leftover report candidates that do not gate the next step.
+
+    `actions`, when passed, receives the structured form of every rendered command.
+    """
+    decision = _derive_next(ledger, rounds, findings, facts, done, actions)
     if not rounds:
         return decision
     tail = max((r.get("openSeq", 0), r["group"]) for r in rounds)[1]
@@ -330,8 +360,11 @@ def derive_next(ledger: Path, rounds: list[dict], findings: list[dict], facts: d
             decision["candidates"] = [{"index": index, **candidate} for index, candidate in pending]
         alternatives = decision.setdefault("alternatives", [])
         for index, _candidate in pending:
-            add = command(ledger, "triage", "add", "--group", tail, "--round", str(round_["round"]),
-                          "--candidate", str(index), "--severity", "<P0|P1|P2>")
+            parts = ["triage", "add", "--group", tail, "--round", str(round_["round"]),
+                     "--candidate", str(index), "--severity", "<P0|P1|P2>"]
+            add = command(ledger, *parts)
+            if actions is not None:
+                actions[add] = structured_action(parts)
             if add not in alternatives:
                 alternatives.append(add)
         break

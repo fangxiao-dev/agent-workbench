@@ -26,6 +26,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from review_commands import close, open_round, record, status, triage
+from review_decisions import record_decision, snapshot_decision
 from review_export import export_command
 from review_next import payload
 from review_rules import CLASSES, PHASES, SEVERITIES, SOURCES, VERDICTS
@@ -46,6 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--phase", choices=PHASES, help="default: plan, finding-closure or initial from state")
     p.add_argument("--succeeds", help="first round of a fresh group: the group it re-reviews")
     p.add_argument("--track", action="append", help='`Track A` or `Track A=<subagent_type>`; repeat per track')
+    p.add_argument("--reason", help="why this step departs from the suggested next")
     p.set_defaults(handler=open_round)
 
     p = common(sub.add_parser("record", help="record one track's return in the open round"))
@@ -83,6 +85,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = common(sub.add_parser("export", help="preview or apply review evidence for the converged group"))
     p.add_argument("--apply", action="store_true", help="write the records through evidence add")
+    p.add_argument("--reason", help="with --apply: why this step departs from the suggested next")
     p.set_defaults(handler=export_command)
 
     p = sub.add_parser("spec", help="generate or check the review workflow table in Markdown")
@@ -124,7 +127,11 @@ def _error_state(ledger_value: str | None, package: Path | None) -> tuple[str, s
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        return args.handler(args)
+        snapshot = snapshot_decision(args)
+        code = args.handler(args)
+        if code == 0:
+            record_decision(snapshot)
+        return code
     except (OSError, ValueError) as error:
         state, next_step = _error_state(getattr(args, "ledger", None), getattr(args, "package", None))
         print(f"{state}: {error}", file=sys.stderr)

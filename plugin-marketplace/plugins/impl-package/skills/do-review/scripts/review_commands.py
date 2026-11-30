@@ -119,29 +119,33 @@ def check_group_owner(ledger: Path, group: str) -> None:
         )
 
 
-def open_round(args) -> int:
-    ledger = validate_ledger_path(args.ledger, args.package)
-    path = state_path(ledger)
-    state = load(path)
-    if state["rounds"] and not state["rounds"][-1]["closed"]:
-        raise ValueError(f"round {state['rounds'][-1]['round']} is still open; record every track first")
+def open_defaults(ledger: Path, group: str | None, phase: str | None, succeeds: str | None,
+                  tracks: list[str] | None) -> tuple[str, str, str | None, list[str]]:
+    """Effective group, phase, succeeds and track specs of an `open`."""
     tail = latest_group(ledger)
-    group = args.group
     if group is None:
         if tail is None:
             group = "g1"
         else:
             status = group_status(ledger, tail)
             group = fresh_group(all_rounds(ledger), tail) if (status["complete"] or status["capReached"]) else tail
-    check_group_owner(ledger, group)
-    succeeds = args.succeeds
     if succeeds is None and not group_rounds(ledger, group) and tail and group != tail:
         previous = group_status(ledger, tail)
         if previous["complete"] or previous["capReached"]:
             succeeds = tail
-    phase = args.phase or default_phase(ledger, group)
+    phase = phase or default_phase(ledger, group)
+    return group, phase, succeeds, tracks or default_tracks(phase, all_rounds(ledger))[0]
+
+
+def open_round(args) -> int:
+    ledger = validate_ledger_path(args.ledger, args.package)
+    path = state_path(ledger)
+    state = load(path)
+    if state["rounds"] and not state["rounds"][-1]["closed"]:
+        raise ValueError(f"round {state['rounds'][-1]['round']} is still open; record every track first")
+    group, phase, succeeds, labels = open_defaults(ledger, args.group, args.phase, args.succeeds, args.track)
+    check_group_owner(ledger, group)
     tracks: dict = {}
-    labels = args.track or default_tracks(phase, all_rounds(ledger))[0]
     for spec in labels:
         label, _, leaf = spec.partition("=")
         label = label.strip()
@@ -334,6 +338,22 @@ def target_round_for_add(ledger: Path, group: str) -> dict:
     return latest_closed_round(ledger, group)
 
 
+def triage_round(ledger: Path, group: str, action: str, number: int | None,
+                 finding: dict | None = None) -> dict:
+    """The closed round `triage add/done/verify` acts on; `finding` is required for verify."""
+    if number is not None:
+        round_ = next((r for r in group_rounds(ledger, group) if r["round"] == number and r["closed"]), None)
+        if round_ is None:
+            raise ValueError(f"round {number} of group {group} is not a closed round")
+        return round_
+    if action != "verify":
+        return target_round_for_add(ledger, group)
+    round_ = latest_closed_round(ledger, group)
+    if round_.get("closeSeq", 0) <= finding.get("fixedSeq", 0):
+        round_ = round_after_fix(ledger, group, finding)
+    return round_
+
+
 def triage(args) -> int:
     ledger = validate_ledger_path(args.ledger, args.package)
     group = require_latest_group(ledger, args.group)
@@ -341,10 +361,7 @@ def triage(args) -> int:
     if action == "done":
         if not (args.reason and args.reason.strip()):
             raise ValueError("triage done needs --reason")
-        round_ = (target_round_for_add(ledger, group) if args.round is None else
-                  next((r for r in group_rounds(ledger, group) if r["round"] == args.round and r["closed"]), None))
-        if round_ is None:
-            raise ValueError(f"round {args.round} of group {group} is not a closed round")
+        round_ = triage_round(ledger, group, action, args.round)
         path = state_path(ledger)
         state = load(path)
         state.setdefault("triageDone", []).append({
@@ -360,13 +377,7 @@ def triage(args) -> int:
         if args.candidate is not None:
             if args.candidate < 1:
                 raise ValueError("--candidate must be a 1-based index")
-            if args.round is not None:
-                round_ = next((r for r in group_rounds(ledger, group)
-                               if r["round"] == args.round and r["closed"]), None)
-                if round_ is None:
-                    raise ValueError(f"round {args.round} of group {group} is not a closed round")
-            else:
-                round_ = target_round_for_add(ledger, group)
+            round_ = triage_round(ledger, group, action, args.round)
             candidates = report_facts(ledger, round_)["candidates"]
             if args.candidate > len(candidates):
                 raise ValueError(f"round {round_['round']} has {len(candidates)} candidates; --candidate {args.candidate} is out of range")
@@ -379,10 +390,7 @@ def triage(args) -> int:
             summary_text = (args.summary or candidate.get("summary") or candidate.get("slug") or "").strip()
             track = candidate.get("track")
         else:
-            round_ = target_round_for_add(ledger, group) if args.round is None else next(
-                (r for r in group_rounds(ledger, group) if r["round"] == args.round and r["closed"]), None)
-            if round_ is None:
-                raise ValueError(f"round {args.round} of group {group} is not a closed round")
+            round_ = triage_round(ledger, group, action, args.round)
             source = args.source or ("plan-gap" if round_["phase"] == "plan" else "impl-drift")
             klass = args.klass or "design"
             summary_text = (args.summary or "").strip()
@@ -427,15 +435,7 @@ def triage(args) -> int:
     elif action == "verify":
         if finding["status"] != "fixed":
             raise ValueError(f"{finding['id']} is {finding['status']}; verify only a fixed finding")
-        if args.round is not None:
-            round_ = next((r for r in group_rounds(ledger, group)
-                           if r["round"] == args.round and r["closed"]), None)
-            if round_ is None:
-                raise ValueError(f"round {args.round} of group {group} is not a closed round")
-        else:
-            round_ = latest_closed_round(ledger, group)
-            if round_.get("closeSeq", 0) <= finding.get("fixedSeq", 0):
-                round_ = round_after_fix(ledger, group, finding)
+        round_ = triage_round(ledger, group, action, args.round, finding)
         if round_.get("closeSeq", 0) <= finding["fixedSeq"]:
             raise ValueError(f"round {round_['round']} closed before {finding['id']} was fixed; verify in a later round")
         finding["status"] = "verified"
