@@ -20,6 +20,7 @@ EXPECTED_SKILLS = {
     "review-code",
     "review-code-by-spec",
     "safety-review",
+    "architecture-review",
     "req-align",
     "monitor-progress",
 }
@@ -76,6 +77,7 @@ def test_host_manifests_and_marketplaces_share_plugin_identity() -> None:
         "./agents/review-track-code.md",
         "./agents/review-track-spec.md",
         "./agents/review-track-safety.md",
+        "./agents/review-track-architecture.md",
     ]
     assert claude["agents"] == expected_agents
     for relative in expected_agents:

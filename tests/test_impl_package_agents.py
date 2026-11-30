@@ -15,11 +15,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "plugin-marketplace/plugins/impl-package/scripts/install_codex_agents.py"
 EXPECTED = {
+    "review-track-architecture",
     "review-track-code",
     "review-track-safety",
     "review-track-spec",
 }
 EXPECTED_EXECUTION = {
+    "review-track-architecture": ("gpt-6.1-terra", "high"),
     "review-track-code": ("gpt-6.1-terra", "xhigh"),
     "review-track-safety": ("gpt-6.1-terra", "high"),
     "review-track-spec": ("gpt-6.1-terra", "high"),

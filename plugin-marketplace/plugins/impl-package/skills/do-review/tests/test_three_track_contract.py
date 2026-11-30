@@ -53,7 +53,7 @@ class ThreeTrackContractTests(unittest.TestCase):
         )
         self.assertEqual(
             set(registry["reviewers"]),
-            {"review-code", "review-code-by-spec", "safety-review"},
+            {"review-code", "review-code-by-spec", "safety-review", "architecture-review"},
         )
         for name, record in registry["reviewers"].items():
             self.assertEqual(record["canonical_skill_path"], f"skills/{name}/SKILL.md")
