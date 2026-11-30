@@ -75,9 +75,9 @@ For UNCERTAIN:
 - state exactly what evidence is missing.
 ```
 
-## Architecture Track Brief
+## Track B Architecture Brief
 
-可选的 `terminal-final` 附加轨（`--track Architecture`）。leaf 用仓库的 `architecture-review` skill（`skills/architecture-review/`，不在本插件的 reviewer registry 内）的 Package checkpoint 模式（`references/package-checkpoint.md`），按 terminal checkpoint 只答 Q1–Q3。报告沿用四行头：`verdict:` 取 checkpoint 的 PASS/FAIL，`review-track: Architecture`；每个 fail 的问题在 `## Findings` 写一行 `- <slug> | <file>:<line> | <severity> | <sentence>`，severity 由审阅者按影响给，没有 fail 写 `findings: none`。
+可选的 `terminal-final` 附加轨（`--track "Track B"`）。Track B 在新包里是 architecture checkpoint；旧 trail 中已退役的 standards Track B 仍只读、不必需。leaf（`review-track-architecture`）用 reviewer registry 里的 `architecture-review`，走 Package checkpoint 模式（`references/package-checkpoint.md`），按 terminal checkpoint 只答 Q1–Q3。报告沿用四行头：`verdict:` 取 checkpoint 的 PASS/FAIL，`review-track: Track B`；每个 fail 的问题在 `## Findings` 写一行 `- <slug> | <file>:<line> | <severity> | <sentence>`，severity 由审阅者按影响给，没有 fail 写 `findings: none`。
 
 ## Accepted Track C Source Recheck Brief
 

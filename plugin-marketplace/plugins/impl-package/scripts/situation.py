@@ -2728,7 +2728,7 @@ def _when_attempt_terminal_coverage_complete(context: FactContext) -> Fact:
         return _fact_value(False, "terminal_summary.reviewRunId 缺失或为空")
     if not isinstance(results, list):
         return _fact_value(False, "terminal_summary.results 缺失或不是数组；每轨一项 {track, verdict, reviewedHead, artifact}")
-    # Track B (retired standards track) stays a readable value for old trails but is not required.
+    # Track B is the optional architecture checkpoint (old trails: the retired standards track); never required.
     required = {"Track A", "Track C"}
     if summary["safetyApplicable"]:
         required.add("Track D")

@@ -6,6 +6,7 @@
 
 ## 1. 对象（与 main 相同，仅列差异）
 
+- 终审 ledger 用 `review_ledger.py create --terminal` 建立，头部多一行 `- Terminal: `true``；其全范围轮（首轮、新组确认、封顶接替）缺省 `terminal-final`，closure 与 plan 不变。状态表模板里的 `{full_phase}` 即这个缺省（普通 ledger 为 `initial`）。
 - ledger 头固定 `Package`、`Tickets`、base、head。`--ticket` 单票时可由调用上下文给出，必填（证据归属需要）。
 - 组名在审阅目录内唯一，缺省自动 `g1, g2…`；新组 `succeeds` 链尾组。
 - 轮：`plan / initial / finding-closure / terminal-final`，轨道每轮由 `open` 决定（见 §4），不在 ledger 固定。
@@ -30,17 +31,17 @@
 <!-- BEGIN:REVIEW_WORKFLOW_STATE_TABLE -->
 | # | 局面 | 判定条件 | next 模板 | alternatives 模板 | 可能的出边 | 图列 |
 |---:|---|---|---|---|---|---|
-| 1 | `no-group`（无组） | `_no_group`：没有审阅轮次 | `open --phase initial --track "Track A" --track "Track C"` | `open --phase initial --track "Track A" --track "Track C" --track Safety`；`open --phase plan --track "Track C"` | `no-group → round-open` open（A/C，可加 Safety；或 plan）（cross） | main |
+| 1 | `no-group`（无组） | `_no_group`：没有审阅轮次 | `open --phase {full_phase} {rerun_tracks}` | `open --phase {full_phase} {variant_tracks}`；`open --phase plan --track "Track C"` | `no-group → round-open` open（A/C，可加 Safety；或 plan）（cross） | main |
 | 2 | `round-open`（轮次进行中） | `_round_is_open`：存在未关闭轮 | `record --report <报告>` | — | `round-open → round-open` record（还有轨未回）（loop）；`round-open → needs-triage` 最后一轨 record，非 PASS（cross）；`round-open → needs-verify` closure 轮关闭（direct）；`round-open → complete` 全范围轮 PASS，无未决 finding（outer-right）；`round-open → fixing` record（接替组仍有未决 finding）（inner-right）；`round-open → converged` 最后一轨 record（本组接替完成组且未提出 design finding）（outer-right）；`round-open → plan-pass` plan 轮 PASS（direct） | main |
-| 3 | `needs-triage`（待分诊） | `_needs_triage`：有未分诊的非 PASS 全范围轮，或导出链上有阻塞轮 | 导出链阻塞且有候选：`triage add --group {blocked_group} --round {round} --candidate {candidate} --severity <P0|P1|P2>`；导出链阻塞且无候选：`triage add --group {blocked_group} --round {round} --summary <summary> --severity <P?>`；本组有候选：`triage add --group {tail} --round {round} --candidate {candidate} --severity <P0|P1|P2>`；本组无待登记候选：`triage add --group {tail} --round {round} --summary <summary> --severity <P?>` | 导出链阻塞：`triage done --group {blocked_group} --round {round} --reason <原因>`；非导出链阻塞时，本组候选不成立：`triage done --group {tail} --round {round} --reason <原因>`；非导出链阻塞且证据不足时同 phase 重跑：`open --group {tail} --phase {phase} {rerun_tracks}`；同上且该阶段声明了可选附加轨（终审：Safety / Architecture 的各种组合）：`open --group {tail} --phase {phase} {variant_tracks}` | `needs-triage → fixing` triage add（impl-drift）（direct）；`needs-triage → plan-fixing` triage add（plan-gap）（cross）；`needs-triage → complete` triage done（候选不成立）（left-gap）；`needs-triage → round-open` 证据不足，同 phase 重跑（return-left） | main |
+| 3 | `needs-triage`（待分诊） | `_needs_triage`：有未分诊的非 PASS 全范围轮，或导出链上有阻塞轮 | 导出链阻塞且有候选：`triage add --group {blocked_group} --round {round} --candidate {candidate} --severity <P0|P1|P2>`；导出链阻塞且无候选：`triage add --group {blocked_group} --round {round} --summary <summary> --severity <P?>`；本组有候选：`triage add --group {tail} --round {round} --candidate {candidate} --severity <P0|P1|P2>`；本组无待登记候选：`triage add --group {tail} --round {round} --summary <summary> --severity <P?>` | 导出链阻塞：`triage done --group {blocked_group} --round {round} --reason <原因>`；非导出链阻塞时，本组候选不成立：`triage done --group {tail} --round {round} --reason <原因>`；非导出链阻塞且证据不足时同 phase 重跑：`open --group {tail} --phase {phase} {rerun_tracks}`；同上且该阶段声明了可选附加轨（终审：Safety / Track B 的各种组合）：`open --group {tail} --phase {phase} {variant_tracks}` | `needs-triage → fixing` triage add（impl-drift）（direct）；`needs-triage → plan-fixing` triage add（plan-gap）（cross）；`needs-triage → complete` triage done（候选不成立）（left-gap）；`needs-triage → round-open` 证据不足，同 phase 重跑（return-left） | main |
 | 4 | `needs-verify`（待核实） | `_needs_verify`：fixed 的 impl-drift finding 有后续已关闭轮 | 结论 PASS：`triage verify --id {finding}`；结论 FAIL/UNCERTAIN：`triage reopen --id {finding}`；第二次 reopen：`triage reopen --id {finding} --root-cut <一句话>`；缺逐条结论：`null` | `triage verify --id {finding}`；`triage reopen --id {finding}`；`open --phase finding-closure --track "Closure"` | `needs-verify → complete` verify（该条 PASS，且无其他未决）（direct）；`needs-verify → converged` verify（接替组最后一条，且无其他未决）（outer-right）；`needs-verify → fixing` reopen（该条 FAIL/UNCERTAIN）（return）；`needs-verify → capped` reopen / verify 后已达 5 个代码轮（cross） | main |
 | 5 | `plan-fixing`（方案修订中） | `_has_open_plan_gap`：存在 open 的 plan-gap | `triage fixed --id {finding} --commit <修复提交>` | `triage downgrade --id {finding} --reason <原因>` | `plan-fixing → plan-recheck` triage fixed --commit（direct） | plan |
 | 6 | `plan-recheck`（待方案复审） | `_needs_plan_recheck`：plan-gap 已 fixed，或 plan 尚未通过且没有代码轮 | `open --group {tail} --phase plan --track "Track C"` | — | `plan-recheck → round-open` open --phase plan（return-left） | plan |
-| 7 | `capped`（封顶） | `_is_capped`：code-closed 且代码轮达到 5 轮、仍未完成 | `open --group {fresh_group} --phase initial {rerun_tracks} --succeeds {tail}` | `open --group {fresh_group} --phase initial {other_tracks} --succeeds {tail}` | `capped → round-open` open --succeeds（新组，未决 finding 迁入）（return-right） | cap |
+| 7 | `capped`（封顶） | `_is_capped`：code-closed 且代码轮达到 5 轮、仍未完成 | `open --group {fresh_group} --phase {full_phase} {rerun_tracks} --succeeds {tail}` | `open --group {fresh_group} --phase {full_phase} {variant_tracks} --succeeds {tail}` | `capped → round-open` open --succeeds（新组，未决 finding 迁入）（return-right） | cap |
 | 8 | `fixing`（修复中） | `_has_open_finding`：存在 open finding | `triage fixed --id {finding} --commit <修复提交>` | 仅 control finding：`triage fixed --id {finding} --commit <修复提交> --self-verified`；`triage downgrade --id {finding} --reason <原因>`；`triage add --summary <summary> --severity <P?>` | `fixing → needs-closure` triage fixed --commit（direct）；`fixing → complete` fixed --self-verified / downgrade（最后一条）（left-gap） | main |
 | 9 | `needs-closure`（待复审） | `_has_fixed_finding`：存在 fixed finding，且没有后续已关闭轮 | `open --phase finding-closure --track "Closure"` | — | `needs-closure → round-open` open --phase finding-closure（direct） | main |
-| 10 | `plan-pass`（方案通过） | `_plan_passed`：plan 已通过且尚无代码轮 | `open --phase initial {rerun_tracks}` | `open --phase initial {other_tracks}` | `plan-pass → round-open` open（initial）（cross） | plan |
-| 11 | `complete`（组完成） | `_is_not_converged`：组已完成，或前述优先局面均不成立且尚未收敛 | `open --group {fresh_group} --phase initial {rerun_tracks} --succeeds {tail}` | `open --group {fresh_group} --phase initial {other_tracks} --succeeds {tail}` | `complete → round-open` open --succeeds（新组全范围确认）（return-right） | main |
+| 10 | `plan-pass`（方案通过） | `_plan_passed`：plan 已通过且尚无代码轮 | `open --phase {full_phase} {rerun_tracks}` | `open --phase {full_phase} {variant_tracks}` | `plan-pass → round-open` open（initial）（cross） | plan |
+| 11 | `complete`（组完成） | `_is_not_converged`：组已完成，或前述优先局面均不成立且尚未收敛 | `open --group {fresh_group} --phase {full_phase} {rerun_tracks} --succeeds {tail}` | `open --group {fresh_group} --phase {full_phase} {variant_tracks} --succeeds {tail}` | `complete → round-open` open --succeeds（新组全范围确认）（return-right） | main |
 | 12 | `converged`（已收敛） | `_is_converged_unexported`：已收敛、导出门槛通过且尚未导出 | `export --apply` | `export` | `converged → exported` export --apply（链上 FAIL 轮都有分诊记录）（direct） | main |
 | 13 | `exported`（已导出） | `_is_exported`：审阅证据已导出 | `null` | — | — | main |
 <!-- END:REVIEW_WORKFLOW_STATE_TABLE -->
@@ -61,7 +62,7 @@
 - `initial` / 新组：建议 `--track "Track A" --track "Track C"`；上一 initial 含 Safety 时建议里带上，并在 alternatives 给出去掉 Safety 的版本；未含时 alternatives 给出加 Safety 的版本。
 - `finding-closure`：`--track Closure`（单个 reviewer）。
 - `plan`：建议 `--track "Track C"`。
-- `terminal-final`：建议 A/C；Safety 与可选的 Architecture 轨一律放在 alternatives（目前出现在终审轮 FAIL 后的同 phase 重跑），由主控按本次 diff 判断；复用沿用 main 的报告头与 trail 方式，不新增参数。
+- `terminal-final`：建议 A/C；Safety、可选的 Track B（architecture checkpoint）及两者一起放在 alternatives（终审 ledger 的全范围轮，以及终审轮 FAIL 后的同 phase 重跑），由主控按本次 diff 判断；复用沿用 main 的报告头与 trail 方式，不新增参数。
 `open` 不带 `--track` 时直接采用建议值（与 next 一致）。
 
 ## 5. 导出

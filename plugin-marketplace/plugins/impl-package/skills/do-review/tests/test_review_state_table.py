@@ -216,12 +216,12 @@ class StateTableRowTests(unittest.TestCase):
         decision = self.decide([round_row("g1", 1, phase="terminal-final", verdict="FAIL")])
         reruns = [tracks(command) for command in decision["alternatives"] if " open " in command]
         base = ["Track A", "Track C"]
-        self.assertEqual(reruns, [base, base + ["Safety"], base + ["Architecture"],
-                                  base + ["Safety", "Architecture"]])
+        self.assertEqual(reruns, [base, base + ["Safety"], base + ["Track B"],
+                                  base + ["Safety", "Track B"]])
         for phase in ("initial", "plan"):
             decision = self.decide([round_row("g1", 1, phase=phase, verdict="FAIL")])
             self.assertEqual(sum(" open " in command for command in decision["alternatives"]), 1, phase)
-            self.assertNotIn("Architecture", json.dumps(decision))
+            self.assertNotIn("Track B", json.dumps(decision))
 
     def test_row_12_converged_exports_and_row_13_stops(self) -> None:
         rows = [round_row("g1", 1), round_row("g2", 2, succeeds="g1")]
@@ -364,7 +364,7 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
             raise AssertionError(result.stderr or result.stdout)
         return result.stdout.strip()
 
-    def package(self) -> tuple[Path, Path, str]:
+    def package(self, *create_flags: str) -> tuple[Path, Path, str]:
         self.repo = self.root / "repo"
         self.package_dir = self.repo / "docs" / "20261129-review-demo"
         (self.package_dir / "tickets").mkdir(parents=True)
@@ -394,7 +394,8 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         head = self._git("rev-parse", "HEAD")
         created = subprocess.run(
             [sys.executable, str(LEDGER), "create", "--package", str(self.package_dir), "--ticket", "TKT-01",
-             "--base", base, "--head", head, "--source", rel + "/spec.md", "--timestamp", "2611291200"],
+             "--base", base, "--head", head, "--source", rel + "/spec.md", "--timestamp", "2611291200",
+             *create_flags],
             cwd=self.repo, capture_output=True, text=True, encoding="utf-8", check=False,
         )
         if created.returncode:
@@ -408,8 +409,8 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.PATHS = {}
 
-    def driver(self, verdicts: list[str], findings: list[str | None], path: str) -> Driver:
-        _package, ledger, head = self.package()
+    def driver(self, verdicts: list[str], findings: list[str | None], path: str, *create_flags: str) -> Driver:
+        _package, ledger, head = self.package(*create_flags)
         self.package_dir, self.ledger, self.head = _package, ledger, head
         return Driver(self.module, self.repo, self.package_dir, ledger, head, verdicts, findings, path)
 
@@ -567,6 +568,21 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         self.record_path(driver)
         self.assertLessEqual(steps, 40)
         self.assertTrue(any("triage done" in row["command"] for row in driver.steps))
+        self.assert_satisfies()
+
+    def test_scenario_9_terminal_ledger_stays_terminal_final(self) -> None:
+        driver = self.driver(["PASS", "PASS", "PASS", "PASS"], [None, None, None, None], "scenario-9", "--terminal")
+        offered = [shlex.split(command) for command in driver.decision()["alternatives"]]
+        self.assertEqual(sum("Track B" in parts for parts in offered), 2)
+        driver.run_until_done()
+        self.record_path(driver)
+        self.assertEqual(driver.decision()["state"], "exported")
+        state = json.loads(driver.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
+        self.assertEqual([(row["group"], row["phase"], row.get("succeeds"), list(row["tracks"]))
+                          for row in state["rounds"]],
+                         [("g1", "terminal-final", None, ["Track A", "Track C"]),
+                          ("g2", "terminal-final", "g1", ["Track A", "Track C"])])
+        self.assertEqual([row["choice"] for row in driver.recorded()], ["next"] * 3)
         self.assert_satisfies()
 
     def test_z_situation_edges_are_all_exercised(self) -> None:

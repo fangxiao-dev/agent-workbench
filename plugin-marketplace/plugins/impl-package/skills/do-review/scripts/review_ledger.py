@@ -131,6 +131,10 @@ def ledger_tickets(path: Path) -> list[str]:
     return [ticket.strip() for ticket in value.split(",") if ticket.strip()]
 
 
+def is_terminal_ledger(path: Path) -> bool:
+    return path.is_file() and ledger_header_value(path, "Terminal") == "true"
+
+
 def slugify(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
     if not slug:
@@ -298,12 +302,13 @@ def create(args: argparse.Namespace) -> int:
     path = validate_ledger_path(str(path), package)
     ledger_ref = review_home_ref(path)
     tickets = ", ".join(args.ticket or [])
+    terminal_line = "- Terminal: `true`\n" if args.terminal else ""
     contract_sources = json.dumps(review_run["contract_sources"], ensure_ascii=False, indent=2)
     content = f"""# do-review canonical ledger
 
 - Ledger path: `{ledger_ref}`
 {package_line}- Tickets: `{tickets}`
-- Review slug: `{slug}`
+{terminal_line}- Review slug: `{slug}`
 - Created at (local): `{datetime.now().astimezone().isoformat(timespec='seconds')}`
 - Resolved base SHA: `{review_run['resolved_base_sha']}`
 - Resolved head SHA: `{resolved_head}`
@@ -352,15 +357,16 @@ def create(args: argparse.Namespace) -> int:
             path.unlink(missing_ok=True)
         raise
     output = {"ledgerPath": str(path), "ledgerRef": ledger_ref, **review_run,
-              "state": "no-group", "next": _first_open_command(path), "alternatives": []}
+              "state": "no-group", "next": _first_open_command(path, args.terminal), "alternatives": []}
     print(json.dumps(output, ensure_ascii=False, indent=2, sort_keys=True))
     return 0
 
 
-def _first_open_command(ledger: Path) -> str:
+def _first_open_command(ledger: Path, terminal: bool) -> str:
     return " ".join([f'"{Path(sys.executable).as_posix()}"',
                      f'"{Path(__file__).with_name("review_rounds.py").as_posix()}"',
                      "open", "--ledger", f'"{ledger.as_posix()}"',
+                     *(["--phase", "terminal-final"] if terminal else []),
                      '--track', '"Track A"', '--track', '"Track C"'])
 
 
@@ -369,6 +375,8 @@ def write(args: argparse.Namespace) -> int:
     content = sys.stdin.read()
     if not content.strip():
         raise ValueError("refusing to write an empty ledger")
+    if is_terminal_ledger(path) and not re.search(r"(?m)^- Terminal: `true`[ \t]*$", content):
+        raise ValueError("refusing to drop the `- Terminal: `true`` header line of a terminal ledger")
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(content.rstrip() + "\n", encoding="utf-8", newline="\n")
     os.replace(temporary, path)
@@ -401,6 +409,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Contract source at resolved head, absolute or repository-relative; repeat as needed.",
     )
+    create_parser.add_argument("--terminal", action="store_true",
+                               help="terminal review ledger: full-scope rounds default to terminal-final")
     create_parser.add_argument("--mode", help="defaults to Loop")
     create_parser.add_argument("--round-cap", help="defaults to 5")
     create_parser.add_argument("--timestamp", help="YYMMDDHHMM; intended for deterministic tests")

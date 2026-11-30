@@ -8,7 +8,7 @@ import re
 from itertools import combinations
 from pathlib import Path
 
-from review_ledger import resolve_review_home_ref
+from review_ledger import is_terminal_ledger, resolve_review_home_ref
 from review_rules import (
     CODE_ROUND_CAP,
     FINDING_STATES,
@@ -310,18 +310,23 @@ def finding_conclusion(finding: dict, round_: dict, facts: dict) -> str | None:
     return (facts.get(round_key(round_), {}).get("conclusions") or {}).get(finding["id"])
 
 
+def full_scope_phase(ledger: Path) -> str:
+    """The phase of a full-scope round on this ledger (first round, fresh group, cap successor)."""
+    return "terminal-final" if is_terminal_ledger(ledger) else "initial"
+
+
 def default_phase(ledger: Path, group: str) -> str:
     try:
         status = group_status(ledger, group)
     except ValueError:
-        return "initial"
+        return full_scope_phase(ledger)
     if any(f["source"] == "plan-gap" and f["status"] == "fixed" for _, _, f in group_findings(ledger, group)):
         return "plan"
     if status["state"] == "plan-open" and status["codeRounds"] == 0:
         return "plan"
     if any(f["status"] == "fixed" for _, _, f in group_findings(ledger, group)):
         return "finding-closure"
-    return "initial"
+    return full_scope_phase(ledger)
 
 
 def group_status_data(rounds: list[dict], findings: list[dict], group: str) -> dict:

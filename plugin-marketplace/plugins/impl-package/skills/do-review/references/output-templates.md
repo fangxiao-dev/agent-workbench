@@ -22,7 +22,7 @@ Impl-Package 的 leaf report 存在 parent 指定的包外审阅目录（ledger 
 verdict: PASS | FAIL | UNCERTAIN
 reviewed-head: <实际审阅 SHA>
 review-run: <本次 ReviewRun ID>
-review-track: <track label: Track A/C/D, Architecture, a custom reviewer, or the closure reviewer>
+review-track: <track label: Track A/B/C/D, a custom reviewer, or the closure reviewer>
 ```
 
 After those four lines the report artifact repeats the compact index under `## Findings`; `record --report` reads it and `triage add --candidate N` uses its order:
@@ -43,7 +43,7 @@ Use `## Findings` with `findings: none` when no candidate exists. A `finding-clo
 
 ## Terminal coverage record
 
-terminal-final 的 canonical ledger 更新且所需结果已返回后，parent 用 `trail append` 落盘下列 `review.terminal_summary` fact。它复用已有 trail，不创建第二份 ledger。新审阅的 artifact 和 reuseEvidence 写成 `review-home:<相对审阅根的路径>`（旧包内相对路径继续有效）；Gate 对 `review-home:` 只做语法校验（相对、无 `..`），不要求文件存在。report 前四行必须含上面的真实 verdict/head/run/track，各 track 使用独占 artifact。A/C required；Safety 适用时追加 Track D；旧 trail 中的 Track B 结果仍可读，不再必需。A 在最终 HEAD 重审，C/Safety 可在同一 ReviewRun 内复用旧 PASS，parent 在 reuseEvidence 中记录旧/新 SHA、该轨输入的 delta 与不受影响的依据。所有 results（含复用）报告前四行的 `review-run` 都必须等于 summary 的 `reviewRunId`，所以复用的 C/Safety PASS 必须来自同一个 ReviewRun：修复后不要为最终 HEAD 新建 ledger/ReviewRun，把最终轮作为原 ReviewRun 的下一轮记录。`trail append` 报 `progress projection mismatch` 时先跑 `package refresh-progress` 再重试。
+terminal-final 的 canonical ledger 更新且所需结果已返回后，parent 用 `trail append` 落盘下列 `review.terminal_summary` fact。它复用已有 trail，不创建第二份 ledger。新审阅的 artifact 和 reuseEvidence 写成 `review-home:<相对审阅根的路径>`（旧包内相对路径继续有效）；Gate 对 `review-home:` 只做语法校验（相对、无 `..`），不要求文件存在。report 前四行必须含上面的真实 verdict/head/run/track，各 track 使用独占 artifact。A/C required；Safety 适用时追加 Track D；Track B 为可选 architecture checkpoint；旧 trail 的 Track B 结果仍可读。A 在最终 HEAD 重审，C/Safety 可在同一 ReviewRun 内复用旧 PASS，parent 在 reuseEvidence 中记录旧/新 SHA、该轨输入的 delta 与不受影响的依据。所有 results（含复用）报告前四行的 `review-run` 都必须等于 summary 的 `reviewRunId`，所以复用的 C/Safety PASS 必须来自同一个 ReviewRun：修复后不要为最终 HEAD 新建 ledger/ReviewRun，把最终轮作为原 ReviewRun 的下一轮记录。`trail append` 报 `progress projection mismatch` 时先跑 `package refresh-progress` 再重试。
 
 ```json
 {
@@ -66,7 +66,7 @@ terminal-final 的 canonical ledger 更新且所需结果已返回后，parent �
 
 ## Canonical ledger and classification
 
-The parent owns one Markdown ledger for the whole ReviewRun. Impl-Package runs keep it in the package-external review directory derived from `IMPL_PACKAGE_REVIEW_HOME`; pass the returned `ledgerPath` (or its `review-home:` ref) to `write` and `show`. When rewriting the ledger, keep its `- Package:` and `- Tickets:` header lines; `record` and `export` read them. Leaf results are candidates, not accepted findings. After every round, wait for every required track, then deduplicate, verify, classify, and atomically rewrite that same ledger with verdicts, evidence, lifecycle transitions, and convergence. Never create a later-round ledger; a leaf result is not authoritative before this update.
+The parent owns one Markdown ledger for the whole ReviewRun. Impl-Package runs keep it in the package-external review directory derived from `IMPL_PACKAGE_REVIEW_HOME`; pass the returned `ledgerPath` (or its `review-home:` ref) to `write` and `show`. When rewriting the ledger, keep its `- Package:` and `- Tickets:` header lines (and `- Terminal:` on a terminal ledger); the review commands read them. Leaf results are candidates, not accepted findings. After every round, wait for every required track, then deduplicate, verify, classify, and atomically rewrite that same ledger with verdicts, evidence, lifecycle transitions, and convergence. Never create a later-round ledger; a leaf result is not authoritative before this update.
 
 Use source labels `Track A (review-code)`, `Track C (review-code-by-spec)`, additional selected labels, `fused`, and `main-session` as applicable. Deduplicate by broken invariant or observable failure, not path or reviewer; retain every contributor for a shared issue.
 

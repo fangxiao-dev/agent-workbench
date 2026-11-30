@@ -181,11 +181,11 @@ class ReviewRoundsTests(unittest.TestCase):
             self.add("g1", round_number=number)
         open_with_safety("capped")
 
-    def test_architecture_track_is_an_alternative_and_its_report_feeds_triage(self) -> None:
+    def test_track_b_is_an_alternative_and_its_report_feeds_triage(self) -> None:
         self.assertEqual(self.run_cli("open", "--phase", "terminal-final")[0], 0)
         self.record("Track A", "FAIL")
         self.record("Track C")
-        for extra in (["Architecture"], ["Safety", "Architecture"]):
+        for extra in (["Track B"], ["Safety", "Track B"]):
             with self.subTest(extra=extra):
                 path = self.ledger.with_suffix(".rounds.json")
                 before = path.read_text(encoding="utf-8")
@@ -195,15 +195,34 @@ class ReviewRoundsTests(unittest.TestCase):
                 self.assertEqual(self.decisions()[-1]["choice"], "alternative")
                 path.write_text(before, encoding="utf-8")
         self.run_cli("open", "--group", "g1", "--phase", "terminal-final",
-                     "--track", "Track A", "--track", "Track C", "--track", "Architecture")
+                     "--track", "Track A", "--track", "Track C", "--track", "Track B")
         self.record("Track A")
         self.record("Track C")
         code, recorded, err = self.record(
-            "Architecture", "FAIL", findings="- second-endpoint | api.py:10 | P1 | admin gets a second endpoint")
+            "Track B", "FAIL", findings="- second-endpoint | api.py:10 | P1 | admin gets a second endpoint")
         self.assertEqual((code, recorded["closed"]["overall"], recorded["state"]), (0, "FAIL", "needs-triage"), err)
         code, finding, err = self.run_cli("triage", "add", "--candidate", "1", "--severity", "P1")
         self.assertEqual((code, finding["track"], finding["summary"]),
-                         (0, "Architecture", "admin gets a second endpoint"), err)
+                         (0, "Track B", "admin gets a second endpoint"), err)
+
+    def test_terminal_ledger_defaults_and_alternatives(self) -> None:
+        text = self.ledger.read_text(encoding="utf-8")
+        self.ledger.write_text(text + "- Terminal: `true`\n", encoding="utf-8")
+        status = self.run_cli("status")[1]
+        self.assertIn("--phase terminal-final", status["next"])
+        code, _, err = self.run_cli("open", "--track", "Track A", "--track", "Track C", "--track", "Track B")
+        self.assertEqual((code, err), (0, ""))
+        row = self.decisions()[-1]
+        self.assertEqual((row["choice"], row["action"]["phase"]), ("alternative", "terminal-final"))
+        with self.assertRaisesRegex(ValueError, "Terminal"):
+            self._rewrite_without_header()
+
+    def _rewrite_without_header(self) -> None:
+        args = review_ledger.build_parser().parse_args(["write", "--ledger", str(self.ledger)])
+        header = "\n".join(line for line in self.ledger.read_text(encoding="utf-8").splitlines()
+                           if not line.startswith("- Terminal:"))
+        with mock.patch("sys.stdin", io.StringIO(header)):
+            args.handler(args)
 
     def test_rejected_command_adds_no_row(self) -> None:
         self.assertEqual(self.run_cli("open")[0], 0)

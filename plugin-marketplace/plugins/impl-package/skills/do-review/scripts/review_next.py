@@ -17,6 +17,7 @@ from review_state import (
     default_tracks,
     finding_conclusion,
     fresh_group,
+    full_scope_phase,
     group_status,
     group_status_data,
     later_closed_round,
@@ -88,6 +89,10 @@ def _decision_context(ledger: Path, rounds: list[dict], findings: list[dict], fa
            "tail": None, "status": None, "group_state": None, "open_round": None, "unhandled": [],
            "impl": [], "covered": [], "fixed": [], "open_gaps": [], "fixed_gaps": [],
            "open_findings": [], "export_blockers": None, "already_exported": False}
+    full_phase = full_scope_phase(ledger)
+    tracks, variants, _note = default_tracks(full_phase, rounds)
+    ctx.update(full_phase=full_phase, rerun_tracks=_track_args(tracks),
+               full_variants=[_track_args(extra) for extra in variants])
     if not rounds:
         return ctx
     tail = max((r.get("openSeq", 0), r["group"]) for r in rounds)[1]
@@ -194,13 +199,13 @@ def _template_command(ledger: Path, template: dict, ctx: dict) -> str | None:
         "phase": ctx.get("template_phase") or "<phase>",
         "candidate": ctx.get("template_candidate") or "<下一条>",
         "rerun_tracks": ctx.get("rerun_tracks") or '--track "Track A" --track "Track C"',
-        "other_tracks": ctx.get("other_tracks") or "",
+        "full_phase": ctx.get("full_phase"),
         "variant_tracks": ctx.get("variant_tracks") or "",
         "fresh_group": fresh_group(ctx["rounds"], ctx["tail"]) if ctx.get("tail") else "<new-group>",
     }
     parts = []
     for part in shlex.split(pattern):
-        if part in ("{rerun_tracks}", "{other_tracks}", "{variant_tracks}"):
+        if part in ("{rerun_tracks}", "{variant_tracks}"):
             parts.extend(shlex.split(values[part[1:-1]]))
             continue
         for key, value in values.items():
@@ -280,10 +285,6 @@ def _prepare(name: str | None, ctx: dict) -> None:
         ctx["template_finding"] = ctx["open_findings"][0]["id"]
     elif name == "fixed-finding":
         ctx["template_finding"] = ctx["fixed"][0]["id"]
-    elif name in ("fresh-group", "plan-pass"):
-        tracks, others, _note = default_tracks("initial", ctx["rounds"])
-        ctx.update(template_phase="initial", rerun_tracks=_track_args(tracks),
-                   other_tracks=_track_args(others[0]))
 
 
 def _reason(row: dict, ctx: dict) -> str:

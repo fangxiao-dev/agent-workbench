@@ -20,15 +20,15 @@ TRACK_DEFAULTS = {
     "finding-closure": ("Closure",),
 }
 # Tracks a phase may add on the parent's judgment; offered as alternatives, never in `next`.
-TRACK_OPTIONAL = {"terminal-final": ("Safety", "Architecture")}
+TRACK_OPTIONAL = {"terminal-final": ("Safety", "Track B")}
 
 STATE_TABLE = (
     {
         "row": 1, "name": "no-group", "label": "无组", "condition": "_no_group",
         "condition_text": "没有审阅轮次", "reason": "no review group yet", "prepare": None,
-        "next_template": ({"pattern": 'open --phase initial --track "Track A" --track "Track C"'},),
+        "next_template": ({"pattern": "open --phase {full_phase} {rerun_tracks}"},),
         "alternatives_template": (
-            {"pattern": 'open --phase initial --track "Track A" --track "Track C" --track Safety'},
+            {"pattern": "open --phase {full_phase} {variant_tracks}", "each": "full_variants"},
             {"pattern": 'open --phase plan --track "Track C"'},
         ),
         "edges": (
@@ -84,7 +84,7 @@ STATE_TABLE = (
             {"pattern": "open --group {tail} --phase {phase} {rerun_tracks}",
              "when": "_normal_triage", "when_text": "非导出链阻塞且证据不足时同 phase 重跑"},
             {"pattern": "open --group {tail} --phase {phase} {variant_tracks}", "each": "track_variants",
-             "when": "_normal_triage", "when_text": "同上且该阶段声明了可选附加轨（终审：Safety / Architecture 的各种组合）"},
+             "when": "_normal_triage", "when_text": "同上且该阶段声明了可选附加轨（终审：Safety / Track B 的各种组合）"},
         ),
         "edges": (
             {"target": "fixing", "label": "triage add（impl-drift）", "main": True},
@@ -139,10 +139,11 @@ STATE_TABLE = (
     {
         "row": 7, "name": "capped", "label": "封顶", "condition": "_is_capped",
         "condition_text": "code-closed 且代码轮达到 5 轮、仍未完成", "reason": "code round cap reached",
-        "prepare": "fresh-group",
-        "next_template": ({"pattern": "open --group {fresh_group} --phase initial {rerun_tracks} --succeeds {tail}"},),
+        "prepare": None,
+        "next_template": ({"pattern": "open --group {fresh_group} --phase {full_phase} {rerun_tracks} --succeeds {tail}"},),
         "alternatives_template": (
-            {"pattern": "open --group {fresh_group} --phase initial {other_tracks} --succeeds {tail}"},
+            {"pattern": "open --group {fresh_group} --phase {full_phase} {variant_tracks} --succeeds {tail}",
+             "each": "full_variants"},
         ),
         "edges": ({"target": "round-open", "label": "open --succeeds（新组，未决 finding 迁入）",
                    "channel": "return-right", "target_phases": ("initial",), "badge": "封顶接替"},),
@@ -176,19 +177,20 @@ STATE_TABLE = (
     },
     {
         "row": 10, "name": "plan-pass", "label": "方案通过", "condition": "_plan_passed",
-        "condition_text": "plan 已通过且尚无代码轮", "reason": "the plan passed; review the code", "prepare": "plan-pass",
-        "next_template": ({"pattern": "open --phase initial {rerun_tracks}"},),
-        "alternatives_template": ({"pattern": "open --phase initial {other_tracks}"},),
+        "condition_text": "plan 已通过且尚无代码轮", "reason": "the plan passed; review the code", "prepare": None,
+        "next_template": ({"pattern": "open --phase {full_phase} {rerun_tracks}"},),
+        "alternatives_template": ({"pattern": "open --phase {full_phase} {variant_tracks}", "each": "full_variants"},),
         "edges": ({"target": "round-open", "label": "open（initial）", "channel": "cross",
                    "target_phases": ("initial",)},),
         "column": "plan", "board_status": "方案已通过", "nodes": (), "detail": None,
     },
     {
         "row": 11, "name": "complete", "label": "组完成", "condition": "_is_not_converged",
-        "condition_text": "组已完成，或前述优先局面均不成立且尚未收敛", "reason": "complete", "prepare": "fresh-group",
-        "next_template": ({"pattern": "open --group {fresh_group} --phase initial {rerun_tracks} --succeeds {tail}"},),
+        "condition_text": "组已完成，或前述优先局面均不成立且尚未收敛", "reason": "complete", "prepare": None,
+        "next_template": ({"pattern": "open --group {fresh_group} --phase {full_phase} {rerun_tracks} --succeeds {tail}"},),
         "alternatives_template": (
-            {"pattern": "open --group {fresh_group} --phase initial {other_tracks} --succeeds {tail}"},
+            {"pattern": "open --group {fresh_group} --phase {full_phase} {variant_tracks} --succeeds {tail}",
+             "each": "full_variants"},
         ),
         "edges": ({"target": "round-open", "label": "open --succeeds（新组全范围确认）", "channel": "return-right",
                    "main": True, "target_phases": ("initial",), "main_target_phases": ("initial",),
