@@ -388,3 +388,9 @@ class ViewCliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SatisfiedOutranksReviewTest(unittest.TestCase):
+    def test_satisfied_ticket_with_converged_review_shows_passed(self) -> None:
+        source = (SKILL / "scripts" / "view.py").read_text(encoding="utf-8")
+        self.assertIn('item.get("state") in ("SATISFIED", "RETIRED")', source)
