@@ -81,7 +81,7 @@ stdout 不变（仍是 `state/next/alternatives`）。唯一的新输出是上�
 
 ## 8. 看板
 
-抽屉的审阅部分在“下一步”下方显示该票 ledger 最近 5 条判断：局面、实际动作、选择、理由；偏离时一并显示当时建议的 `next`。`deviation` 标红，`alternative` 标黄。卡片不变。
+抽屉的历史部分按审阅组显示该票 ledger 的判断：实际动作的人话摘要与选择、理由（连续的同类照建议合并成一行）；偏离时一并显示当时建议的 `next`。`deviation` 标红，`alternative` 标黄。卡片不变。
 
 ## 9. 不做
 
