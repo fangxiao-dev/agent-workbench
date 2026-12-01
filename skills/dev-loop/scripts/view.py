@@ -756,6 +756,8 @@ def build_board(status: dict) -> dict:
             review = {**review, "node": _graph_node(review.get("state"), own)}
         # Ticket terminal states outrank the review situation (e.g. converged ledger but already SATISFIED).
         capsule = None if item.get("state") in ("SATISFIED", "RETIRED") else _situation_status((review or {}).get("state"))
+        if capsule == "未开始":  # plan-pass/no-group say nothing about development; let dispatch facts decide
+            capsule = ticket_status(item.get("state"), in_flight, False, False, returned)
         if capsule is None:
             capsule = ticket_status(item.get("state"), in_flight, current["open"], current["unresolved"],
                                     returned or bool(own))
