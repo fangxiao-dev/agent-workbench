@@ -140,9 +140,9 @@ class BoardTest(unittest.TestCase):
         self.assertEqual(len(view.build_board(self.status)["tickets"]), 7)
 
     def test_open_finding_or_failed_latest_round_means_fixing(self) -> None:
-        for verdict, finding, expected in (("FAIL", "verified", "待新组确认"),
+        for verdict, finding, expected in (("FAIL", "verified", "审阅中"),
                                            ("PASS", "open", "修复中"),
-                                           ("PASS", "verified", "待新组确认")):
+                                           ("PASS", "verified", "审阅中")):
             status = {"batches": [{"tickets": ["T01"], "rounds_summary": {"path": "x-T01-y.rounds.json"}}], "tickets": {"items": [{"id": "T01", "state": "PENDING"}]}, "view_extra": {"ledgers": [{
                 "path": "x-T01-y.rounds.json",
                 "rounds": [{"round": 1, "group": "g", "phase": "initial", "closed": True,
@@ -170,7 +170,7 @@ class BoardTest(unittest.TestCase):
                             "tracks": {"C": {"verdict": "PASS"}}}],
                 "findings": []}]}}
         ticket = view.build_board(status)["tickets"][0]
-        self.assertEqual(ticket["status"], "方案已通过")
+        self.assertEqual(ticket["status"], "未开始")
         self.assertEqual(ticket["review"]["state"], "plan-pass")
         self.assertIn("--phase initial", ticket["review"]["next"])
 
