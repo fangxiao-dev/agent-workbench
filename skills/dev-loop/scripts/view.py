@@ -7,6 +7,7 @@ import html
 import json
 import os
 import re
+import shlex
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -15,6 +16,13 @@ from . import engine, facts
 
 FINDING_FIELDS = ("id", "round", "severity", "status", "summary", "class", "track")
 SUMMARY_ORDER = ("审阅中", "修复中", "方案已通过", "待新组确认", "开发中", "阻塞")
+# Display names shared with the page (embedded as `names`).
+TRACK_NAMES = {"A": "代码", "C": "合同", "S": "安全", "Safety": "安全", "Closure": "复核"}
+PHASE_NAMES = {"plan": "方案审阅", "initial": "初审", "finding-closure": "复审", "terminal-final": "终审"}
+FINDING_NAMES = {"open": "待修", "fixed": "已修待核", "verified": "已核实", "downgraded": "已降级"}
+VERDICT_WORDS = {"PASS": "通过", "FAIL": "未过", "UNCERTAIN": "存疑", "INCOMPLETE": "不完整"}
+# Consecutive follow-the-suggestion decisions of these commands collapse into one history line.
+MERGEABLE = ("triage add", "triage fixed", "triage verify", "triage reopen", "triage downgrade")
 # Board capsules and graph metadata are declared in review_rules.STATE_TABLE.
 @lru_cache(maxsize=1)
 def _review_workflow_data() -> dict:
@@ -243,12 +251,183 @@ def _groups(status: dict) -> list[dict]:
     return sorted(groups.values(), key=lambda g: g["order"])
 
 
-def _recent_decisions(status: dict, groups: list[dict]) -> list[dict]:
-    """The last 5 recorded decisions of the ledgers behind these groups, oldest first."""
-    keys = {group["order"][1] for group in groups}
-    rows = [row for ledger in (status.get("view_extra") or {}).get("ledgers") or []
-            if _key(ledger["path"]) in keys for row in ledger.get("decisions") or []]
-    return sorted(rows, key=lambda row: str(row.get("at") or ""))[-5:]
+def _track_name(track) -> str:
+    short = re.sub(r"^Track\s+", "", str(track), flags=re.IGNORECASE)
+    return TRACK_NAMES.get(short, short)
+
+
+def _id_range(ids: list[str]) -> str:
+    """F2、F3、F4、F5 reads as F2–F5; gaps stay listed."""
+    runs: list[list[tuple]] = []
+    for value in sorted(set(ids), key=_natural):
+        match = re.fullmatch(r"(\D*)(\d+)", value)
+        key = (match[1], int(match[2]), value) if match else (value, None, value)
+        last = runs[-1][-1] if runs else None
+        if last and match and last[0] == key[0] and last[1] is not None and last[1] + 1 == key[1]:
+            runs[-1].append(key)
+        else:
+            runs.append([key])
+    return "、".join(f"{run[0][2]}–{run[-1][2]}" if len(run) > 2 else "、".join(k[2] for k in run) for run in runs)
+
+
+def _action_label(actions: list[dict]) -> str:
+    """One plain line for one review action, or for a run of the same command."""
+    action = actions[0]
+    command = str(action.get("command") or "")
+    ids = _id_range([str(a["id"]) for a in actions if a.get("id")]) or "问题"
+    if command == "open":
+        phase = action.get("phase")
+        label = (f"开新组 {action.get('group') or ''} 确认" if action.get("succeeds")
+                 else f"开始{PHASE_NAMES.get(phase, '审阅')}")
+        tracks = "、".join(map(_track_name, action.get("tracks") or []))
+        return f"{label}（{tracks}）" if tracks and phase != "finding-closure" else label
+    if command == "triage add":
+        if len(actions) > 1:
+            return f"登记 {len(actions)} 个问题"
+        return f"登记问题（候选 {action['candidate']}）" if action.get("candidate") else "登记问题"
+    if command == "triage done":
+        return f"判定第 {action.get('round') or '?'} 轮候选不成立"
+    if command == "triage fixed":
+        return f"{ids} 登记修复" + ("并自检" if action.get("self-verified") else "")
+    if command == "triage verify":
+        return f"核实 {ids} 通过"
+    if command == "triage reopen":
+        return f"重新打开 {ids}"
+    if command == "triage downgrade":
+        return f"降级 {ids}"
+    if command == "export":
+        return "导出审阅证据" if action.get("apply") else "预览导出"
+    return "登记审阅报告" if command == "record" else command or "未知动作"
+
+
+def _parse_command(line: str) -> dict:
+    """A rendered review_rounds.py line in the shape the ledger records decisions in."""
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        return {"command": line}
+    start = next((i + 1 for i, word in enumerate(words) if word.endswith("review_rounds.py")), 0)
+    words = words[start:]
+    if not words:
+        return {"command": line}
+    command, rest = words[0], words[1:]
+    if command == "triage" and rest:
+        command, rest = f"triage {rest[0]}", rest[1:]
+    action: dict = {"command": command}
+    for index, flag in enumerate(rest):
+        if not flag.startswith("--"):
+            continue
+        value = rest[index + 1] if index + 1 < len(rest) and not rest[index + 1].startswith("--") else True
+        if isinstance(value, str) and value.startswith("<"):
+            continue  # a placeholder the parent still has to fill in
+        if flag == "--track":
+            action.setdefault("tracks", []).append(value)
+        else:
+            action[flag[2:]] = value
+    return action
+
+
+def _offer(line: str) -> dict:
+    return {"label": _action_label([_parse_command(line)]), "command": line}
+
+
+def _progress(groups: list[dict], review: dict | None, capsule: str, fallback: str) -> tuple[str, dict]:
+    """(headline after the status capsule, what the Ticket is waiting for right now)."""
+    if not review:
+        return "", {"text": fallback, "next": None, "alternatives": []}
+    group = groups[-1]
+    state = review.get("state")
+    phase = PHASE_NAMES.get(group["rounds"][-1].get("phase"), "审阅")
+    label = next((row["label"] for row in _review_workflow_data()["situations"] if row["name"] == state),
+                 str(state))
+    count = {status: sum(f.get("status") == status for f in group["findings"]) for status in ("open", "fixed")}
+    missing = review.get("missing") or []
+    if state == "round-open":
+        number = {1: "一", 2: "两", 3: "三", 4: "四"}.get(len(missing), str(len(missing)))
+        text = f"{phase}已开，还差{'、'.join(map(_track_name, missing))}{number}轨回报"
+        headline = f"{group['id']} {phase}，等待 {len(missing)} 轨回报"
+    else:
+        text = {
+            "no-group": "还没开始审阅",
+            "needs-triage": "有审阅结果没通过，等主控分诊",
+            "needs-verify": "复审已回，等主控核实修复",
+            "plan-fixing": f"方案有 {count['open']} 个问题，等修订",
+            "plan-recheck": "方案等待重新审阅",
+            "capped": "代码轮已到上限仍未完成，等开新组接替",
+            "fixing": f"还有 {count['open']} 个问题待修",
+            "needs-closure": f"{count['fixed']} 个修复已登记，等开复审",
+            "plan-pass": "方案已通过，等开代码审阅",
+            "complete": "本组尚未收敛，等开新组确认",
+            "converged": "审阅已收敛，等导出审阅证据",
+            "exported": "审阅已完成，证据已导出",
+        }.get(state, label)
+        headline = f"{group['id']} {phase}" + ("" if label == capsule else f"，{label}")
+    return headline, {"text": text, "next": _offer(review["next"]) if review.get("next") else None,
+                      "alternatives": [_offer(line) for line in review.get("alternatives") or []]}
+
+
+def _timeline(rows: list[dict]) -> list[dict]:
+    """Recorded decisions oldest first, with consecutive quiet runs of one command merged."""
+    runs: list[dict] = []
+    for row in rows:
+        action = row.get("action") if isinstance(row.get("action"), dict) else {}
+        kind = (action.get("command"), bool(action.get("self-verified")))
+        quiet = row.get("choice") == "next" and not row.get("reason") and kind[0] in MERGEABLE
+        if quiet and runs and runs[-1]["quiet"] and runs[-1]["kind"] == kind:
+            runs[-1]["actions"].append(action)
+            runs[-1]["at"] = row.get("at")
+            continue
+        offered = row.get("offeredNext")
+        runs.append({"kind": kind, "quiet": quiet, "actions": [action], "at": row.get("at"),
+                     "choice": row.get("choice"), "reason": row.get("reason"),
+                     "offered": {"label": _action_label([offered]), "action": offered}
+                     if row.get("choice") == "deviation" and isinstance(offered, dict) else None})
+    return [{"label": _action_label(run["actions"]),
+             **{key: run[key] for key in ("actions", "at", "choice", "reason", "offered")}} for run in runs]
+
+
+def _round_line(row: dict) -> dict:
+    """History line for a group with no recorded decisions."""
+    verdicts = "、".join(
+        _track_name(t["track"]) + (VERDICT_WORDS.get(t["verdict"], t["verdict"]) if t["verdict"]
+                                   else "未返回" if row["closed"] else "等待回报")
+        for t in row["tracks"])
+    return {"label": f"第 {row['n']} 轮{PHASE_NAMES.get(row['phase'], row['phase'] or '')} · {verdicts}",
+            "actions": [], "at": None, "choice": None, "reason": None, "offered": None}
+
+
+def _group_summary(group: dict) -> str:
+    findings = group["findings"]
+    total = len(findings)
+    count = {status: sum(f.get("status") == status for f in findings) for status in FINDING_NAMES}
+    if not group.get("known_findings", True):
+        result = "问题明细未读取"
+    elif not total:
+        result = "无问题"
+    elif count["verified"] == total:
+        result = f"{total} 个问题全部核实"
+    else:
+        result = f"{total} 个问题：" + "、".join(
+            f"{number} {FINDING_NAMES[status]}" for status, number in count.items() if number)
+    running = " · 进行中" if any(not row["closed"] for row in group["rounds"]) else ""
+    return f"{len(group['rounds'])} 轮 · {result}{running}"
+
+
+def _history(status: dict, groups: list[dict]) -> list[dict]:
+    """Newest group first, each with a one-line summary and a newest-first timeline."""
+    decisions = {_key(ledger["path"]): ledger.get("decisions") or []
+                 for ledger in (status.get("view_extra") or {}).get("ledgers") or []}
+    result = []
+    for group in groups:
+        rows = [row for row in decisions.get(group["order"][1], [])
+                # `open --succeeds` is recorded under the old group but belongs to the one it opens.
+                if ((row.get("action") if isinstance(row.get("action"), dict) else {}).get("group")
+                    or row.get("group")) == group["id"]]
+        entries = (_timeline(sorted(rows, key=lambda row: str(row.get("at") or "")))
+                   or [_round_line(row) for row in group["rounds"]])
+        result.append({"id": group["id"], "current": group is groups[-1], "summary": _group_summary(group),
+                       "entries": entries[::-1]})
+    return result[::-1]
 
 
 def _group_complete(group: dict) -> bool:
@@ -583,12 +762,19 @@ def build_board(status: dict) -> dict:
         if not own:
             note = ("实施代理在途" if "implement" in in_flight else
                     "实施已返回，尚无正式审阅" if returned else "无正式审阅")
+        if item.get("state") in ("SATISFIED", "RETIRED"):
+            waiting = f"{capsule}，没有待办"
+        elif "fix" in in_flight:
+            waiting = "修复代理在途"
+        else:
+            waiting = note or ("审阅轮次进行中" if current["open"] else "没有可推断的下一步")
+        headline, progress = _progress(own, review, capsule, waiting)
         bounced = [{**f, "group": g["id"]} for g in final_groups for f in g["findings"]
                    if ticket in f["tickets"] and f["status"] != "downgraded"]
         tickets.append({
             "id": ticket, "title": (extra.get("titles") or {}).get(ticket, ""), "state": item.get("state"),
             "status": capsule, "note": note, "bounced": bounced, "groups": own, "review": review,
-            "decisions": _recent_decisions(status, own),
+            "headline": headline, "progress": progress, "history": _history(status, own),
             "deps": [d for d in item.get("edges") or [] if d.get("on") in ids],
             **{k: current[k] for k in ("tracks", "openFindings", "groupNo", "round")}})
     _layout(tickets)
@@ -632,6 +818,7 @@ def build_board(status: dict) -> dict:
         "tickets": tickets, "final": final, "journeys": journeys, "journeyStatus": journey_status,
         "gate": {"status": gate.get("status") or "pending", "reason": gate.get("reason") or ""},
         "workflow": _workflow(),
+        "names": {"track": TRACK_NAMES, "phase": PHASE_NAMES, "finding": FINDING_NAMES},
         "currentSituation": next((t["review"]["node"] for t in reversed(tickets) if t.get("review")), None),
     }
 

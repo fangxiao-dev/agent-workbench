@@ -78,19 +78,54 @@ class BoardTest(unittest.TestCase):
         self.assertEqual([c["kind"] for c in runs["r3-R3"]["cells"]], ["pass"] * 5)
         self.assertEqual((runs["r1"]["type"], runs["r2-R1"]["type"]), ("未登记", "R1"))
 
-    def test_drawer_gets_the_ledger_decisions_and_marks_deviation(self) -> None:
-        ledger = next(row for row in self.status["view_extra"]["ledgers"] if row["path"].endswith("t03.rounds.json"))
-        deviation, alternative = ledger["decisions"]
-        ledger["decisions"] = [{**alternative, "at": f"2026-11-29T00:00:0{n}Z"} for n in range(5)] + [deviation, alternative]
+    def test_history_folds_old_groups_and_merges_quiet_decisions(self) -> None:
+        tickets = {row["id"]: row for row in view.build_board(self.status)["tickets"]}
+        current, old = tickets["T02"]["history"]
+        self.assertEqual((current["id"], current["current"], old["id"], old["current"]), ("g8", True, "g6", False))
+        self.assertEqual(old["summary"], "3 轮 · 8 个问题全部核实")
+        # `open --succeeds` was recorded while g6 was current; it belongs to the group it opened.
+        self.assertEqual([e["label"] for e in current["entries"]], ["开新组 g8 确认（代码、合同）"])
+        self.assertEqual([e["label"] for e in old["entries"]],
+                         ["核实 F2–F5 通过", "重新打开 F2", "核实 F1 通过", "开始复审", "F1–F3 登记修复", "登记 3 个问题"])
+        self.assertEqual([a["id"] for a in old["entries"][0]["actions"]], ["F2", "F3", "F4", "F5"])
+        deviation = old["entries"][1]
+        self.assertEqual((deviation["choice"], deviation["offered"]["label"]), ("deviation", "核实 F2 通过"))
+        self.assertTrue(deviation["reason"])
+        self.assertEqual([e["choice"] for e in tickets["T03"]["history"][0]["entries"]],
+                         ["alternative", "deviation"])
+
+    def test_history_without_decisions_lists_the_rounds(self) -> None:
+        ticket = view.build_board(self.status)["tickets"][0]
+        self.assertEqual(ticket["history"][0]["entries"][0]["label"], "第 3 轮初审 · 代码通过、合同通过、安全通过")
+
+    def test_progress_says_what_each_ticket_waits_for(self) -> None:
+        tickets = {row["id"]: row for row in view.build_board(self.status)["tickets"]}
+        self.assertEqual(tickets["T02"]["headline"], "g8 初审，等待 1 轨回报")
+        self.assertEqual(tickets["T02"]["progress"]["text"], "初审已开，还差合同一轨回报")
+        self.assertEqual(tickets["T02"]["progress"]["next"]["label"], "登记审阅报告")
+        self.assertIn("review_rounds.py", tickets["T02"]["progress"]["next"]["command"])
+        self.assertEqual(tickets["T03"]["progress"]["next"]["label"], "F1 登记修复")
+        self.assertEqual([a["label"] for a in tickets["T03"]["progress"]["alternatives"]], ["降级 F1", "登记问题"])
+        self.assertEqual(tickets["T01"]["progress"]["text"], "已通过，没有待办")
+        self.assertEqual(tickets["T04"]["progress"]["text"], "修复代理在途")
+        ledger = next(row for row in self.status["view_extra"]["ledgers"] if row["path"].endswith("t02.rounds.json"))
+        ledger["rounds"][-1]["tracks"]["A"]["verdict"] = None
+        self.assertEqual(view.build_board(self.status)["tickets"][1]["progress"]["text"],
+                         "初审已开，还差代码、合同两轨回报")
+
+    def test_command_lines_read_as_plain_actions(self) -> None:
+        line = ('"C:/Program Files/py/python.exe" D:/x/review_rounds.py open --group "g9" --phase "initial" '
+                '--track "Track A" --track "Safety" --succeeds "g8" --ledger "D:/a b/t.md"')
+        self.assertEqual(view._offer(line)["label"], "开新组 g9 确认（代码、安全）")
+        self.assertNotIn("id", view._parse_command("py review_rounds.py triage verify --id <id>"))
+        self.assertEqual(view._id_range(["F10", "F2", "F3", "F5", "F9"]), "F2、F3、F5、F9、F10")
+        self.assertEqual(view._id_range(["F8", "F10", "F9"]), "F8–F10")
+
+    def test_drawer_layers_progress_then_history_then_collapsed_details(self) -> None:
         html = view.render_html(self.status)
-        tickets = {row["id"]: row for row in _embedded(html)["tickets"]}
-        shown = tickets["T03"]["decisions"]
-        self.assertEqual((len(shown), shown[-2]["choice"], shown[-1]["choice"]), (5, "deviation", "alternative"))
-        self.assertEqual((shown[-2]["action"]["tracks"], shown[-2]["offeredNext"]["command"]),
-                         (["Track A"], "triage fixed"))
-        self.assertEqual(tickets["T01"]["decisions"], [])
-        for fragment in ("deviation:['偏离','#ef4444']", "alternative:['备选','#f59e0b']",
-                         "当时建议：'+actionText(d.offeredNext)", "decisionList(t.decisions)"):
+        self.assertIn("progressCard(t),historyBlock(t),detailBlock(t)", html)
+        self.assertIn("h('details',{class:'more'}", html)
+        for fragment in ("deviation:['偏离','#ef4444']", "alternative:['备选'", "'当时建议：'+e.offered.label"):
             self.assertIn(fragment, html)
 
     def test_longest_path_layers_follow_every_dependency_kind(self) -> None:

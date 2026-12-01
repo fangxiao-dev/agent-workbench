@@ -108,7 +108,7 @@
 ## 9. 接入看板与主链图
 
 - **局面名**：`derive_next` 输出的 `state` 使用状态表局面名；main 的组状态名移到 `groupState` 字段保留。局面名称、条件和出边由生成区维护。
-- **看板**：每张票的卡片状态和抽屉“下一步”直接取该票 ledger 的 `derive_next`。局面到看板状态的对应值由状态表行上的 `board_status` 生成；无 ledger 时沿用现有开发状态推导。抽屉显示局面名、`next`、`alternatives`。
+- **看板**：每张票的卡片状态和抽屉“下一步”直接取该票 ledger 的 `derive_next`。局面到看板状态的对应值由状态表行上的 `board_status` 生成；无 ledger 时沿用现有开发状态推导。抽屉第一层显示 `next`、`alternatives` 的人话摘要，局面名与原始命令放在细节里。
 - **主链图**：状态图的 mermaid 从状态表生成，挂在主链 tickets 与 final-review 节点下作为子流程；`dev-loop diagram --check` 能发现图与表不一致。看板页加一个“审阅流程”入口展示该图，当前局面高亮。
 
 ## 10. 维护流程

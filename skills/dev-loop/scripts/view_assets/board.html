@@ -31,9 +31,9 @@ svg{display:block;margin:0 auto}
 .dim .card[data-id]:not(.hl),.dim .edge:not(.hl){opacity:.18}
 .edge{transition:opacity .15s}
 .edge.acc{opacity:0}.dim .edge.acc.hl{opacity:1}
-.drawer{position:fixed;inset:0 0 0 auto;width:min(440px,100%);background:#fff;transform:translateX(105%);transition:.25s cubic-bezier(.2,.8,.2,1);overflow:auto;padding:28px;z-index:9}
+.drawer{position:fixed;inset:0 0 0 auto;width:clamp(440px,40vw,600px);max-width:100%;overflow-wrap:anywhere;background:#fff;transform:translateX(105%);transition:.25s cubic-bezier(.2,.8,.2,1);overflow:auto;padding:28px;z-index:9}
 .drawer.on{transform:none;box-shadow:-20px 0 40px #0f172a1f}
-.drawer h2{margin:0;padding-right:64px;font-size:20px}.drawer h3{font-size:12px;letter-spacing:.08em;color:var(--mute);text-transform:uppercase;margin:24px 0 10px}
+.drawer h2{margin:0;padding-right:64px;font-size:20px;line-height:1.35}.drawer h3{font-size:12px;letter-spacing:.08em;color:var(--mute);text-transform:uppercase;margin:24px 0 10px}
 .close{position:absolute;right:20px;top:20px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:4px 10px;cursor:pointer}
 .tag{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;margin-right:4px}
 .round{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}
@@ -44,7 +44,25 @@ button.dep{cursor:pointer}
 .finding{display:flex;gap:6px;margin-top:4px;font-size:12px}.finding .s{flex:1;overflow-wrap:anywhere}.finding.closed{opacity:.6}
 .grid{display:grid;gap:3px;margin-top:4px}.grid div{min-height:22px;border-radius:4px;font-size:11px;text-align:center;line-height:22px;white-space:nowrap;overflow:hidden}
 .hint{color:var(--mute);font-size:12px}
-.decision{padding:2px 0 2px 10px;margin-bottom:10px}.decision code{display:block;font:12px ui-monospace,Consolas,monospace;overflow-wrap:anywhere;margin-top:4px}
+.badge{display:inline-block;margin-top:10px;border-radius:8px;padding:4px 10px;font-size:13px;font-weight:600}
+.drawer h3.lead{font-size:15px;letter-spacing:0;color:var(--ink);text-transform:none;margin:28px 0 8px}
+.now{margin-top:20px;border:1px solid var(--line);border-radius:14px;background:#f8fafc;padding:16px}
+.now h3.lead{margin:0 0 6px}.now p{margin:0;font-size:16px;font-weight:600}
+.dots{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;font-size:13px}
+.dots i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.step{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.step .chip{flex:none}
+.now details{margin-top:10px;font-size:13px}.now summary{cursor:pointer;color:var(--mute)}
+.link{border:0;background:none;padding:0;margin-top:12px;color:var(--mute);font-size:12px;text-decoration:underline;cursor:pointer}
+.group{border-top:1px solid var(--line);padding:10px 0}.group>summary{cursor:pointer}
+.timeline{margin:8px 0 0 4px}
+.entry{padding:5px 8px;border-radius:8px;font-size:13px}
+.entry summary{cursor:pointer}
+.entry.deviation{background:#fef2f2}.entry.alternative{background:#fffbeb}
+.entry time{float:right;margin-left:8px;color:var(--mute);font-size:11px}
+.why{margin-top:2px;color:#475569;font-size:12px}
+.raw{display:block;margin-top:6px;padding:6px 8px;border-radius:6px;background:#f1f5f9;font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap}
+.more{margin-top:28px;border-top:2px solid var(--line);padding-top:12px}.more>summary{cursor:pointer;font-weight:600;color:var(--mute)}
 .wf{width:min(1080px,96vw);max-height:94vh;border:1px solid var(--line);border-radius:18px;padding:20px 24px;color:var(--ink);box-shadow:0 24px 60px #0f172a33}
 .wf::backdrop{background:#0f172a59}
 .wf h2{margin:0;font-size:20px}.wf p{margin:2px 0 0}
@@ -58,11 +76,7 @@ button.dep{cursor:pointer}
 .wf-e .hit{fill:none;stroke:transparent;stroke-width:12}
 .wf-e.hl .line{stroke:#7c3aed;stroke-width:2;marker-end:url(#wmh)}
 .wf-e.on .line,.wf-e:hover .line,.wf-e:focus-visible .line{stroke:var(--ink);stroke-width:3;marker-end:url(#wmo)}
-.cmd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
-.cmd code{font-family:ui-monospace,Consolas,monospace;background:#f1f5f9;border-radius:8px;padding:5px 10px;font-size:12px;overflow-wrap:anywhere}
-.chip{font:12px ui-monospace,Consolas,monospace;color:var(--ink);border:1px solid var(--line);border-radius:999px;background:#fff;padding:3px 10px;cursor:pointer;max-width:100%;overflow-wrap:anywhere;text-align:left}
-.cmd code,.chip,.decision code,.decision>.hint{display:block;min-width:0;max-width:100%;white-space:pre-wrap;word-break:break-all}
-.chip{display:inline-block}
+.chip{display:inline-block;font:12px system-ui,"Microsoft YaHei",sans-serif;color:var(--ink);border:1px solid var(--line);border-radius:8px;background:#fff;padding:4px 10px;cursor:pointer;max-width:100%;text-align:left}
 .chip:hover{border-color:#94a3b8;background:#f8fafc}
 </style>
 </head>
@@ -92,10 +106,8 @@ const COL={'已通过':'#10b981','已走通':'#10b981','方案已通过':'#10b98
 const WF=Object.fromEntries(((B.workflow||{}).situations||[]).map(s=>[s.name,s.label]));
 const TINT={'#10b981':'#ecfdf5','#ef4444':'#fef2f2','#f59e0b':'#fffbeb','#3b82f6':'#eff6ff'};
 const VERDICT={PASS:'#10b981',FAIL:'#ef4444',UNCERTAIN:'#ef4444',INCOMPLETE:'#ef4444','进行中':'#f59e0b','未返回':'#94a3b8'};
-const TRACK={A:'代码',C:'合同',S:'安全',Safety:'安全'};
+const {track:TRACK,phase:PHASE,finding:FSTATUS}=B.names;
 const trackName=t=>{const s=t.replace(/^Track\s+/i,'');return TRACK[s]||s};
-const PHASE={initial:'首轮全量','finding-closure':'只核实关闭','terminal-final':'终审'};
-const FSTATUS={open:'待修',fixed:'已修待核',verified:'已核实',downgraded:'已降级'};
 const SEV={P0:'#b91c1c',P1:'#c2410c'};
 
 $('title').textContent=B.name||'实施包';$('title').title=B.package;
@@ -198,30 +210,44 @@ const section=(title,items,emptyText)=>[h('h3',null,title),items.length?items:hi
 const verdicts=r=>h('div',{class:'t'},r.tracks.map(t=>{const v=t.verdict||(r.closed?'未返回':'进行中');return h('span',{title:t.report||'无报告'},trackName(t.track)+' ',tag(v,VERDICT[v]||'#94a3b8',true))}));
 const finding=f=>h('div',{class:'finding'+(f.status==='open'?'':' closed')},h('b',{style:'color:'+(SEV[f.severity]||'#64748b')},f.severity||'—'),h('span',null,f.id),h('span',{class:'s'},f.summary||''),hint(FSTATUS[f.status]||f.status||''));
 const count=g=>`${g.rounds.length} 轮 · finding ${g.findings.length}，待修 ${g.findings.filter(f=>f.status==='open').length}`;
-function reviewBlock(r){
- if(!r)return [hint('无正式审阅')];
- return [
-  h('div',{style:'margin-top:8px'},tag(WF[r.node]||r.state,'#7c3aed'),hint('state '+r.state+' · groupState '+(r.groupState||'—'))),
-  r.next?h('div',{class:'cmd'},h('code',null,shortCmd(r.next)),copyButton(r.next,'复制完整命令')):h('div',{class:'cmd'},hint('没有唯一的下一步命令')),
-  (r.alternatives&&r.alternatives.length)?h('div',{class:'cmd'},hint('其他可选（点击复制完整命令）'),r.alternatives.map(a=>copyButton(a,shortCmd(a)))):null,
-  h('div',{style:'margin-top:8px'},h('button',{class:'dep',onclick:()=>openWorkflow(r.node)},'审阅流程'))
- ];
-}
-const CHOICE={next:['照建议','#64748b'],alternative:['备选','#f59e0b'],deviation:['偏离','#ef4444']};
+const CHOICE={alternative:['备选','#b45309'],deviation:['偏离','#ef4444']};
 const actionText=a=>a?[a.command,...Object.entries(a).filter(([k])=>k!=='command').map(([k,v])=>v===true?'--'+k:`--${k==='tracks'?'track':k} ${[].concat(v).join(', ')}`)].join(' '):'无';
-function decisionRow(d){const [label,color]=CHOICE[d.choice]||[d.choice,IDLE];
- return h('div',{class:'decision '+d.choice,style:'border-left:3px solid '+color},
-  h('div',null,tag(label,color,d.choice==='deviation'),hint(WF[d.state]||d.state)),
-  h('code',null,actionText(d.action)),
-  d.choice==='deviation'?h('div',{class:'hint'},'当时建议：'+actionText(d.offeredNext)):null,
-  d.reason?h('div',{class:'hint'},'理由：'+d.reason):null)}
-const decisionList=rows=>rows&&rows.length?[h('h3',null,'最近判断'),rows.slice().reverse().map(decisionRow)]:[];
-// display only: drop the interpreter, script path and --ledger; anything else is shown as is
-const shortCmd=c=>c.replace(/^.*?review_rounds\.py"?\s+/,'').replace(/\s+--ledger\s+"[^"]*"$/,'');
-function copyButton(full,label){const b=h('button',{class:'chip',title:full},label);
- const done=()=>{b.textContent='已复制';setTimeout(()=>{b.textContent=label},1500)};
+const raw=s=>h('code',{class:'raw'},s);
+function copyButton(full){const b=h('button',{class:'chip',title:full},'复制命令');
+ const done=()=>{b.textContent='已复制';setTimeout(()=>{b.textContent='复制命令'},1500)};
  b.onclick=()=>(navigator.clipboard?navigator.clipboard.writeText(full):Promise.reject()).then(done,()=>prompt('自动复制失败，请手动复制',full));
  return b}
+const offerRow=(text,command)=>h('div',{class:'step'},h('span',null,text),command?copyButton(command):null);
+const DOT={PASS:'通过',FAIL:'未过',UNCERTAIN:'存疑',INCOMPLETE:'不完整','进行中':'等待回报'};
+function progressCard(t){const p=t.progress,r=t.review;
+ return h('section',{class:'now'},h('h3',{class:'lead'},'当前进展'),h('p',null,p.text),
+  t.tracks.length?h('div',{class:'dots'},t.tracks.map(d=>h('span',null,h('i',{style:'background:'+(VERDICT[d.verdict]||'#94a3b8')}),trackName(d.track)+' '+(DOT[d.verdict]||d.verdict)))):null,
+  p.next?offerRow('下一步：'+p.next.label,p.next.command):null,
+  p.alternatives.length?h('details',null,h('summary',null,'其他做法 '+p.alternatives.length+' 个'),p.alternatives.map(a=>offerRow(a.label,a.command))):null,
+  r?h('button',{class:'link',onclick:()=>openWorkflow(r.node)},'查看审阅流程'):null)}
+const when=at=>{const d=new Date(at||NaN),two=n=>String(n).padStart(2,'0');return isNaN(d)?null:h('time',{datetime:at},`${two(d.getMonth()+1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`)};
+function entryRow(e){const mark=CHOICE[e.choice];
+ const head=[when(e.at),mark?tag(mark[0],mark[1]):null,e.label,
+  e.offered?h('div',{class:'why'},'当时建议：'+e.offered.label):null,
+  e.reason?h('div',{class:'why'},'理由：'+e.reason):null];
+ const cls='entry '+(mark?e.choice:'');
+ return e.actions.length?h('details',{class:cls},h('summary',null,head),e.actions.map(a=>raw(actionText(a))),e.offered?raw('建议：'+actionText(e.offered.action)):null)
+  :h('div',{class:cls},head)}
+function historyBlock(t){
+ return [h('h3',{class:'lead'},'历史'),t.history.length?t.history.map(g=>{const box=h('details',{class:'group'},
+   h('summary',null,h('b',null,g.id||'—'),' · ',hint(g.summary)),h('div',{class:'timeline'},g.entries.map(entryRow)));box.open=g.current;return box}):hint('无正式审阅'),
+  t.bounced.length?h('details',{class:'group'},h('summary',null,h('b',null,'终审打回'),' · ',hint(t.bounced.length+' 个问题')),
+   t.bounced.map(f=>[h('div',{class:'hint'},`终审 ${f.group} · R${f.round}`),finding(f)])):null]}
+function detailBlock(t){const r=t.review,p=t.progress;
+ const commands=[p.next,...p.alternatives].filter(Boolean);
+ return h('details',{class:'more'},h('summary',null,'细节'),
+  section('依赖',t.deps.map(d=>h('span',{class:'dep'},d.on+' · '+({implementation:'实现',acceptance:'验收',release:'发布'}[d.kind]||d.kind))),'无'),
+  section('内部状态',[h('div',{class:'hint'},'Ticket state '+(t.state||'—')),
+   r?h('div',{class:'hint'},`局面 ${WF[r.node]||r.state} · state ${r.state} · groupState ${r.groupState||'—'}`):null].filter(Boolean),'无'),
+  section(`轮次与 finding（${t.groups.length} 组）`,t.groups.slice().reverse().map(g=>h('div',{class:'round'},h('b',null,g.id||'—'),' ',hint(count(g)),
+   g.rounds.map(x=>h('div',{style:'margin-top:8px'},h('b',null,'R'+x.n),' ',hint((PHASE[x.phase]||x.phase||'')+(x.closed?'':' · 未关闭')),verdicts(x))),
+   h('div',{style:'margin-top:10px'},g.findings.length?g.findings.map(finding):hint('无 finding 记录')))),'无正式审阅'),
+  section('原始命令',commands.map(c=>raw(c.command)),'无'))}
 const WF_NODE={w:B.workflow.nodeWidth,h:B.workflow.nodeHeight};
 // view.py routes every edge as an orthogonal polyline; here the corners are only rounded.
 function workflowPath(points){
@@ -269,16 +295,10 @@ function openWorkflow(current){
  rest();unfocus();box.showModal();
 }
 function openTicket(t,from){
+ const color=COL[t.status]||IDLE;
  show(from,t.id+' '+t.title,
-  h('div',{style:'margin-top:8px'},tag(t.status,COL[t.status]||IDLE),hint('state '+(t.state||'—'))),
-  h('h3',null,'审阅下一步'),...reviewBlock(t.review),
-  decisionList(t.decisions),
-  section('依赖',t.deps.map(d=>h('span',{class:'dep'},d.on+' · '+({implementation:'实现',acceptance:'验收',release:'发布'}[d.kind]||d.kind))),'无'),
-  section(`审阅组（${t.groups.length}）`,t.groups.slice().reverse().map((g,i)=>{const box=h('details',{class:'round'},
-    h('summary',null,h('b',null,g.id||'—'),' ',hint(count(g))),
-    g.rounds.map(r=>h('div',{style:'margin-top:8px'},h('b',null,'R'+r.n),' ',hint((PHASE[r.phase]||r.phase||'')+(r.closed?'':' · 未关闭')),verdicts(r))),
-    h('div',{style:'margin-top:10px'},g.findings.length?g.findings.map(finding):hint('无 finding 记录')));box.open=i===0;return box}),'无正式审阅'),
-  section('终审打回记录',t.bounced.map(f=>[h('div',{class:'hint'},`终审 ${f.group} · R${f.round}`),finding(f)]),'未被终审打回'));
+  h('div',{class:'badge',style:`background:${color}22`},[t.status,t.headline].filter(Boolean).join(' · ')),
+  progressCard(t),historyBlock(t),detailBlock(t));
 }
 function openFinal(from){
  show(from,'包级终审',h('div',{style:'margin-top:8px'},tag(B.final.status,COL[B.final.status]||IDLE),hint(B.final.reason)),
