@@ -519,6 +519,22 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         self.assertTrue(any("--phase plan" in row["command"] for row in driver.steps))
         self.assert_satisfies()
 
+    def test_scenario_11_downgraded_plan_gaps_pass_the_plan(self) -> None:
+        driver = self.driver(
+            ["FAIL", "PASS", "PASS", "PASS", "PASS"],
+            ["- gap | plan.md:1 | P1 | plan misses a rule", None, None, None, None],
+            "scenario-11",
+        )
+        driver.run_command(review_next.command(driver.ledger, "open", "--phase", "plan",
+                                                 "--track", '"Track C"'))
+        waive = lambda decision: 0 if decision["state"] == "plan-fixing" else None
+        steps = driver.run_until_done(alternative=waive)
+        self.record_path(driver)
+        self.assertLessEqual(steps, 40)
+        self.assertIn(("plan-fixing", "plan-pass"), [(row["src"], row["dst"]) for row in driver.transitions])
+        self.assertEqual(driver.decision()["state"], "exported")
+        self.assert_satisfies()
+
     def test_scenario_6_cap_then_successor_converges(self) -> None:
         driver = self.driver(
             ["FAIL", "PASS", "FAIL", "FAIL", "FAIL", "FAIL", "PASS", "PASS", "PASS"],
