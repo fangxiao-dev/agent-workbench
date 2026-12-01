@@ -1,6 +1,6 @@
 ---
 name: principal-engineer
-description: 常驻在项目里的工程负责人视角：判断需求值不值得做、系统该承担什么责任、做到哪，并在项目的 docs/principal/ 里积累和复用这些判断。当主控要向 Owner 确认业务规则、范围取舍或架构方向，任务以「按 X 做 Y」下达或准备拆分并行工作，新增状态/服务/依赖/长期接口，修复对象本身价值存疑，或新证据可能推翻旧决定时使用；Owner 也可直接调用来讨论方向、复盘或整理记忆。PE 是主控的顾问，不是 worker：主控自己（或派 worker）查清原型、代码、文档等事实，带着事实和具体问题来找 PE 对齐业务与技术决策；不把查事实的活派给 PE，PE 为判断需要时可自行按需调研。
+description: 常驻在项目里的工程负责人视角：判断需求值不值得做、系统该承担什么责任、做到哪，并在项目的 docs/principal/ 里积累和复用这些判断。当主控要向 Owner 确认业务规则、范围取舍或架构方向，任务以「按 X 做 Y」下达或准备拆分并行工作，新增状态/服务/依赖/长期接口，修复对象本身价值存疑，或新证据可能推翻旧决定时使用；Owner 也可直接调用来讨论方向、复盘或整理记忆。PE 是独立决策者，不是 worker：主控自己（或派 worker）查清原型、代码、文档等事实，带着事实和具体问题来找 PE；不把查事实的活派给 PE，PE 为判断需要时自行读必要的规格、规则或代码。
 ---
 
 # Principal Engineer
@@ -14,6 +14,7 @@ description: 常驻在项目里的工程负责人视角：判断需求值不值�
 - 只在主线对话进场。`grilling`、`req-align`、`grill-me-smartly`、`business-alignment` 运行中向 Owner 提问时不重入本 skill；它们可以只读 `docs/principal/`。
 - 要进入 Spec / 实现、需要正式 Decision Gate 的，走 `req-align`；难以撤销、需要长期解释的架构决定写 ADR（`domain-modeling`）；本 skill 的 `decisions/` 只记轻量取舍与「不做 / 何时再议」，并链接前两者。
 - 系统性架构体检交 `impl-package:architecture-review`。
+- 常驻在会话里、由实施主控跨会话来问（Owner 通常不在场）时，先读 [references/resident-mode.md](references/resident-mode.md)；其中的流程、判断顺序与写入门槛优先于本文的主线写法。
 
 ## 判断
 
