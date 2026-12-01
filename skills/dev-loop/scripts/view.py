@@ -345,7 +345,7 @@ def _progress(groups: list[dict], review: dict | None, capsule: str, fallback: s
     if state == "round-open":
         number = {1: "一", 2: "两", 3: "三", 4: "四"}.get(len(missing), str(len(missing)))
         text = f"{phase}已开，还差{'、'.join(map(_track_name, missing))}{number}轨回报"
-        headline = f"第 {len(groups)} 组{phase}，等待 {len(missing)} 轨回报"
+        headline = f"{group['id']} {phase}，等待 {len(missing)} 轨回报"
     else:
         text = {
             "no-group": "还没开始审阅",
@@ -361,7 +361,7 @@ def _progress(groups: list[dict], review: dict | None, capsule: str, fallback: s
             "converged": "审阅已收敛，等导出审阅证据",
             "exported": "审阅已完成，证据已导出",
         }.get(state, label)
-        headline = f"第 {len(groups)} 组{phase}" + ("" if label == capsule else f"，{label}")
+        headline = f"{group['id']} {phase}" + ("" if label == capsule else f"，{label}")
     return headline, {"text": text, "next": _offer(review["next"]) if review.get("next") else None,
                       "alternatives": [_offer(line) for line in review.get("alternatives") or []]}
 

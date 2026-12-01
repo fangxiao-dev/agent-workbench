@@ -100,7 +100,7 @@ class BoardTest(unittest.TestCase):
 
     def test_progress_says_what_each_ticket_waits_for(self) -> None:
         tickets = {row["id"]: row for row in view.build_board(self.status)["tickets"]}
-        self.assertEqual(tickets["T02"]["headline"], "第 2 组初审，等待 1 轨回报")
+        self.assertEqual(tickets["T02"]["headline"], "g8 初审，等待 1 轨回报")
         self.assertEqual(tickets["T02"]["progress"]["text"], "初审已开，还差合同一轨回报")
         self.assertEqual(tickets["T02"]["progress"]["next"]["label"], "登记审阅报告")
         self.assertIn("review_rounds.py", tickets["T02"]["progress"]["next"]["command"])
