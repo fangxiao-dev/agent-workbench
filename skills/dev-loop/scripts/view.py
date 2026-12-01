@@ -15,7 +15,7 @@ from pathlib import Path
 from . import engine, facts
 
 FINDING_FIELDS = ("id", "round", "severity", "status", "summary", "class", "track")
-SUMMARY_ORDER = ("审阅中", "修复中", "方案已通过", "待新组确认", "开发中", "阻塞")
+SUMMARY_ORDER = ("审阅中", "修复中", "方案已通过", "待新组确认", "待导出证据", "待 satisfy", "开发中", "阻塞")
 # Display names shared with the page (embedded as `names`).
 TRACK_NAMES = {"A": "代码", "C": "合同", "S": "安全", "Safety": "安全", "Closure": "复核"}
 PHASE_NAMES = {"plan": "方案审阅", "initial": "初审", "finding-closure": "复审", "terminal-final": "终审"}
@@ -804,7 +804,7 @@ def build_board(status: dict) -> dict:
                       else "走查中" if any("none" in kinds for kinds in latest) else "已走通")
     gate = stages.get("gate") or {}
     counts = [[name, sum(t["status"] == name for t in tickets)]
-              for name in ("已通过", "方案已通过", "待新组确认", "审阅中", "修复中", "开发中", "未开始", "阻塞", "已退役")]
+              for name in ("已通过", "方案已通过", "待新组确认", "待导出证据", "待 satisfy", "审阅中", "修复中", "开发中", "未开始", "阻塞", "已退役")]
     path = status.get("package") or ""
     registered = {_key((b.get("rounds_summary") or {}).get("path")) for b in status.get("batches") or []
                   if (b.get("rounds_summary") or {}).get("path")}
