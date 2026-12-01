@@ -394,3 +394,9 @@ class SatisfiedOutranksReviewTest(unittest.TestCase):
     def test_satisfied_ticket_with_converged_review_shows_passed(self) -> None:
         source = (SKILL / "scripts" / "view.py").read_text(encoding="utf-8")
         self.assertIn('item.get("state") in ("SATISFIED", "RETIRED")', source)
+
+
+class PlanPassWithDispatchTest(unittest.TestCase):
+    def test_plan_pass_falls_back_to_dispatch_facts(self) -> None:
+        self.assertEqual(view.ticket_status("PENDING", {"implement"}, False, False, False), "开发中")
+        self.assertEqual(view.ticket_status("PENDING", set(), False, False, False), "未开始")
