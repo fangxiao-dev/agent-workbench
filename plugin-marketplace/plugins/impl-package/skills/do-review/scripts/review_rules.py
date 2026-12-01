@@ -205,12 +205,12 @@ STATE_TABLE = (
         "next_template": ({"pattern": "export --apply"},),
         "alternatives_template": ({"pattern": "export"},),
         "edges": ({"target": "exported", "label": "export --apply（链上 FAIL 轮都有分诊记录）", "main": True},),
-        "column": "main", "board_status": "已通过", "nodes": (), "detail": None,
+        "column": "main", "board_status": "待导出证据", "nodes": (), "detail": None,
     },
     {
         "row": 13, "name": "exported", "label": "已导出", "condition": "_is_exported",
         "condition_text": "审阅证据已导出", "reason": "review evidence already exported", "prepare": None,
         "next_template": ({"pattern": None},), "alternatives_template": (), "edges": (),
-        "column": "main", "board_status": "已通过", "nodes": (), "detail": None,
+        "column": "main", "board_status": "待 satisfy", "nodes": (), "detail": None,
     },
 )

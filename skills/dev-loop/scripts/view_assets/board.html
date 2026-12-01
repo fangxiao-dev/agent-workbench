@@ -87,7 +87,7 @@ button.dep{cursor:pointer}
 </header>
 <div class="next" id="next"></div>
 <div class="legend">
- <span><i style="background:var(--ok)"></i>已通过</span><span><i style="background:var(--run)"></i>审阅中</span><span><i style="background:var(--bad)"></i>修复中</span><span><i style="background:var(--dev)"></i>开发中</span><span><i style="background:var(--idle)"></i>未开始</span>
+ <span><i style="background:var(--ok)"></i>已通过</span><span><i style="background:#8b5cf6"></i>待验收（审完未 satisfy）</span><span><i style="background:var(--run)"></i>审阅中</span><span><i style="background:var(--bad)"></i>修复中</span><span><i style="background:var(--dev)"></i>开发中</span><span><i style="background:var(--idle)"></i>未开始</span><span><i style="background:#94a3b8"></i>已退役</span>
  <span><b class="ln"></b>实现依赖</span><span><b class="ln d"></b>验收依赖（悬停时显示）</span><span>卡片上的小标签 = 当前审阅组各轨道</span>
  <button id="wf-btn" style="border:1px solid var(--line);background:#fff;border-radius:999px;padding:2px 12px;cursor:pointer;color:var(--ink)">审阅流程</button>
 </div>
@@ -102,9 +102,9 @@ const $=id=>document.getElementById(id);
 function h(tag,attrs,...kids){const e=document.createElement(tag);for(const k in attrs||{}){if(k==='onclick')e.onclick=attrs[k];else e.setAttribute(k,attrs[k])}e.append(...kids.flat(Infinity).filter(x=>x!==null&&x!==undefined&&x!==false));return e}
 const hint=s=>h('span',{class:'hint'},s);
 const IDLE='#cbd5e1';
-const COL={'已通过':'#10b981','已走通':'#10b981','方案已通过':'#10b981','待新组确认':'#f59e0b','修复中':'#ef4444','有失败':'#ef4444','阻塞':'#ef4444','审阅中':'#f59e0b','开发中':'#3b82f6','走查中':'#3b82f6','未开始':IDLE,'已退役':IDLE};
+const COL={'已通过':'#10b981','已走通':'#10b981','方案已通过':'#10b981','待新组确认':'#f59e0b','待导出证据':'#8b5cf6','待 satisfy':'#8b5cf6','修复中':'#ef4444','有失败':'#ef4444','阻塞':'#ef4444','审阅中':'#f59e0b','开发中':'#3b82f6','走查中':'#3b82f6','未开始':IDLE,'已退役':'#94a3b8'};
 const WF=Object.fromEntries(((B.workflow||{}).situations||[]).map(s=>[s.name,s.label]));
-const TINT={'#10b981':'#ecfdf5','#ef4444':'#fef2f2','#f59e0b':'#fffbeb','#3b82f6':'#eff6ff'};
+const TINT={'#10b981':'#ecfdf5','#ef4444':'#fef2f2','#f59e0b':'#fffbeb','#3b82f6':'#eff6ff','#8b5cf6':'#f5f3ff','#94a3b8':'#f1f5f9'};
 const VERDICT={PASS:'#10b981',FAIL:'#ef4444',UNCERTAIN:'#ef4444',INCOMPLETE:'#ef4444','进行中':'#f59e0b','未返回':'#94a3b8'};
 const {track:TRACK,phase:PHASE,finding:FSTATUS}=B.names;
 const trackName=t=>{const s=t.replace(/^Track\s+/i,'');return TRACK[s]||s};
