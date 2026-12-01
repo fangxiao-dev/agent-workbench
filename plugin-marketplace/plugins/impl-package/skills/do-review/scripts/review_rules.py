@@ -184,7 +184,7 @@ STATE_TABLE = (
         "alternatives_template": ({"pattern": "open --phase {full_phase} {variant_tracks}", "each": "full_variants"},),
         "edges": ({"target": "round-open", "label": "open（initial）", "channel": "cross",
                    "target_phases": ("initial",)},),
-        "column": "plan", "board_status": "方案已通过", "nodes": (), "detail": None,
+        "column": "plan", "board_status": "未开始", "nodes": (), "detail": None,
     },
     {
         "row": 11, "name": "complete", "label": "组完成", "condition": "_is_not_converged",
@@ -197,7 +197,7 @@ STATE_TABLE = (
         "edges": ({"target": "round-open", "label": "open --succeeds（新组全范围确认）", "channel": "return-right",
                    "main": True, "target_phases": ("initial",), "main_target_phases": ("initial",),
                    "badge": "新组确认"},),
-        "column": "main", "board_status": "待新组确认", "nodes": (), "detail": None,
+        "column": "main", "board_status": "审阅中", "nodes": (), "detail": None,
     },
     {
         "row": 12, "name": "converged", "label": "已收敛", "condition": "_is_converged_unexported",
@@ -205,12 +205,12 @@ STATE_TABLE = (
         "next_template": ({"pattern": "export --apply"},),
         "alternatives_template": ({"pattern": "export"},),
         "edges": ({"target": "exported", "label": "export --apply（链上 FAIL 轮都有分诊记录）", "main": True},),
-        "column": "main", "board_status": "待导出证据", "nodes": (), "detail": None,
+        "column": "main", "board_status": "待关闭", "nodes": (), "detail": None,
     },
     {
         "row": 13, "name": "exported", "label": "已导出", "condition": "_is_exported",
         "condition_text": "审阅证据已导出", "reason": "review evidence already exported", "prepare": None,
         "next_template": ({"pattern": None},), "alternatives_template": (), "edges": (),
-        "column": "main", "board_status": "待 satisfy", "nodes": (), "detail": None,
+        "column": "main", "board_status": "待关闭", "nodes": (), "detail": None,
     },
 )
