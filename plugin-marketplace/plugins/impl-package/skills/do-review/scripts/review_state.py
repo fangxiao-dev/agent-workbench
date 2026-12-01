@@ -336,6 +336,13 @@ def default_phase(ledger: Path, group: str) -> str:
     return full_scope_phase(ledger)
 
 
+def plan_cleared(rows: list[dict], owned: list[dict]) -> bool:
+    """A plan round passed, or every plan gap the group raised was downgraded."""
+    gaps = [f for f in owned if f["source"] == "plan-gap"]
+    return (any(r["phase"] == "plan" and r["closed"] and overall(r["tracks"]) == "PASS" for r in rows)
+            or bool(gaps) and all(f["status"] == "downgraded" for f in gaps))
+
+
 def group_status_data(rounds: list[dict], findings: list[dict], group: str) -> dict:
     """In-memory twin of group_status for the pure table function."""
     class _View:
@@ -353,7 +360,6 @@ def group_status_data(rounds: list[dict], findings: list[dict], group: str) -> d
             closed = [r for r in rows if r["closed"]]
             open_round = next((r for r in rows if not r["closed"]), None)
             code_rounds = sum(1 for r in rows if r["phase"] != "plan")
-            plan_passed = any(r["phase"] == "plan" and overall(r["tracks"]) == "PASS" for r in closed)
             unresolved = [f["id"] for f in owned if blocking(f)]
             gaps = [f["id"] for f in owned if f["source"] == "plan-gap" and blocking(f)]
             reasons: list[str] = []
@@ -381,7 +387,7 @@ def group_status_data(rounds: list[dict], findings: list[dict], group: str) -> d
             elif gaps:
                 value = "plan-open"
             elif not code_rounds:
-                value = "plan-pass" if plan_passed else "plan-open"
+                value = "plan-pass" if plan_cleared(rows, owned) else "plan-open"
             elif converged:
                 value = "converged"
             else:

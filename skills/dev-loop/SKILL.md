@@ -128,6 +128,7 @@ flowchart TD
         rv-needs_verify -->|"reopen（该条 FAIL/UNCERTAIN）"| rv-fixing
         rv-needs_verify -->|"reopen / verify 后已达 5 个代码轮"| rv-capped
         rv-plan_fixing -->|"triage fixed --commit"| rv-plan_recheck
+        rv-plan_fixing -->|"triage downgrade（plan-gap 全部降级）"| rv-plan_pass
         rv-plan_recheck -->|"open --phase plan"| rv-round_open
         rv-capped -->|"open --succeeds（新组，未决 finding 迁入）"| rv-round_open
         rv-fixing -->|"triage fixed --commit"| rv-needs_closure

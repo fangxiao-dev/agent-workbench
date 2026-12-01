@@ -31,6 +31,7 @@ from review_state import (
     group_findings,
     group_rounds,
     group_status,
+    plan_cleared,
     latest_group,
     next_finding_id,
     next_seq,
@@ -172,8 +173,8 @@ def open_round(args) -> int:
         gaps = [f["id"] for _, _, f in group_findings(ledger, group) if f["source"] == "plan-gap" and blocking(f)]
         if gaps:
             raise ValueError(f"plan gaps are still open ({', '.join(gaps)}); revise the plan and verify it in a plan round first")
-        if any(r["phase"] == "plan" for r in existing) and not any(
-            r["phase"] == "plan" and r["closed"] and overall(r["tracks"]) == "PASS" for r in existing
+        if any(r["phase"] == "plan" for r in existing) and not plan_cleared(
+            existing, [f for _, _, f in group_findings(ledger, group)]
         ):
             raise ValueError(f"group {group} has no plan round closed with PASS; the plan must pass before code is reviewed")
     taken: list[str] = []
