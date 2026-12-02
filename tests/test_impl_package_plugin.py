@@ -22,12 +22,12 @@ EXPECTED_SKILLS = {
     "safety-review",
     "architecture-review",
     "req-align",
-    "monitor-progress",
 }
 
 # Merged/renamed skill directories (slim refactor): the flat skill set above
 # replaced these. Grilling now lives in the repository's top-level skills/.
 LEGACY_SKILL_DIRS = {
+    "monitor-progress",
     "to-tickets",
     "execution-preflight",
     "standing-bookkeeper",
@@ -180,81 +180,6 @@ def test_grilling_is_the_standalone_question_protocol() -> None:
     assert evals["skill_name"] == "grill-me-smartly"
     assert {case["id"] for case in evals["evals"]} == {1, 2, 3, 4}
 
-
-def test_monitor_progress_opens_dashboard_before_optional_automation() -> None:
-    skill_dir = PLUGIN / "skills" / "monitor-progress"
-    skill = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
-    template = (skill_dir / "templates" / "automation-prompt.md").read_text(encoding="utf-8")
-
-    assert "disable-model-invocation: true" in skill
-    assert "CODEX_THREAD_ID" in skill
-    assert skill.index("monitor_progress.py open") < skill.index("是否启用 automation 监控")
-    assert "用户拒绝时返回页面 URL 并停止" in skill
-    assert "monitor_progress.py" in skill
-    for marker in (
-        "read-cycle",
-        "read-static",
-        "STATIC_HASH",
-        "items: []",
-        "ownerInputs",
-        "packageStatus",
-        "ticketPresentation",
-        "targetUpdates",
-        "lastSimulationCorrection",
-        "按 observations 顺序分类",
-        "confirmed 生效",
-        "candidate 不授权",
-        "kind=pattern",
-        "one-time",
-        "明确实例/一次决策=one-time",
-        "steer前看上下文，idle≠block，讨论不发",
-        "progress=事实/必修问题",
-        "improvements=可选建议",
-        "notification.reportText",
-        "逐字输出",
-    ):
-        assert marker in template
-    for command in ("read-cycle", "read-static", "write-cycle"):
-        assert command in template
-    assert "{{MONITOR_CLI_PATH_JSON}}" in template
-    assert len(template) < 1000
-    assert "工具调试不入 sidecar" in template
-    assert "Grok" not in template
-    assert "antecedent、主体、动作和范围" in skill
-    assert "dry-run" in template
-    for format_detail in ("kind/增改删", "模拟纠偏：无", "before→after", "监控健康："):
-        assert format_detail not in template
-    rendered = (
-        template.replace("{{AUTOMATION_ID}}", "impl-package-2026-08-31-bank-reconciliation-nm-settlement-groups")
-        .replace(
-            "{{WORKSPACE_ROOT_JSON}}",
-            r"D:\\CodeSpace\\kaispan-dev\\.worktrees\\260824-finance-assistant-mvp-implementation",
-        )
-        .replace(
-            "{{MONITOR_CLI_PATH_JSON}}",
-            r"C:\\Users\\Xiao\\.codex\\plugins\\cache\\agent-workbench\\impl-package\\0.4.2\\scripts\\monitor_progress.py",
-        )
-        .replace("{{STATIC_HASH}}", "f" * 64)
-    )
-    assert len(rendered) < 1000
-    for obsolete in (
-        "{{MONITOR_THREAD_ID}}",
-        "{{TARGET_THREAD_ID}}",
-        "TARGET_BASELINE_JSON",
-        "MONITOR_STATE",
-        "OWNER_FALLBACK_OVERRIDE",
-        "automation_update",
-        "真实测试 PDF",
-        "non-terminal idle/blocked",
-        "policySnapshot.fallback",
-        "targetBaseline",
-        "policySnapshot",
-        "runtimeState",
-        '"statement"',
-        '"supersedes"',
-        "ledgerFingerprint",
-    ):
-        assert obsolete not in template
 
 
 def test_legacy_migration_artifacts_are_removed() -> None:
