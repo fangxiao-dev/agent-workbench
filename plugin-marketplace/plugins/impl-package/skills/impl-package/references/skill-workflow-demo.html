@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>从一个想法到 Gate · skill 如何被组合</title>
+<style>
+:root{
+  --paper:#f5f2ea; --card:#fffdf8; --ink:#1c2128; --soft:#4b5360; --muted:#8a8f98; --line:#d8d1c1;
+  --accent:#b4532a; --accent-soft:#f3dfd3;
+  --z-align:#e6ecf3; --z-plan:#e9f0e6; --z-build:#f4ecdc; --z-review:#f3e6e2; --z-verify:#e3eeed; --z-retain:#ece9f2; --z-cross:#ebe7dc;
+  --serif:"Source Han Serif SC","Noto Serif SC","Songti SC","STSong",serif;
+  --sans:"IBM Plex Sans","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"JetBrains Mono","IBM Plex Mono","Cascadia Code",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{overflow-x:hidden}
+body{background:var(--paper);color:var(--ink);font:14px/1.6 var(--sans);
+  background-image:radial-gradient(circle,#d9d2c2 0.8px,transparent 1px);background-size:22px 22px}
+.wrap{max-width:1560px;margin:0 auto;padding:48px 40px 80px}
+header{display:grid;grid-template-columns:1fr auto;gap:32px;align-items:end;margin-bottom:28px}
+.eyebrow{font:500 12px var(--mono);letter-spacing:.14em;color:var(--accent);text-transform:uppercase}
+h1{font:700 38px/1.2 var(--serif);margin:10px 0 12px;letter-spacing:.01em}
+.lede{color:var(--soft);max-width:760px;margin:0}
+.legend{display:grid;gap:8px;font-size:12px;color:var(--soft);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.legend div{display:flex;align-items:center;gap:10px}
+.legend svg{flex:none}
+.tag{white-space:nowrap;font:600 10px var(--mono);padding:1px 6px;border-radius:4px;letter-spacing:.04em}
+.tag.sm{background:var(--ink);color:#fff}
+.tag.cli{border:1px solid var(--ink);color:var(--ink)}
+.tag.agent{border:1px dashed var(--soft);color:var(--soft)}
+
+.scroller{overflow-x:auto;padding-bottom:6px}
+#map{position:relative;min-width:1420px}
+#wires{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;overflow:visible}
+.zones{display:grid;grid-template-columns:repeat(6,1fr);gap:34px}
+.zone{border-radius:14px;padding:16px 14px 18px;min-height:460px;position:relative;display:flex;flex-direction:column}
+.zone .tools{margin-top:auto}
+.zone h2,.band h2{margin:0;font:700 17px var(--serif)}
+.zone .no{font:600 11px var(--mono);color:var(--muted);letter-spacing:.1em}
+.zone .sub,.band .sub{font-size:12px;color:var(--soft);margin:2px 0 16px}
+.nodes{display:flex;flex-direction:column;gap:12px}
+.node{position:relative;z-index:2;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 11px 10px;cursor:pointer;
+  transition:transform .18s ease,box-shadow .18s ease,opacity .18s ease,border-color .18s}
+.node:hover,.node.on{transform:translateY(-2px);box-shadow:0 6px 18px rgba(40,30,10,.10);border-color:var(--ink)}
+.node.main{border-left:3px solid var(--accent)}
+.node .nm{font:600 13px var(--mono);display:flex;justify-content:space-between;gap:6px;align-items:center}
+.wfrow{display:grid;grid-template-columns:repeat(6,1fr);gap:34px;margin-bottom:12px}
+.node.wf{background:var(--accent-soft);border:1.5px solid var(--accent);padding:10px 16px;display:flex;align-items:baseline;gap:14px}
+.node.wf .nm{font-size:15px;color:var(--accent);gap:10px;justify-content:flex-start}
+.node.wf .rl{color:var(--soft);margin:0}
+.node.wf .tag.sm{background:var(--accent)}
+.tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:18px;padding-top:10px;border-top:1px dashed rgba(0,0,0,.14)}
+.tools .lbl{width:100%;font:600 10px var(--mono);color:var(--muted);letter-spacing:.1em}
+.node.tool{padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.55);border-color:transparent}
+.node.tool .nm{font:500 11px var(--mono);color:var(--soft)}
+.node.tool .rl,.node.tool .tag{display:none}
+.node.tool:hover,.node.tool.on{transform:none;box-shadow:none;background:var(--card)}
+.node .rl{font-size:12px;color:var(--soft);margin-top:2px;line-height:1.45}
+#map.dim .node:not(.hl){opacity:.32}
+.band{margin-top:14px;border-radius:14px;padding:14px;background:var(--z-cross)}
+.band .nodes{flex-direction:row;flex-wrap:wrap}
+.band .node{flex:1 1 180px}
+.band .sub{margin-bottom:12px}
+
+.edge{fill:none;stroke:#a9a293;stroke-width:1.3;stroke-dasharray:4 4}
+.edge.main{stroke:var(--accent);stroke-width:2.2;stroke-dasharray:none}
+.edge.back{stroke:var(--accent);stroke-width:1.6;stroke-dasharray:6 4}
+.edge.te{opacity:0}
+.edge.te.hl{opacity:1}
+.edge.hl{stroke:var(--ink);stroke-width:2.4;stroke-dasharray:none}
+#map.dim .edge:not(.hl){opacity:.18}
+.elabel{font:500 10.5px var(--mono);fill:var(--accent);paint-order:stroke;stroke:var(--paper);stroke-width:4px}
+
+section{margin-top:56px}
+section>h3{font:700 22px var(--serif);margin:0 0 4px}
+section>p{color:var(--soft);margin:0 0 20px;max-width:820px}
+
+.layers{display:grid;gap:8px;max-width:1080px}
+.layer{display:grid;grid-template-columns:120px 1fr 1fr;gap:18px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
+.layer b{font:700 15px var(--serif)}
+.layer .what{color:var(--ink)}
+.layer .eg{font:12px var(--mono);color:var(--soft)}
+.layer.hot{border-color:var(--ink);box-shadow:inset 3px 0 0 var(--accent)}
+
+.loop{display:grid;grid-template-columns:repeat(8,1fr);gap:10px;position:relative;padding-top:8px}
+.step{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;position:relative}
+.step .k{font:600 11px var(--mono);color:var(--muted)}
+.step .t{font-weight:600;margin:2px 0}
+.step .d{font-size:12px;color:var(--soft);line-height:1.45}
+.step .c{display:block;margin-top:6px;font:11px var(--mono);color:var(--accent)}
+.step:not(:last-child)::after{content:"";position:absolute;right:-9px;top:50%;width:8px;height:1.5px;background:var(--accent)}
+.loopback{margin-top:10px;font:12px var(--mono);color:var(--accent);display:flex;align-items:center;gap:10px}
+.loopback span{flex:1;height:1.5px;background:repeating-linear-gradient(90deg,var(--accent) 0 6px,transparent 6px 10px)}
+
+.principles{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;max-width:1180px}
+.pr{border-top:2px solid var(--ink);padding-top:10px}
+.pr b{font:700 15px var(--serif);display:block;margin-bottom:4px}
+.pr p{margin:0;color:var(--soft);font-size:13px}
+
+aside{position:fixed;top:0;right:0;height:100vh;width:380px;background:var(--card);border-left:1px solid var(--line);
+  box-shadow:-12px 0 32px rgba(40,30,10,.08);padding:28px 26px;transform:translateX(105%);transition:transform .25s ease;z-index:20;overflow:auto}
+aside.open{transform:none}
+aside .x{position:absolute;top:18px;right:18px;border:1px solid var(--line);background:none;border-radius:6px;padding:2px 10px;cursor:pointer;font:12px var(--sans)}
+aside .zn{font:600 11px var(--mono);color:var(--accent);letter-spacing:.1em}
+aside h4{font:700 22px var(--mono);margin:6px 0 4px;word-break:break-all}
+aside .rl{color:var(--soft);margin-bottom:18px}
+aside dt{font:600 11px var(--mono);color:var(--muted);letter-spacing:.08em;margin-top:14px}
+aside dd{margin:4px 0 0}
+aside .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+aside .chips button{font:12px var(--mono);border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:2px 10px;cursor:pointer}
+aside .chips button:hover{border-color:var(--ink)}
+footer{margin-top:56px;font:12px var(--mono);color:var(--muted)}
+
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.reveal{opacity:0;transform:translateY(8px);animation:in .5s ease forwards}
+@keyframes in{to{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">agent-workbench · 技术交流</div>
+      <h1>从一个想法到 Gate：skill 如何被组合</h1>
+      <p class="lede">三层：最上方<b>橙色横条</b>是两条 workflow，横跨它们覆盖的阶段（kickoff 管到可开工，dev-loop 管到 Gate），由状态机给出下一步；<b>白卡</b>是各阶段承担判断的 skill 和横切能力；底部<b>小标签</b>是按需调用的工具。橙线是主线，点任意节点看它做什么、和谁组合。</p>
+    </div>
+    <div class="legend">
+      <div><svg width="38" height="8"><line x1="0" y1="4" x2="38" y2="4" stroke="#b4532a" stroke-width="2.2"/></svg>主线</div>
+      <div><svg width="38" height="8"><line x1="0" y1="4" x2="38" y2="4" stroke="#b4532a" stroke-width="1.6" stroke-dasharray="6 4"/></svg>回流（证据回到 Ticket）</div>
+      <div><svg width="38" height="8"><line x1="0" y1="4" x2="38" y2="4" stroke="#a9a293" stroke-width="1.3" stroke-dasharray="4 4"/></svg>按需调用 / 支撑</div>
+      <div><span class="tag sm">状态机</span><span class="tag cli">CLI</span><span class="tag agent">leaf agent</span></div>
+    </div>
+  </header>
+
+  <div class="scroller reveal"><div id="map">
+    <svg id="wires"></svg>
+    <div class="wfrow" id="wfrow"></div>
+    <div class="zones" id="zones"></div>
+    <div class="band" id="band"><h2>主控常驻 · 横切能力</h2><div class="sub">不属于某一阶段，主控在任何阶段都会调用</div><div class="nodes"></div></div>
+  </div></div>
+
+  <section>
+    <h3>分层：谁判断，谁推进，谁干活</h3>
+    <p>流程正在从“写在 skill 文字里”迁到“状态表编译出的 workflow”。skill 退回到节点内：怎么审、怎么定 severity、怎么分诊。</p>
+    <div class="layers">
+      <div class="layer"><b>Owner</b><div class="what">方向、业务决策、外部授权</div><div class="eg">对话</div></div>
+      <div class="layer hot"><b>主控</b><div class="what">分诊；与 principal-engineer、Owner 对齐；决定照 next 还是偏离</div><div class="eg">长会话 agent</div></div>
+      <div class="layer hot"><b>workflow</b><div class="what">顺序、不变量、下一步、护栏、状态记录</div><div class="eg">kickoff.py · dev_loop.py · review_rounds.py</div></div>
+      <div class="layer"><b>执行者</b><div class="what">节点内的实现、修复、审阅、走查</div><div class="eg">subagent</div></div>
+      <div class="layer"><b>skill</b><div class="what">节点内的能力与判断标准，不决定下一步</div><div class="eg">review-code · req-align · run-acceptance …</div></div>
+    </div>
+  </section>
+
+  <section>
+    <h3>一张票怎么走完</h3>
+    <p>实施阶段的内循环。审阅部分由 13 行状态表驱动：每条命令都输出当前局面、下一条完整命令和备选；主控的每次选择（照走 / 备选 / 偏离）自动留痕。</p>
+    <div class="loop">
+      <div class="step"><div class="k">01 · dispatcher</div><div class="t">派发</div><div class="d">按 write ownership 选执行者</div></div>
+      <div class="step"><div class="k">02 · worker</div><div class="t">实现返回</div><div class="d">固定 code_delta</div></div>
+      <div class="step"><div class="k">03 · do-review</div><div class="t">开轮</div><div class="d">Track A + C，按需 Safety</div><code class="c">open</code></div>
+      <div class="step"><div class="k">04 · 主控</div><div class="t">分诊</div><div class="d">候选登记或说明不成立</div><code class="c">triage add</code></div>
+      <div class="step"><div class="k">05 · worker</div><div class="t">修复</div><div class="d">原实现者续修</div><code class="c">triage fixed</code></div>
+      <div class="step"><div class="k">06 · reviewer</div><div class="t">复审</div><div class="d">逐条 PASS / FAIL</div><code class="c">finding-closure</code></div>
+      <div class="step"><div class="k">07 · do-review</div><div class="t">新组确认</div><div class="d">全范围再审一轮，收敛</div><code class="c">--succeeds</code></div>
+      <div class="step"><div class="k">08 · dev-with-track</div><div class="t">导出并满足</div><div class="d">审阅证据 + 套件证据</div><code class="c">export → satisfy</code></div>
+    </div>
+    <div class="loopback">↺ 复审 FAIL 回到修复 · 5 轮封顶由新组接替<span></span>所有票满足后进入终审（create --terminal，可选 Track B）</div>
+  </section>
+
+  <section>
+    <h3>组合的几条原则</h3>
+    <div class="principles">
+      <div class="pr"><b>主控驱动，不是图驱动</b><p>workflow 只给 next 与备选，判断永远在主控；偏离允许，但要写理由。</p></div>
+      <div class="pr"><b>状态表是唯一来源</b><p>CLI 输出、规格文档、流程图、看板都从同一张表生成，并有 --check 互相校验。</p></div>
+      <div class="pr"><b>审阅独立于实施</b><p>实现者和审阅者分开；同一主题的修复和复审续用原来那批人。</p></div>
+      <div class="pr"><b>先规格，后实现</b><p>改流程先写状态表与推演，经完备性、忠实度两类审阅后再动代码。</p></div>
+      <div class="pr"><b>完成以证据为准</b><p>票以 SATISFIED 为准，包以 Gate pass 为准；看板颜色不替代证据。</p></div>
+      <div class="pr"><b>CLI 要短</b><p>一步一条命令；能从记录推出的字段不让人填；报错附改正命令。</p></div>
+    </div>
+  </section>
+
+  <footer>演示用，概念级示意，不对应代码精确行为 · 2026-12</footer>
+</div>
+
+<aside id="panel"><button class="x" onclick="closePanel()">关闭</button><div id="pc"></div></aside>
+
+<script>
+const ZONES=[
+ {id:'align',no:'01',t:'需求对齐',s:'弄清做什么、做到哪',bg:'--z-align'},
+ {id:'plan',no:'02',t:'设计与计划',s:'合同 → Plan → Ticket',bg:'--z-plan'},
+ {id:'build',no:'03',t:'实施',s:'按票派发、并行推进',bg:'--z-build'},
+ {id:'review',no:'04',t:'审阅',s:'独立多轨，收敛才放行',bg:'--z-review'},
+ {id:'verify',no:'05',t:'验证与收口',s:'走查 Journey，过 Gate',bg:'--z-verify'},
+ {id:'retain',no:'06',t:'沉淀',s:'经验写回稳定文档',bg:'--z-retain'},
+];
+const N=[
+ // 需求对齐
+ {id:'kickoff',z:'align',kind:'sm',main:1,role:'想法 → 可开工：复述、调研、PE 对齐、设计审、计划审',
+  what:'把“从想法到可开工”的老流程串成主链，由 kickoff.py 状态机管理输入契约、角色登记、分诊轮次和阶段门禁。',when:'/kickoff，或“按老流程启动一个新需求”。',out:'可以开工的 Decision / Spec / Plan，以及一段人话汇报。'},
+ {id:'req-discover',z:'align',main:1,role:'对齐前先理解材料，找出冲突与关键未知',
+  what:'梳理 investigations 与调研材料，澄清探索目标，形成方向决策的依据。',when:'想法还模糊，或 req-align 缺起草依据。',out:'方向依据、待决问题清单。'},
+ {id:'req-align',z:'align',main:1,role:'判断合同影响，起草与审查 Decision / Spec',
+  what:'在计划之前路由：无合同变更走快路；否则走 Decision、Spec 两道 gate，产出 decision.md / spec.md（含 Rule Matrix、Journey、套件）。',when:'新增或变更需求。',out:'批准的 Decision / Spec。'},
+ {id:'grill-me-smartly',z:'align',role:'Questioner + Answerer 代 Owner 审问 Spec',
+  what:'能由代码与文档回答的问题由 Answerer 查证作答，只有意图、偏好、风险取舍才回到 Owner。',when:'高风险 Spec gate。',out:'收敛后的 Spec 与少量 Owner 决策点。'},
+ {id:'engineering-probe',z:'align',role:'用最低成本拿技术证据',
+  what:'容量边界、故障行为、方案可行性等取舍，结论取决于未验证的技术事实时使用。',when:'“性能可能不够”“两种方案选哪个”。',out:'带证据的取舍结论。'},
+ {id:'prototype',z:'align',role:'一次性原型回答设计问题',
+  what:'多方案的丢弃式原型；需要挂进真实应用外壳时用 preview-design。',when:'状态模型或 UI 形状没想清楚。',out:'选定的形状，回流到 Spec。'},
+ // 设计与计划
+ {id:'impl-planning',z:'plan',main:1,role:'从批准的合同生成 Plan、Ticket 与 DAG',
+  what:'按可独立验收的交付切片拆 Ticket，写依赖边（implementation / acceptance / release）与验证计划。只建合同，不维护运行状态。',when:'Decision / Spec 已批准。',out:'plan.md、tickets/、依赖图。'},
+ {id:'plan-review',z:'plan',main:1,role:'审 Plan / Ticket / DAG 的可行性与风险',
+  what:'full-review 用模板简报，至少一位 fresh reviewer；命中数据完整性、跨模块写入等信号必须走 full-review。',when:'Plan 初次成形，或同一 Attempt 内重切票。',out:'approval，或受影响范围的 findings。'},
+ {id:'codebase-design',z:'plan',role:'模块深度、接缝、locality 的共同语汇',
+  what:'设计模块接口、找加深机会、决定 seam 放在哪。被计划与审阅共同引用。',when:'Plan 涉及新模块或边界调整。',out:'模块边界的设计判断。'},
+ // 实施
+ {id:'dev-loop',z:'build',kind:'sm',main:1,role:'批准的 Plan → Gate：Ticket 推进、审阅、走查、Gate，看板显示进展',
+  what:'dev_loop.py 给出包级主线、每张票的局面与下一步、agent 与模型路由；view --serve 起本地看板，每 5 分钟刷新。',when:'实施包开工到收尾全程。',out:'当前进展与下一步命令。'},
+ {id:'dev-with-track',z:'build',kind:'cli',main:1,role:'Ticket readiness、Evidence、satisfy、Gate',
+  what:'拥有 Ticket 状态与证据：判断哪些票可开工、登记证据、satisfy、retire，最后写 Gate。同一 Attempt 重切票用 package init 对齐。',when:'批准的 Plan 正式开始或恢复执行。',out:'state.json 中的票状态与证据。'},
+ // 审阅
+ {id:'do-review',z:'review',kind:'sm',main:1,role:'正式审阅编排：13 行状态表驱动',
+  what:'固定 revision，按局面给出唯一 next：开轮、登记、分诊、修复、复审核实、新组确认、导出证据。记录包外存放，主控判断自动留痕。',when:'每张票实现返回后；终审用 create --terminal。',out:'收敛的审阅组与 review 证据。'},
+ {id:'review-code',z:'review',kind:'agent',role:'Track A · 行为、错误、安全、性能、规范',
+  what:'从入口到结果追踪完整 diff；仓库规范、code smell、模块深度一并审，区分 hard violation 与 judgement call。',when:'每个全范围轮的默认轨。',out:'verdict + findings 索引。'},
+ {id:'review-code-by-spec',z:'review',kind:'agent',role:'Track C · 对照 Spec / Plan 的忠实度',
+  what:'查遗漏需求、scope creep、状态机与跨模块 seam 是否与合同一致。',when:'每个全范围轮的默认轨。',out:'verdict + findings 索引。'},
+ {id:'safety-review',z:'review',kind:'agent',role:'Safety · 数据完整性、权限、并发、外部副作用',
+  what:'条件触发的附加轨，不是默认第四轨。',when:'diff 触及安全信号时由主控追加。',out:'verdict + findings 索引。'},
+ {id:'architecture-review',z:'review',kind:'agent',role:'终审可选 Track B；也用于 req-align 设计审查',
+  what:'Package checkpoint 模式只答三问：同一业务面单一入口、门禁粒度、共享约束走统一通道。',when:'req-align 设计审查；终审时外层（页面、接口、编排）有改动。',out:'verdict + findings 索引。'},
+ // 验证
+ {id:'run-acceptance',z:'verify',main:1,role:'协调独立验收者走查 Journey',
+  what:'子代理用浏览器逐步走查并截图，计时步骤才用 Playwright；主控只处理上报、核对截图、判定通过。',when:'终审收敛之后。',out:'journey-step 证据。'},
+ {id:'validation-harness',z:'verify',role:'可重放的验收环境、种子与数据',
+  what:'让走查能从零重来；排查走查不稳定或对象状态已变。',when:'准备验收环境，或走查不可复现。',out:'可重放的 harness。'},
+ // 沉淀
+ {id:'backfill-stable-docs',z:'retain',role:'把批准的长期知识写回 stable docs',
+  what:'审计 durable delta，Owner 批准的子集写入稳定文档，并退休已吸收的实施包。',when:'Gate pass 之后。',out:'更新的稳定文档。'},
+ {id:'learn-lessons',z:'retain',role:'提炼可复用的实现与排障经验',
+  what:'从完成的工作、复盘、findings 里抽出非显然的陷阱与恢复路径。',when:'里程碑或复盘后。',out:'经验条目。'},
+ {id:'knowledge-manager',z:'retain',main:1,role:'一键吸收经验、长期语义与环境改进',
+  what:'显式调用时统一收拢 learn-lessons、backfill 等的产出。',when:'Owner 主动发起。',out:'知识库更新。'},
+ // 横切
+ {id:'principal-engineer',z:'cross',role:'常驻工程负责人：值不值得做、做到哪',
+  what:'主控带着查清的事实来对齐业务与架构判断，判断沉淀在 docs/principal/。',when:'范围取舍、新增状态或服务、旧决定可能被推翻。',out:'决策与理由。'},
+ {id:'dispatcher',z:'cross',role:'委派、资源隔离、receipt、独立审查',
+  what:'定义执行范围与 brief，按 write ownership 选择执行者，核实返回并安排 delta review。',when:'任何使用子代理的工作。',out:'派发与返回的闭环。'},
+ {id:'business-alignment',z:'cross',role:'和不在对话里的人对齐',
+  what:'向业务方问事实、请对方拍板、汇报演示，或给另一个 agent 写对齐文。',when:'业务假设未确认、需要拍板。',out:'问卷、确认材料、汇报页。'},
+ {id:'handoff',z:'cross',role:'交接快照与续接 prompt',
+  what:'生成下一位 agent 可独立使用的交接内容，包内任务以 state 为恢复入口。',when:'换会话、换执行者。',out:'交接文件 + 启动 prompt。'},
+];
+const E=[
+ ['req-discover','req-align','main'],
+ ['req-align','impl-planning','main','合同批准'],['impl-planning','plan-review','main'],
+ ['plan-review','dev-with-track','main','package init'],
+ ['dev-with-track','do-review','main','实现返回'],['do-review','dev-with-track','back','export → satisfy'],
+ ['do-review','run-acceptance','main','终审收敛'],['run-acceptance','knowledge-manager','main','Gate pass'],['knowledge-manager','backfill-stable-docs'],['knowledge-manager','learn-lessons'],
+ ['grill-me-smartly','req-align'],['engineering-probe','req-align'],['prototype','req-align'],
+ ['codebase-design','impl-planning'],
+ ['do-review','review-code'],['do-review','review-code-by-spec'],['do-review','safety-review'],['do-review','architecture-review'],['architecture-review','req-align'],
+ ['validation-harness','run-acceptance'],
+ ['principal-engineer','req-align'],
+ ['business-alignment','req-discover'],
+];
+const byId=Object.fromEntries(N.map(n=>[n.id,n]));
+const zname=id=>id==='cross'?'横切':(ZONES.find(z=>z.id===id)||{}).t;
+const WF=new Set(['kickoff','dev-loop']);
+const KIND={sm:['sm','状态机'],cli:['cli','CLI'],agent:['agent','leaf']};
+
+const zonesEl=document.getElementById('zones');
+ZONES.forEach((z,i)=>{
+  const el=document.createElement('div');el.className='zone';el.style.background=`var(${z.bg})`;
+  el.innerHTML=`<div class="no">${z.no}</div><h2>${z.t}</h2><div class="sub">${z.s}</div><div class="nodes"></div><div class="tools"><span class="lbl">工具</span></div>`;
+  el.dataset.zone=z.id;zonesEl.appendChild(el);
+});
+N.forEach(n=>{
+  const tier=WF.has(n.id)?'wf':(n.main||n.z==='cross')?'':'tool';
+  const host=tier==='wf'?document.getElementById('wfrow'):n.z==='cross'?document.querySelector('#band .nodes'):document.querySelector(`.zone[data-zone="${n.z}"] ${tier==='tool'?'.tools':'.nodes'}`);
+  const el=document.createElement('div');el.className='node'+(tier?' '+tier:(n.main?' main':''));el.id='n-'+n.id;
+  const k=KIND[n.kind];
+  el.innerHTML=`<div class="nm"><span>${n.name||n.id}</span>${k?`<span class="tag ${k[0]}">${k[1]}</span>`:''}</div><div class="rl">${n.role}</div>`;
+  if(tier==='wf')el.style.gridColumn=n.id==='kickoff'?'1 / span 2':'3 / span 3';
+  el.onmouseenter=()=>focus(n.id);el.onmouseleave=()=>focus(null);el.onclick=()=>openPanel(n.id);
+  host.appendChild(el);
+});
+
+document.querySelectorAll('.tools').forEach(t=>{if(t.children.length<2)t.remove()});
+const svg=document.getElementById('wires'),map=document.getElementById('map');
+const NS='http://www.w3.org/2000/svg';
+function box(id){const r=document.getElementById('n-'+id).getBoundingClientRect(),m=map.getBoundingClientRect();
+  return {l:r.left-m.left,r:r.right-m.left,t:r.top-m.top,b:r.bottom-m.top,cx:(r.left+r.right)/2-m.left,cy:(r.top+r.bottom)/2-m.top}}
+function draw(){
+  svg.innerHTML='<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9z" fill="#b4532a"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9z" fill="#a9a293"/></marker></defs>';
+  E.forEach(([a,b,type,label])=>{
+    const A=box(a),B=box(b),za=byId[a].z,zb=byId[b].z;let d,lx,ly;
+    if(za==='cross'){ // from band upward
+      d=`M${A.cx},${A.t} C${A.cx},${A.t-60} ${B.cx},${B.b+60} ${B.cx},${B.b+2}`;
+    }else if(za===zb){ // same column: bulge on the left
+      const up=B.cy<A.cy, x=A.l, bend=x-34;
+      d=`M${x},${A.cy} C${bend},${A.cy} ${bend},${B.cy} ${B.l-1},${B.cy}`;
+      if(type==='main'){d=`M${A.cx},${A.b} L${B.cx},${B.t-2}`;}
+    }else if(B.l>A.r){ // forward
+      const dx=Math.max(40,(B.l-A.r)/2);
+      d=`M${A.r},${A.cy} C${A.r+dx},${A.cy} ${B.l-dx},${B.cy} ${B.l-2},${B.cy}`;lx=(A.r+B.l)/2;ly=Math.min(A.t,B.t)-9;
+    }else{ // back edge, routed below
+      const mx=(A.l+B.r)/2,ya=A.b-10,yb=B.b-10;
+      d=`M${A.l},${ya} C${mx},${ya} ${mx},${yb} ${B.r+2},${yb}`;
+    }
+    const p=document.createElementNS(NS,'path');p.setAttribute('d',d);
+    const te=[a,b].some(x=>document.getElementById('n-'+x).classList.contains('tool'));p.setAttribute('class','edge'+(type?' '+type:'')+(te?' te':''));p.dataset.a=a;p.dataset.b=b;
+    p.setAttribute('marker-end',type?'url(#ah)':'url(#ag)');svg.appendChild(p);
+    if(label&&lx){const t=document.createElementNS(NS,'text');t.setAttribute('x',lx);t.setAttribute('y',ly);t.setAttribute('text-anchor','middle');t.setAttribute('class','elabel');t.textContent=label;svg.appendChild(t);}
+  });
+}
+function focus(id){
+  map.classList.toggle('dim',!!id);
+  document.querySelectorAll('.node').forEach(n=>n.classList.remove('hl'));
+  svg.querySelectorAll('.edge').forEach(p=>{const on=id&&(p.dataset.a===id||p.dataset.b===id);p.classList.toggle('hl',!!on);
+    if(on){document.getElementById('n-'+p.dataset.a).classList.add('hl');document.getElementById('n-'+p.dataset.b).classList.add('hl');}});
+  if(id)document.getElementById('n-'+id).classList.add('hl');
+}
+function openPanel(id){
+  const n=byId[id],rel=[...new Set(E.filter(e=>e[0]===id||e[1]===id).map(e=>e[0]===id?e[1]:e[0]))];
+  document.querySelectorAll('.node').forEach(x=>x.classList.toggle('on',x.id==='n-'+id));
+  document.getElementById('pc').innerHTML=`<div class="zn">${zname(n.z)}${n.kind?' · '+KIND[n.kind][1]:''}</div><h4>${n.name||n.id}</h4><div class="rl">${n.role}</div>
+   <dl><dt>做什么</dt><dd>${n.what}</dd><dt>什么时候用</dt><dd>${n.when}</dd><dt>产出</dt><dd>${n.out}</dd>
+   ${rel.length?`<dt>和谁组合</dt><dd class="chips">${rel.map(r=>`<button onclick="openPanel('${r}')">${byId[r].name||r}</button>`).join('')}</dd>`:''}</dl>`;
+  document.getElementById('panel').classList.add('open');
+}
+function closePanel(){document.getElementById('panel').classList.remove('open');document.querySelectorAll('.node.on').forEach(x=>x.classList.remove('on'))}
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel()});
+window.addEventListener('resize',draw);
+requestAnimationFrame(draw);document.querySelector('.scroller').addEventListener('animationend',draw);document.fonts&&document.fonts.ready.then(draw);
+</script>
+</body>
+</html>

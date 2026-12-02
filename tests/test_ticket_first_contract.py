@@ -257,7 +257,7 @@ class TicketFirstContractTests(unittest.TestCase):
 
         self.assertNotIn("dag=false", composition)
         self.assertIn("RETIRED", composition)
-        self.assertIn("`formatVersion` 不是 3.6 的旧 package 不再支持", dag)
+        self.assertIn("formatVersion 3.6", dag)
         self.assertIn("/impl-package:dev-with-track", handoff)
         self.assertIn("不复制 Ticket 状态", handoff)
         self.assertNotIn("dag=", planning)

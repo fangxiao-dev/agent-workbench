@@ -35,7 +35,7 @@ Completion criterion: every dispatch records its phase and resolved reviewer lea
 
 ## Review group continuation
 
-Applies to every review (`initial` rounds, `finding-closure`, `terminal-final`, `N rounds` and `Loop`). A review group owns the findings it raises: it keeps reviewing until the same group has verified each fix, and a fresh group then confirms. The ordered state table in `docs/skill-design/review-workflow-state-table-261129.md` is the single source for the next step: `review_rounds.py status` prints `state`, the unique `next` command, and `alternatives` for choices the parent owns. `open`, `record`, `triage` and `export` print the same fields; failures state `<state>: <reason>` and `改正：<command>`.
+Applies to every review (`initial` rounds, `finding-closure`, `terminal-final`, `N rounds` and `Loop`). A review group owns the findings it raises: it keeps reviewing until the same group has verified each fix, and a fresh group then confirms. The ordered state table in `plugin-marketplace/plugins/impl-package/skills/impl-package/references/review-workflow-state-table.md` is the single source for the next step: `review_rounds.py status` prints `state`, the unique `next` command, and `alternatives` for choices the parent owns. `open`, `record`, `triage` and `export` print the same fields; failures state `<state>: <reason>` and `改正：<command>`.
 
 Principles (everything else is the tables):
 
