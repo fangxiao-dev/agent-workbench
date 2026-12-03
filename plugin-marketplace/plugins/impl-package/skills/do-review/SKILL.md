@@ -54,7 +54,7 @@ allowed-tools:
 
 ## 3. Dispatch Independent Rounds
 
-0. `review_ledger.py create --package P --base B --head H --source S --ticket T01` 之后（终审 ledger 另加 `--terminal`，全范围轮缺省 `terminal-final`），每一步都照上一条命令输出的 `next` 执行（closure、新组确认也由 `next` 给出），需要判断时才用 `alternatives`；不要另拼序列。偏离两者时照常可执行，在 `open`、`triage` 或 `export --apply` 上加 `--reason <原因>`（CLI 自动记入 ledger 的 `decisions`）。
+0. `review_ledger.py create --package P --base B --head H --source S --ticket T01` 之后（终审 ledger 另加 `--terminal`，全范围轮缺省 `terminal-final`），每一步都照上一条命令（或 `review_rounds.py status`）输出里的 `next` 执行（closure、新组确认也由 `next` 给出），需要判断时才用 `alternatives`；不要另拼序列。偏离两者时照常可执行，在 `open`、`triage` 或 `export --apply` 上加 `--reason <原因>`（CLI 自动记入 ledger 的 `decisions`）。
 
 `open` 的 group/phase/succeeds/track 都按状态缺省：首轮 `g1` + `initial` + Track A/C，plan 阶段 Track C，closure 阶段单个 Closure，新组自动 `--succeeds` 链尾组。`record` 从报告四行头读 verdict/track/head，最后一轨返回时自动关轮；`close` 仅保留为幂等别名。`next` 是唯一主命令，`alternatives` 列出主控按报告判断时可选的其他合法命令（例如 `triage done --reason` 放弃候选、`triage reopen`、同 phase 重跑）。错误写 `<状态>: <原因>` 与 `改正：<命令>`。所有命令输出都带 `state`/`next`/`alternatives`。轮次关闭前不得派修复、不得写 canonical summary、不得报告本轮结论。组未收敛时 `export` 拒绝；收敛后 `export --ledger L --apply` 经现有 `evidence add` 整批写入 `supporting` 记录（`reviewGroup`/`reviewRound`/revision 相同即幂等），`export --ledger L` 只预览 `records`。组名在一个审阅目录内只归属一个 ledger：重名 `open` 会拒绝，续审回原 ledger，换新组用本 ledger 的 `next`（`--succeeds` 只接受本 ledger 的组）。
 
