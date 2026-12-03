@@ -67,7 +67,7 @@ When reviewing, treat any new always-visible explanatory subtext as a defect.
   Use for hover, selected, disabled, loading, focus, danger, and primary/secondary action states.
 
 - `references/inline-feedback-and-confirmation.md`
-  Use for inline validation lists, derived values that should update on edit, per-row undo, confirmation dialogs that state consequences, disabled-in-this-view actions, and switches between two equal view bases.
+  Use before adding a button, step, or confirmation the user must act on (safe defaults, asking the user to check a system choice only when it is really uncertain, asking once), and for inline validation lists, derived values that should update on edit, per-row undo, confirmation dialogs that state consequences, disabled-in-this-view actions, and switches between two equal view bases.
 
 - `references/server-data-boundaries.md`
   Use when structuring a private or personalized page, deciding whether data belongs behind a Suspense boundary, preserving access-before-data-read order, or extracting async content for tests. Explains when a stable shell is useful and when this pattern is unnecessary.
@@ -89,7 +89,7 @@ For most UI refactors, load these in order:
 For drawer-heavy work, add `references/drawers.md`.
 For repeated data or ingredients/items/orders, add `references/tables-lists-rows.md`.
 For feedback about “looks wrong when hovered/selected/disabled”, add `references/visual-states.md`.
-For validation, confirmation, undo, or view-switch behavior, add `references/inline-feedback-and-confirmation.md`.
+For validation, defaults, confirmation, undo, or view-switch behavior, add `references/inline-feedback-and-confirmation.md`.
 
 ## Output Expectations
 

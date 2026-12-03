@@ -1,6 +1,6 @@
 # Inline Feedback And Confirmation
 
-Use this reference when a form or detail page shows validation problems, derived values, undo, confirmation dialogs, or view switches.
+Use this reference when a form or detail page shows validation problems, derived values, undo, confirmation dialogs, or view switches, or when a design is about to ask the user for an extra button, step, or confirmation.
 
 ## Core Principles
 
@@ -11,6 +11,9 @@ Use this reference when a form or detail page shows validation problems, derived
 
 ## Rules
 
+- **Default safely instead of adding a step.** When the system can resolve something without hiding a real error, do it and show one non-blocking notice saying what changed (e.g. round line amounts to cents only when the original values already reconcile). Do not add a button or a step that asks the user to do it.
+- **Confirm a system choice only when it is really uncertain, and finish in the dialog.** When the system cannot safely decide for the user, open a dialog with its best choice prefilled; the user can change the choice there and complete the original action without going back to the page. A choice the system is sure of needs no such dialog; an action with a real consequence is still confirmed (below).
+- **Ask once.** Remember the user's choice so the same question about the same thing does not come back while the facts it rested on are unchanged.
 - **Inline first, confirm on consequence.** List problems next to the action while the user edits; change the action label to reflect the state (e.g. "提交" → "带问题提交"). If the action has a consequence the user should accept, confirm once in a dialog that repeats the same list. Both, not either.
 - **Derived values update on edit.** When a value follows from a simple formula (tax = net × rate), recompute it as the user types and persist on save/submit. Do not add a "recalculate" button.
 - **Independent checks stay independent.** Two signals that share a location each follow their own condition. Example: "此行不平" depends only on whether amounts match; "撤回修改" depends only on whether the row differs from the source. Never gate one on the other.
@@ -22,6 +25,10 @@ Use this reference when a form or detail page shows validation problems, derived
 
 ## Common Defects
 
+- A button the user must click for a fix the system could safely apply itself.
+- The user is asked to verify a choice the system is sure of.
+- An uncertainty dialog that only says to go back and fix it on the page.
+- The same question returns although the user answered it and nothing changed.
 - A row still says "此行不平" after the user fixed the visible value, because a hidden derived value was locked.
 - An undo link only appears when a warning is present.
 - A confirmation dialog enumerates every theoretical consequence.
@@ -31,6 +38,9 @@ Use this reference when a form or detail page shows validation problems, derived
 
 ## Checks
 
+- Run a safely resolvable case: does it finish with no extra click and one notice?
+- Run a certain system choice and an uncertain one, both without other consequences: does only the uncertain one open a dialog, and can it be corrected and completed there?
+- Repeat the answered case unchanged: does the question stay away?
 - Edit a value: do derived values, the inline problem list, and the action label update immediately?
 - Fix the problem: do the list and the warning disappear without another click?
 - Open the confirmation: does it open instantly and list only applicable consequences?
