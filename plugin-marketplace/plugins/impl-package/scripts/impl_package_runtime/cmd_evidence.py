@@ -148,7 +148,7 @@ def _validate_journey_step_order(state: dict[str, Any], spec: dict[str, Any], re
     # 顺序只约束承接链：承接为“—”的步骤开一条新链，可单独起 run 或补走。
     chained = current_position > 0 and handoff != "—"
     if chained and not steps_by_position:
-        # 按影响范围复测：新 run 可从受影响步骤起步，但承接须对上其他 run 上一步的有效 outputRef。
+        # 新 run 从有承接的步骤起步时，承接须对上其他 run 上一步的有效 outputRef（reach 不跨 run 合并）。
         previous_step = steps[current_position - 1]
         inherited = record.get("inputRef")
         ok = isinstance(inherited, str) and any(
@@ -165,7 +165,7 @@ def _validate_journey_step_order(state: dict[str, Any], spec: dict[str, Any], re
             raise StateError(
                 f"Journey run {record['runId']} must start at {steps[0]['id']} 或承接为“—”的步骤；"
                 "若第 1 步刚因对象复用被拒，先修正第 1 步的 outputRef/inputRef 再按 Spec 顺序重试。"
-                "按影响范围复测时可从受影响步骤起步，但其 inputRef 须等于其他 run 上一步的 outputRef"
+                "从有承接的步骤起步时 inputRef 须等于其他 run 上一步的 outputRef（该 run 不计入 reach）"
             )
         return
     chain_end = current_position

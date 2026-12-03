@@ -137,7 +137,6 @@ def _v36_acceptance_status(
         surface_counts = {surface: 0 for surface in ("page", "file", "api", "log")}
         manual_walkthroughs: set[tuple[str, str]] = set()
         run_rows = []
-        env_valid: dict[str, list[dict[str, list[dict[str, Any]]]]] = {}
         for (journey_id, _run_id), records in run_records.items():
             if journey_id != journey["id"]:
                 continue
@@ -192,7 +191,6 @@ def _v36_acceptance_status(
                 reach += 1
             if reach == len(journey["steps"]):
                 complete_journeys.add(journey["id"])
-            env_valid.setdefault(environment, []).append(valid_by_step)
             best_reach = max(best_reach, reach)
             best_rehearsal_reach = max(best_rehearsal_reach, rehearsal_reach)
             for surface, count in run_surface_counts.items():
@@ -203,32 +201,6 @@ def _v36_acceptance_status(
                 "rehearsalReach": rehearsal_reach,
                 "surfaceCounts": run_surface_counts,
             })
-        # 按影响范围复测：跨 run 每步取最新有效证据，承接处用 inputRef==上一步 outputRef 校验（沿用步已按 carriedForward 计入有效）。
-        for runs_valid in env_valid.values():
-            if len(runs_valid) < 2:
-                continue
-            outputs: set[str | None] | None = None
-            merged = 0
-            for index, step in enumerate(journey["steps"]):
-                expected_surface = _journey_expected_surface(step)
-                candidates = [
-                    record
-                    for valid_by_step in runs_valid
-                    for record in valid_by_step[step["id"]]
-                    if record["surface"] == expected_surface
-                    and (
-                        index == 0
-                        or step["handoff"] == "—"
-                        or (record.get("inputRef") and record["inputRef"] in outputs)
-                    )
-                ]
-                if not candidates:
-                    break
-                outputs = {record.get("outputRef") for record in candidates}
-                merged += 1
-            if merged == len(journey["steps"]):
-                complete_journeys.add(journey["id"])
-            best_reach = max(best_reach, merged)
         journey_rows.append({
             "id": journey["id"],
             "title": journey["terminalResult"],

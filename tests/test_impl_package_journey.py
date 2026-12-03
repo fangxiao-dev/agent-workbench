@@ -1142,24 +1142,47 @@ def test_ancestor_revision_is_accepted_then_stale_and_non_ancestor_is_rejected(t
     assert status["journeys"][0]["reach"] == 0
 
 
-def test_dash_handoff_step_can_start_its_own_run_and_counts_toward_reach(tmp_path: Path) -> None:
+def test_dash_handoff_step_appends_to_a_run_and_reach_never_merges_runs(tmp_path: Path) -> None:
     repo, package = _make_package(tmp_path / "dash", spec=SPEC.replace("| 账单 ID |", "| — |"), initialized=True)
     revision = _git(repo, "rev-parse", "HEAD")
-    for run_id, step_id in (("run-1", "J1-S1"), ("redo", "J1-S2")):
+
+    def reach() -> int:
+        state = _state(package)
+        status = engine._v36_acceptance_status(package, state, engine._validate_state(package, state), revision, attempt_active=True)
+        return status["journeys"][0]["reach"]
+
+    for run_id, step_id in (("run-1", "J1-S1"), ("run-2", "J1-S2")):
         result = _cli(repo, package, "evidence", "add", input_value=_journey_record(revision, step_id, run_id=run_id))
         assert result.returncode == 0, result.stderr
-    # 不同链之间不限顺序
-    back = _cli(repo, package, "evidence", "add", input_value=_journey_record(revision, "J1-S1", run_id="redo"))
-    assert back.returncode == 0, back.stderr
-    state = _state(package)
-    status = engine._v36_acceptance_status(package, state, engine._validate_state(package, state), revision, attempt_active=True)
-    assert status["journeys"][0]["reach"] == 2
+    assert reach() == 1
+
+    appended = _cli(repo, package, "evidence", "add", input_value=_journey_record(revision, "J1-S2"))
+    assert appended.returncode == 0, appended.stderr
+    assert reach() == 2
 
     chained_repo, chained_package, chained_revision = _init_v36(tmp_path / "chained")
     record = _journey_record(chained_revision, "J1-S2", run_id="redo")
     rejected = _cli(chained_repo, chained_package, "evidence", "add", input_value=record)
     assert rejected.returncode != 0
     assert "must start at J1-S1" in rejected.stderr
+
+
+@pytest.mark.parametrize("command", [("evidence", "add"), ("evidence", "carry-forward")])
+def test_write_command_rejects_execution_record_drift_before_writing(tmp_path: Path, command: tuple[str, str]) -> None:
+    repo, package, revision = _init_v36(tmp_path)
+    assert _cli(repo, package, "evidence", "add", input_value=_suite_record(revision, "S-resolver")).returncode == 0
+    record = package / "execution/initial/execution-record.md"
+    record.write_text(record.read_text(encoding="utf-8").replace("active", "frozen", 1), encoding="utf-8")
+    before = (package / ".impl-package/state.json").read_bytes()
+
+    if command[1] == "add":
+        result = _cli(repo, package, *command, input_value=_journey_record(revision, "J1-S1"))
+    else:
+        result = _cli(repo, package, *command, "--key", "suite:S-resolver", "--to", revision, "--reason", "r", "--judged-by", "agent")
+
+    assert result.returncode != 0
+    assert "Execution Record lifecycle projection mismatch" in result.stderr
+    assert (package / ".impl-package/state.json").read_bytes() == before
 
 
 def test_write_command_rebuilds_drifted_progress_and_reports_refresh_failure(tmp_path: Path) -> None:
@@ -1169,7 +1192,7 @@ def test_write_command_rebuilds_drifted_progress_and_reports_refresh_failure(tmp
     batch = tmp_path / "batch.json"
     batch.write_text(json.dumps(_suite_record(revision, "S-resolver")), encoding="utf-8")
     dry = _cli(repo, package, "evidence", "check", "--file", str(batch))
-    assert dry.returncode == 0, dry.stderr
+    assert dry.returncode != 0 and "progress projection mismatch" in dry.stderr
     assert progress.read_text(encoding="utf-8") == "drift\n"
 
     with patch("impl_package_runtime.validate_state._refresh_projections", side_effect=engine.StateError("disk full")):
@@ -2610,7 +2633,7 @@ def test_sync_predecessors_rereads_plan(tmp_path: Path) -> None:
     assert _cli(repo, package, "package", "sync-predecessors").returncode == 0
 
 
-def test_scoped_retest_combines_carried_step_with_rewalked_tail_across_runs(tmp_path: Path) -> None:
+def test_scoped_retest_counts_rewalked_tail_only_within_the_same_run(tmp_path: Path) -> None:
     repo, package, revision = _init_v36(tmp_path)
     assert _cli(repo, package, "evidence", "add", input_value=[_run_setup_record(revision)]).returncode == 0
     assert _cli(repo, package, "evidence", "add", input_value=[
@@ -2644,6 +2667,10 @@ def test_scoped_retest_combines_carried_step_with_rewalked_tail_across_runs(tmp_
     tail["inputRef"] = "bill-123"
     ok = _cli(repo, package, "evidence", "add", input_value=tail)
     assert ok.returncode == 0, ok.stderr
+    assert reach() == 1  # 另一个 run 的尾步不与 run-1 拼接
+    # 同一 run 重登尾步（沿用的前序步 + 重走的尾步）
+    again = _cli(repo, package, "evidence", "add", input_value=_journey_record(head, "J1-S2"))
+    assert again.returncode == 0, again.stderr
     assert reach() == 2
 
 
