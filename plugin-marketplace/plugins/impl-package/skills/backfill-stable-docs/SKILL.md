@@ -40,6 +40,8 @@ description: 当需要审计 durable knowledge delta、把 owner 批准的子集
 4. 标准包 item ID 使用 `<source-relative-path>::<delta-id>`，由来源提供稳定且可读的 delta ID；兼容分支在现有报告中使用同样可追踪的来源路径和 delta 标识，不要求包 schema 提供字段。
 5. 标准包输出 report 和 audit JSON；兼容分支复用已有输出形状（如有），不新增中间 JSON、manifest 或 package 记录；任何路径均不修改 stable docs、pending 或 package。
 
+对一个具体任务包做 audit（点名回刷、包收口、删除它的任何材料之前）时，inventory 之外必须按 [Package Sweep](references/package-sweep.md) 清扫包材料。inventory 的 `manualDurableDeltaReviewCandidates` 是脚本读不出增量的包，需人工读其 Gate。
+
 审计阶段的判断提醒按需读取 [Audit Runbook](references/audit-runbook.md)、[Audit JSON](references/audit-json-contract.md)、[Source Selection](references/source-selection-and-pending-consumption.md) 与 [Constraint Routing](references/constraint-extraction-and-routing.md)。
 
 在标准脚本路径下，Gate 不存在表示没有 Gate 证据；字段不完整、comparison commit 不可用或尚未进入 `targetBranch` 时不得形成 gap-catching/retirement 候选，但 pending-registry 仍可人工审计。Gate Durable Deltas 为 `none` 时不产生候选。显式来源兼容分支不要求 Gate 证据，但仍须按指定来源和 current evidence 人工形成候选并完成同样的校准。
@@ -63,7 +65,7 @@ Apply 的批准集合、写集与 destructive 边界提醒按需读取 [Apply Ru
 
 ## Retirement
 
-仅当 package Gate terminal、实现已到达 target branch、所有 durable delta 已吸收/关闭，且没有 inbound reference 或剩余活动材料时，才列为删除候选；删除仍需要 owner 明确授权。删除前把 `decision.md`（连同后续补充决定）转成 ADR：优先用仓库本地 ADR 模板，没有时用 `assets/adr-template.md`。
-Retirement 的终态、目标分支、delta 吸收和入站引用核对按需读取 [Package Retirement Runbook](references/package-retirement-runbook.md)。
+仅当 package Gate terminal、实现已到达 target branch（或删包与实现随同一个 PR 进入）、所有 durable delta 与清扫项已吸收/关闭，且没有 inbound reference 或剩余活动材料时，才列为删除候选；删除仍需要 owner 明确授权。终态 Attempt 的过程材料可先于整包删除，条件见下方 runbook。删包前把 `decision.md`（连同后续补充决定）转成 ADR：优先用仓库本地 ADR 模板，没有时用 `assets/adr-template.md`。
+过程材料删除，以及 Retirement 的终态、目标分支、delta 吸收和入站引用核对，读取 [Package Retirement Runbook](references/package-retirement-runbook.md)。
 
 先由本 skill 根据权威结果确定 audit/apply/verify/retirement 各阶段、计数、剩余项和是否收口。

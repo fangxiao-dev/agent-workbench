@@ -480,7 +480,7 @@ situations:
       - id: record-durable-delta
         default: true
         by: main-session
-        do: "impl_package_state.py --package <package> gate pass --comparison-commit <commit> --reason <reason> --durable-delta <path>"
+        do: "impl_package_state.py --package <package> gate pass --comparison-commit <commit> --reason <reason> --durable-delta '<delta-id>: <事实增量及 truth pointer>'"
         effect: "完成 Gate 前 Stage 7"
     escape: true
 

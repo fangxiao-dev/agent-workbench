@@ -702,6 +702,26 @@ def test_gate_stage7_complete_is_false_when_only_a_prior_attempts_gate_exists() 
     assert fact.value is False
 
 
+@pytest.mark.parametrize("reason, expected", [("none", False), ("no durable project knowledge", True)])
+def test_gate_stage7_complete_keeps_legacy_reason_line_semantics(reason: str, expected: bool) -> None:
+    legacy = _coverage_context(
+        [],
+        gate_verdict="blocked",
+        gate_text=f"## Durable Deltas\n- Reason: {reason}\n",
+    )
+    current = _coverage_context(
+        [],
+        gate_verdict="blocked",
+        gate_text=f"## Durable Deltas\n- none\n- Reason: {reason}\n",
+    )
+
+    legacy_fact = situation._when_gate_stage7_complete(legacy)
+    current_fact = situation._when_gate_stage7_complete(current)
+
+    assert legacy_fact.value is expected
+    assert current_fact.value is expected
+
+
 def test_near_terminal_gate_is_false_when_only_a_prior_attempts_gate_exists() -> None:
     # Tickets are not all terminal, so `near_terminal_gate` must fall through to
     # the Gate check; a stale prior-Attempt Gate must not count, otherwise

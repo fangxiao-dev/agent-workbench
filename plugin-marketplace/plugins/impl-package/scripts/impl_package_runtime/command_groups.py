@@ -347,13 +347,25 @@ def _parser(group: str) -> argparse.ArgumentParser:
             child.add_argument("--comparison-commit", required=True)
             child.add_argument("--reason", required=True)
             child.add_argument("--evidence", action="append", default=[])
-            child.add_argument("--durable-delta", action="append", default=[])
+            child.add_argument(
+                "--durable-delta",
+                action="append",
+                default=[],
+                metavar='"<delta-id>: <事实增量及 truth pointer>"',
+                help='one line per delta, e.g. --durable-delta "DD-1: fact and truth pointer"',
+            )
             child.add_argument("--no-durable-delta-reason")
             child.add_argument("--environment")
             child.add_argument("--commit", action="store_true", help="after the Gate is written, commit only the package directory (no attribution trailer)")
         pre = commands.add_parser("preflight", help="read-only: run every `gate pass` check and list gaps with fix commands")
         pre.add_argument("--comparison-commit", help="default: HEAD")
-        pre.add_argument("--durable-delta", action="append", default=[])
+        pre.add_argument(
+            "--durable-delta",
+            action="append",
+            default=[],
+            metavar='"<delta-id>: <事实增量及 truth pointer>"',
+            help='one line per delta, e.g. --durable-delta "DD-1: fact and truth pointer"',
+        )
         pre.add_argument("--no-durable-delta-reason")
         pre.add_argument("--json", action="store_true")
         pre.add_argument("--quiet", action="store_true", help="print nothing; use the exit code")

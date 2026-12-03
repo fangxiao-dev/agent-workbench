@@ -45,6 +45,29 @@ from .validate_state import (
 )
 
 
+DURABLE_DELTA_RE = re.compile(
+    r"^- (?P<delta>[A-Za-z0-9][A-Za-z0-9._-]*)\s*:\s*(?P<text>.+?)\s*$"
+)
+DURABLE_DELTA_HINT = '--durable-delta "<delta-id>: <事实增量及 truth pointer>"'
+
+
+def _durable_delta_error(value: str) -> str | None:
+    if "\n" in value or "\r" in value:
+        invalid = True
+        delta_id = ""
+    else:
+        match = DURABLE_DELTA_RE.fullmatch(f"- {value.strip()}")
+        delta_id = match.group("delta") if match else ""
+        invalid = match is None or delta_id.lower() in {"none", "reason"}
+    if not invalid:
+        return None
+    return (
+        f"invalid --durable-delta value {value!r}; expected one line "
+        "'<delta-id>: <text>' (e.g. 'DD-1: fact and truth pointer'); "
+        "delta-id must match [A-Za-z0-9][A-Za-z0-9._-]* and cannot be 'none' or 'reason'"
+    )
+
+
 def command_checkpoint(
     package: Path,
     subject: str,
@@ -160,7 +183,11 @@ def _v36_gate_items(
         gap("references", (live_references.reason or "package 含活体 package 引用")
             + "；先将每条引用通过 /impl-package:backfill-stable-docs 吸收进 stable docs，再把当前 package 改为引用 stable docs")
     if not durable and not (no_durable_reason and no_durable_reason.strip()):
-        gap("durable", "terminal Gate 需要 Durable Delta 或 --no-durable-delta-reason", "gate pass 加 --durable-delta <路径> 或 --no-durable-delta-reason <原因>")
+        gap(
+            "durable",
+            "terminal Gate 需要 Durable Delta 或 --no-durable-delta-reason",
+            f'gate pass 加 {DURABLE_DELTA_HINT} 或 --no-durable-delta-reason <原因>',
+        )
     return items, status, coverage, live_references
 
 
@@ -192,6 +219,10 @@ def gate_preflight(
     head = _run_git(repo, "rev-parse", "HEAD")
     resolved = _validate_commit(repo, commit or head)
     items: list[dict[str, str]] = []
+    for value in durable:
+        error = _durable_delta_error(value)
+        if error:
+            items.append({"category": "durable", "message": error, "fix": DURABLE_DELTA_HINT})
     try:
         summary = _validate_state(package, state, projections=False)
         lifecycle: Lifecycle = summary["_lifecycle"]
@@ -199,7 +230,7 @@ def gate_preflight(
             ok = lifecycle.gate and lifecycle.gate["verdict"] == "pass"
             if not ok:
                 items.append({"category": "state", "message": f"Attempt {summary['attempt']} 已被 {lifecycle.gate_verdict} Gate 冻结", "fix": ""})
-            return _preflight_result(resolved, items, already_passed=bool(ok))
+            return _preflight_result(resolved, items, already_passed=bool(ok and not items))
         if resolved != head:
             items.append({"category": "state", "message": "terminal Gate comparison commit 必须等于当前 HEAD", "fix": f"--comparison-commit {head}"})
         gate_items, *_ = _v36_gate_items(package, state, summary, resolved, durable, no_durable_reason)
@@ -296,6 +327,10 @@ def command_gate(package: Path, verdict: str, commit: str, reason: str, evidence
     summary = _validate_state(package, state, projections=False)
     repo = _repo_root(package)
     resolved = _validate_commit(repo, commit)
+    for value in durable:
+        error = _durable_delta_error(value)
+        if error:
+            raise StateError(error)
     lifecycle: Lifecycle = summary["_lifecycle"]
     if lifecycle.frozen:
         if lifecycle.gate and lifecycle.gate["verdict"] == verdict and lifecycle.gate["commit"] == resolved:
@@ -337,9 +372,16 @@ def command_gate(package: Path, verdict: str, commit: str, reason: str, evidence
     lines.append("\n")
     lines.extend(_owner_summary(v36_status, resolved, verdict, reason))
     lines.append("\n## Evidence\n")
-    lines.extend(f"- {item}\n" for item in normalized_evidence) or lines.append("- none\n")
+    if normalized_evidence:
+        lines.extend(f"- {item}\n" for item in normalized_evidence)
+    else:
+        lines.append("- none\n")
     lines.append("\n## Durable Deltas\n")
-    lines.extend(f"- {item}\n" for item in durable) or lines.append(f"- Reason: {no_durable_reason or 'none'}\n")
+    if durable:
+        lines.extend(f"- {item}\n" for item in durable)
+    else:
+        durable_reason = no_durable_reason.strip() if no_durable_reason and no_durable_reason.strip() else "none"
+        lines.extend(("- none\n", f"- Reason: {durable_reason}\n"))
     _write_text(package / GATE_PATH, "".join(lines))
     _set_execution_record_status(package, summary["attempt"], "frozen" if verdict in TERMINAL_VERDICTS else "active", verdict)
     _validate_state(package, state, projections=False)

@@ -3,12 +3,16 @@
 A package is only a retirement candidate when:
 
 1. its current Gate is terminal and names an available Git comparison commit;
-2. the implementation is reachable from the configured target branch;
-3. every durable delta is absorbed, already covered, or explicitly closed;
+2. the implementation is reachable from the configured target branch, or the package deletion enters that branch in the same PR as the implementation;
+3. every durable delta and [Package Sweep](package-sweep.md) item is absorbed, already covered, or explicitly closed;
 4. durable deltas are absorbed or closed in `records.done`, optional pending no longer needs the package, and inbound repository references no longer need it;
-5. the directory contains no active attempt or unique evidence still required.
+5. the directory contains no active attempt or unique evidence still required; unexecuted release steps and pending sign-offs have moved to a runbook or pending.
 
 Audit reports candidates; deletion requires separate owner authorization and an exact repository-relative path list.
+
+## 过程材料先行删除
+
+`execution/<attempt>/` 过程材料不必等整包退休；`execution-record.md` 保留到整包删除，否则该包的 `package status` / `package validate` 报错。条件：该 Attempt 的 Gate 已终态；它承载的清扫项已吸收或关闭；尚未执行的发布步骤、待签核项和仍需要的证据不在删除清单里，或已迁到长期位置。包内 `state.json`、`gate.md`、`progress.md` 因此留下的引用保持原样，不阻断删除；包外引用须先处理。删除授权要求同上。
 
 ## Decision → ADR（退役前必做）
 
@@ -28,10 +32,11 @@ package 的 `decision.md` 记录了「为什么这样选」、比较过的方案
    | `path` | 包的仓库相对路径 |
    | `retiredAt` | 退役日期 |
    | `lastCommitWithPackage` | 删除提交之前的 HEAD，即最后一个仍含该包的提交，可用 `git show <sha>:<path>` 查看 |
+   | `pr` | 删包与实现同一 PR 或 squash 合入时填 PR 号；分支删除后提交可从该 PR 的 head 引用取回（GitHub：`git fetch origin refs/pull/<n>/head`） |
    | `terminal` | 终态说明（Gate 结论，或 Owner 的终态决定） |
    | `decisionRecord` | ADR 路径；没有时写「无 decision」 |
    | `semantics` | 吸收去向的 canonical 文档列表 |
 
 **终态无法写入 Gate 时**：旧 schema 的包，Gate CLI 可能因校验失败拒绝写终态。此时以 Owner 明确的终态决定（例如「接受为终态，不补跑」）写入退役记录即可，不为待删的包补 spec 或状态。
 
-Terminal Gate 或实现已进入 target branch 单独都不足以证明可退役；仍需确认 durable meaning 已吸收/关闭、没有活动证据且没有 inbound reference。
+Terminal Gate 或实现到达 target branch 单独都不足以证明可退役；仍需确认 durable meaning 已吸收/关闭、没有活动证据且没有 inbound reference。

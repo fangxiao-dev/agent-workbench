@@ -62,48 +62,104 @@ def _worktree_context(project: Path) -> dict[str, Any]:
     }
 
 
-def _target_contains(project: Path, commit: str | None, target_commit: str) -> bool | None:
+def _git_path_set(project: Path, *args: str) -> set[str]:
+    result = subprocess.run(["git", *args], cwd=project, capture_output=True, check=False)
+    if result.returncode:
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise CollectorError(detail or "cannot list changed paths")
+    return {
+        path.decode("utf-8", errors="surrogateescape")
+        for path in result.stdout.split(b"\0")
+        if path
+    }
+
+
+def _target_gate_matches(project: Path, package_path: str, target_commit: str, comparison_commit: str) -> bool:
+    result = subprocess.run(
+        ["git", "show", f"{target_commit}:{package_path}/gate.md"],
+        cwd=project,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode:
+        return False
+    text = result.stdout.decode("utf-8-sig", errors="replace")
+    match = re.search(r"(?m)^- Comparison commit:\s*([0-9a-fA-F]{7,64})\s*$", text)
+    if match is None:
+        return False
+    recorded = _git(project, "rev-parse", "--verify", f"{match.group(1)}^{{commit}}", ok=False)
+    return recorded.returncode == 0 and recorded.stdout.strip() == comparison_commit
+
+
+def _target_reachability(project: Path, package_path: str, commit: str | None, target_commit: str) -> str | None:
     if commit is None:
         return None
-    result = _git(project, "merge-base", "--is-ancestor", commit, target_commit, ok=False)
-    if result.returncode == 0:
-        return True
-    if result.returncode == 1:
-        return False
-    raise CollectorError(result.stderr.strip() or "cannot evaluate target branch reachability")
+    ancestor = _git(project, "merge-base", "--is-ancestor", commit, target_commit, ok=False)
+    if ancestor.returncode == 0:
+        return "ancestor"
+    if ancestor.returncode != 1:
+        raise CollectorError(ancestor.stderr.strip() or "cannot evaluate target branch reachability")
+    if not _target_gate_matches(project, package_path, target_commit, commit):
+        return None
+
+    base = _git(project, "merge-base", target_commit, commit, ok=False)
+    if base.returncode == 1:
+        return None
+    if base.returncode:
+        raise CollectorError(base.stderr.strip() or "cannot find target/comparison merge base")
+    merge_base = base.stdout.strip()
+    if not merge_base:
+        return None
+
+    # shortcut: path-level evidence, since post-Gate fixes make content differ; compare patches if a false "squash" ever shows up.
+    comparison_paths = _git_path_set(project, "diff", "--no-renames", "--name-only", "-z", merge_base, commit, "--")
+    candidates = _git(project, "log", "--first-parent", "--diff-merges=first-parent", "--reverse", "--format=%H", f"-S{commit}", target_commit, "--", f"{package_path}/gate.md").stdout.splitlines()
+    landing = next((candidate for candidate in candidates if _target_gate_matches(project, package_path, candidate, commit)), None)
+    if landing is None:
+        return None
+    target_paths = _git_path_set(project, "diff-tree", "--root", "--first-parent", "--no-commit-id", "-r", "--no-renames", "--name-only", "-z", landing, "--")
+    package_prefix = package_path.rstrip("/") + "/"
+    comparison_outside_package = {
+        path for path in comparison_paths
+        if path != package_path and not path.startswith(package_prefix)
+    }
+    return "squash" if comparison_outside_package <= target_paths else None
 
 
 def parse_durable_deltas(gate_text: str) -> dict[str, Any]:
-    """Parse Gate Durable Deltas into readable delta IDs. `none` yields no candidates."""
+    """Parse readable deltas and retain unrecognized bullets for manual review."""
     match = DURABLE_SECTION_RE.search(gate_text)
     if match is None:
-        return {"status": "missing", "deltas": [], "reason": "Durable Deltas section is absent"}
+        return {"status": "missing", "deltas": [], "unreadableLines": [], "reason": "Durable Deltas section is absent"}
     body = match.group(1)
     deltas: list[dict[str, str]] = []
-    saw_none = False
+    saw_none_or_reason = False
+    unreadable_lines: list[str] = []
     for raw in body.splitlines():
         line = raw.strip()
         if not line or not line.startswith("-"):
             continue
         if NONE_LINE_RE.match(line):
-            saw_none = True
+            saw_none_or_reason = True
             continue
         if REASON_LINE_RE.match(line):
+            saw_none_or_reason = True
             continue
         found = DELTA_LINE_RE.match(line)
         if found is None:
+            unreadable_lines.append(line)
             continue
         delta_id = found.group("delta")
         text = found.group("text").strip()
         if delta_id.lower() == "none":
-            saw_none = True
+            saw_none_or_reason = True
             continue
         deltas.append({"deltaId": delta_id, "statement": text})
-    if saw_none and not deltas:
-        return {"status": "none", "deltas": [], "reason": "Gate Durable Deltas is none"}
+    if not deltas and not unreadable_lines and saw_none_or_reason:
+        return {"status": "none", "deltas": [], "unreadableLines": [], "reason": "Gate Durable Deltas is none"}
     if not deltas:
-        return {"status": "empty", "deltas": [], "reason": "Durable Deltas has no readable delta-id lines"}
-    return {"status": "ok", "deltas": deltas, "reason": None}
+        return {"status": "empty", "deltas": [], "unreadableLines": unreadable_lines, "reason": "Durable Deltas has no readable delta-id lines"}
+    return {"status": "ok", "deltas": deltas, "unreadableLines": unreadable_lines, "reason": None}
 
 
 def parse_pending_items(project: Path, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -184,9 +240,12 @@ def collect_inventory(project_root: Path | str, config_path: Path | str | None =
         relative = package.relative_to(project).as_posix()
         gate = resolve_gate(package)
         terminal = gate["recognition"] == "current" and gate["verdict"] in TERMINAL_GATE_VERDICTS
-        target_reachable = _target_contains(project, gate["comparisonCommit"], target_commit) if terminal else None
+        target_reachable_by = _target_reachability(project, relative, gate["comparisonCommit"], target_commit) if terminal else None
+        target_reachable = target_reachable_by is not None if terminal and gate["comparisonCommit"] is not None else None
         gate_text = (package / "gate.md").read_text(encoding="utf-8-sig") if (package / "gate.md").is_file() else ""
-        durable = parse_durable_deltas(gate_text) if gate_text else {"status": "missing", "deltas": [], "reason": "gate.md is absent"}
+        durable = parse_durable_deltas(gate_text) if gate_text else {
+            "status": "missing", "deltas": [], "unreadableLines": [], "reason": "gate.md is absent",
+        }
         package_row = {
             "packageId": package.name,
             "path": relative,
@@ -194,7 +253,9 @@ def collect_inventory(project_root: Path | str, config_path: Path | str | None =
             "gateVerdict": gate["verdict"],
             "comparisonCommit": gate["comparisonCommit"],
             "targetReachable": target_reachable,
+            "targetReachableBy": target_reachable_by,
             "durableDeltaStatus": durable["status"],
+            "unreadableDeltaLines": durable["unreadableLines"],
             "durableDeltas": [],
             "pendingRegistered": False,
             "origin": None,
@@ -330,6 +391,13 @@ def collect_inventory(project_root: Path | str, config_path: Path | str | None =
         "items": inventory_items,
         "packageCount": len(packages),
         "manualGateReviewCandidates": [row["packageId"] for row in packages if row["gateRecognition"] == "invalid"],
+        "manualDurableDeltaReviewCandidates": [
+            row["packageId"]
+            for row in packages
+            if row["gateRecognition"] == "current"
+            and row["gateVerdict"] in TERMINAL_GATE_VERDICTS
+            and (row["unreadableDeltaLines"] or row["durableDeltaStatus"] in {"empty", "missing"})
+        ],
         "durableDeltaCandidates": [row["id"] for row in candidates],
         "pendingRegistryCandidates": [row["id"] for row in candidates if row["origin"] == "pending-registry"],
         "gapCatchingCandidates": [row["id"] for row in candidates if row["origin"] == "gap-catching"],
