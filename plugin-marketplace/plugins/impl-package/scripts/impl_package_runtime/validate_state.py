@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .acceptance import (
+    PROGRESS_MISMATCH,
     _render_progress,
     _validate_projections,
 )
@@ -229,6 +230,7 @@ def _validate_state(
     projections: bool = True,
     validate_live_artifacts: bool = True,
     frozen_contract_commit: str | None = None,
+    repair_progress: bool = False,
 ) -> dict[str, Any]:
     if not isinstance(state, dict):
         raise StateError("state.json must be an object")
@@ -313,9 +315,27 @@ def _validate_state(
     if not history or history[-1]["id"] != attempt["id"]:
         raise StateError("attemptHistory must end with current Attempt")
     summary = {"formatVersion": FORMAT_VERSION, "attempt": attempt["id"], "revisions": {"decision": info["decision"], "spec": info["spec"], "plan": info["plan"]}, "predecessors": predecessors, "composition": {"tickets": True, "dag": False}, "tasks": 0, "tickets": len(tickets), "readyTickets": ready_tickets(dependencies, tickets), "gate": lifecycle.gate, "_lifecycle": lifecycle, "_info": info, "_documents": documents, "_ticketDependencies": dependencies, "_evidence": evidence, "_checkpoints": checkpoints, "_history": history, "_journeySpec": journey_spec, "_acceptance": acceptance}
-    if projections:
-        _validate_projections(package, state, summary)
+    if projections or repair_progress:
+        try:
+            _validate_projections(package, state, summary)
+        except StateError as exc:
+            if repair_progress and str(exc) == PROGRESS_MISMATCH:
+                _repair_progress(package, state)
+            elif projections:
+                raise
     return summary
+
+
+def _repair_progress(package: Path, state: dict[str, Any]) -> None:
+    """Write commands rebuild a drifted progress.md (same as `package refresh-progress`) and carry on."""
+    try:
+        _refresh_projections(package, state)
+    except (StateError, OSError) as exc:
+        script = Path(__file__).resolve().parents[1] / "impl_package_state.py"
+        raise StateError(
+            f"{PROGRESS_MISMATCH}；自动刷新失败：{exc}；修复后运行："
+            f'python "{script.as_posix()}" --package "{package.resolve().as_posix()}" package refresh-progress'
+        ) from exc
 
 
 def _refresh_projections(package: Path, state: dict[str, Any]) -> dict[str, Any]:

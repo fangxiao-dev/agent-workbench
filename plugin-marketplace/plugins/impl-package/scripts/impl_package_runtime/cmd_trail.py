@@ -429,7 +429,7 @@ def command_trail_append(
     event = _validate_trail_event(event)
     state = _load_json(package / STATE_PATH)
     # Dispatch reports projection drift as a global blocking slug instead of a bare mismatch error.
-    summary = _validate_state(package, state, projections=event["kind"] != "dispatch")
+    summary = _validate_state(package, state, projections=event["kind"] != "dispatch", repair_progress=True)
     _assert_mutable(summary)
     rows = _active_trail_rows(package, summary["attempt"])
     if event["kind"] == "dispatch":

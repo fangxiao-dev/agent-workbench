@@ -362,6 +362,9 @@ def _render_progress(package: Path, state: dict[str, Any], summary: dict[str, An
     return "\n".join(lines) + "\n"
 
 
+PROGRESS_MISMATCH = "progress projection mismatch; run refresh-progress"
+
+
 def _validate_execution_record_projection(package: Path, summary: dict[str, Any]) -> None:
     er_path = _execution_record_path(package, summary["attempt"])
     metadata, _ = _parse_execution_record(er_path, summary["attempt"], entries=False)
@@ -377,4 +380,4 @@ def _validate_projections(package: Path, state: dict[str, Any], summary: dict[st
     _validate_execution_record_projection(package, summary)
     expected_progress = _render_progress(package, state, summary)
     if not (package / PROGRESS_PATH).is_file() or _read(package / PROGRESS_PATH) != expected_progress:
-        raise StateError("progress projection mismatch; run refresh-progress")
+        raise StateError(PROGRESS_MISMATCH)
