@@ -29,3 +29,8 @@ def test_help_explains_purpose_when_to_use_and_gives_an_example(tmp_path: Path, 
     assert purpose in text
     assert "Use " in text
     assert "Example:" in text and example in text
+
+
+def test_gate_help_documents_readable_durable_delta_format(tmp_path: Path) -> None:
+    text = _help(tmp_path, "gate", "pass")
+    assert '--durable-delta "<delta-id>: <事实增量及 truth pointer>"' in text

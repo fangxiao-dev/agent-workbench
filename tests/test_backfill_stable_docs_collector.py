@@ -87,6 +87,26 @@ class CollectorTests(unittest.TestCase):
     def _write_done(self, items: list[dict]) -> None:
         (self.project / "docs/done.json").write_text(json.dumps({"items": items}), encoding="utf-8")
 
+    def _prepare_squash_target(self) -> None:
+        self.config["targetBranch"] = "target"
+        (self.project / ".stable-docs-backfill.json").write_text(json.dumps(self.config), encoding="utf-8")
+        git(self.project, "add", ".stable-docs-backfill.json")
+        git(self.project, "commit", "-m", "configure target branch")
+        git(self.project, "branch", "target")
+        git(self.project, "checkout", "-b", "feature")
+
+    def _write_squash_feature(self) -> str:
+        source = self.project / "src" / "Überblick.py"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("feature\n", encoding="utf-8")
+        git(self.project, "add", "src")
+        git(self.project, "commit", "-m", "implement feature")
+        comparison = git(self.project, "rev-parse", "HEAD")
+        self._write_gate(head=comparison)
+        git(self.project, "add", "docs/implementations/example/gate.md")
+        git(self.project, "commit", "-m", "record gate")
+        return comparison
+
     def test_config_uses_explicit_repository_relative_paths(self) -> None:
         validated = stable_docs_config.validate_config(self.config)
         self.assertEqual(validated["records"]["pending"], [])
@@ -122,6 +142,8 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(row["gateRecognition"], "current")
         self.assertTrue(row["durableDeltaCandidate"])
         self.assertTrue(row["targetReachable"])
+        self.assertEqual(row["targetReachableBy"], "ancestor")
+        self.assertEqual(row["unreadableDeltaLines"], [])
         self.assertEqual(row["origin"], "gap-catching")
         self.assertEqual(inventory["gapCatchingCandidates"], ["docs/implementations/example::DD-1"])
         self.assertEqual(inventory["items"][0]["origin"], "gap-catching")
@@ -158,6 +180,89 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(inventory["durableDeltaCandidates"], [])
         self.assertEqual(inventory["packages"][0]["durableDeltaStatus"], "none")
         self.assertFalse(inventory["packages"][0]["gapCatchingCandidate"])
+
+    def test_squash_merge_is_reachable_when_target_contains_gate_and_changed_paths(self) -> None:
+        self._prepare_squash_target()
+        self._write_squash_feature()
+        git(self.project, "checkout", "target")
+        git(self.project, "merge", "--squash", "feature")
+        git(self.project, "commit", "-m", "squash feature")
+
+        row = collect_sources.collect_inventory(self.project)["packages"][0]
+
+        self.assertTrue(row["targetReachable"])
+        self.assertEqual(row["targetReachableBy"], "squash")
+        self.assertTrue(row["gapCatchingCandidate"])
+
+    def test_gate_only_on_target_does_not_make_squash_comparison_reachable(self) -> None:
+        self._prepare_squash_target()
+        self._write_squash_feature()
+        git(self.project, "checkout", "target")
+        git(self.project, "checkout", "feature", "--", "docs/implementations/example/gate.md")
+        git(self.project, "commit", "-m", "copy gate only")
+
+        row = collect_sources.collect_inventory(self.project)["packages"][0]
+
+        self.assertFalse(row["targetReachable"])
+        self.assertIsNone(row["targetReachableBy"])
+        self.assertFalse(row["gapCatchingCandidate"])
+
+    def test_target_independent_change_then_gate_copy_is_unreachable(self) -> None:
+        self._prepare_squash_target()
+        self._write_squash_feature()
+        git(self.project, "checkout", "target")
+        source = self.project / "src" / "Überblick.py"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text("independent change\n", encoding="utf-8")
+        git(self.project, "add", "src")
+        git(self.project, "commit", "-m", "independent change")
+        git(self.project, "checkout", "feature", "--", "docs/implementations/example/gate.md")
+        git(self.project, "commit", "-m", "copy gate only")
+
+        row = collect_sources.collect_inventory(self.project)["packages"][0]
+
+        self.assertFalse(row["targetReachable"])
+        self.assertIsNone(row["targetReachableBy"])
+
+    def test_squash_reachability_requires_target_gate_to_record_same_comparison(self) -> None:
+        self._prepare_squash_target()
+        comparison = self._write_squash_feature()
+        git(self.project, "checkout", "target")
+        git(self.project, "merge", "--squash", "feature")
+        git(self.project, "commit", "-m", "squash feature")
+
+        gate = self.project / "docs/implementations/example/gate.md"
+        gate.write_text(
+            gate.read_text(encoding="utf-8").replace(comparison, git(self.project, "rev-parse", "feature")),
+            encoding="utf-8",
+        )
+        row = collect_sources.collect_inventory(self.project)["packages"][0]
+
+        self.assertFalse(row["targetReachable"])
+        self.assertIsNone(row["targetReachableBy"])
+
+    def test_squash_reachability_without_merge_base_is_unreachable(self) -> None:
+        self._prepare_squash_target()
+        self._write_squash_feature()
+        tree = git(self.project, "rev-parse", "HEAD^{tree}")
+        unrelated = git(self.project, "commit-tree", tree, "-m", "unrelated root")
+        git(self.project, "branch", "unrelated", unrelated)
+        self.config["targetBranch"] = "unrelated"
+        (self.project / ".stable-docs-backfill.json").write_text(json.dumps(self.config), encoding="utf-8")
+
+        row = collect_sources.collect_inventory(self.project)["packages"][0]
+
+        self.assertFalse(row["targetReachable"])
+        self.assertIsNone(row["targetReachableBy"])
+
+    def test_unreadable_terminal_gate_durable_lines_need_manual_review(self) -> None:
+        self._write_gate(deltas=["execution/initial/durable-delta.md", "Reason: none"])
+
+        inventory = collect_sources.collect_inventory(self.project)
+
+        self.assertEqual(inventory["packages"][0]["durableDeltaStatus"], "empty")
+        self.assertEqual(inventory["packages"][0]["unreadableDeltaLines"], ["- execution/initial/durable-delta.md"])
+        self.assertEqual(inventory["manualDurableDeltaReviewCandidates"], ["example"])
 
     def test_pending_registry_is_optional_supplement_even_without_terminal_gate(self) -> None:
         (self.project / "docs/_pending.md").write_text("- docs/implementations/example::DD-1\n", encoding="utf-8")
@@ -255,9 +360,23 @@ class CollectorTests(unittest.TestCase):
         none = collect_sources.parse_durable_deltas("## Durable Deltas\n\n- none\n- Reason: empty\n")
         self.assertEqual(none["status"], "none")
         self.assertEqual(none["deltas"], [])
+        reason_only = collect_sources.parse_durable_deltas("## Durable Deltas\n- Reason: legacy no delta\n")
+        self.assertEqual(reason_only["status"], "none")
+        old_path = collect_sources.parse_durable_deltas(
+            "## Durable Deltas\n- execution/initial/durable-delta.md\n- Reason: none\n"
+        )
+        self.assertEqual(old_path["status"], "empty")
+        self.assertEqual(old_path["unreadableLines"], ["- execution/initial/durable-delta.md"])
+        none_id = collect_sources.parse_durable_deltas("## Durable Deltas\n- none: invalid ID\n")
+        self.assertEqual(none_id["status"], "none")
+        self.assertEqual(none_id["unreadableLines"], [])
         parsed = collect_sources.parse_durable_deltas("## Durable Deltas\n\n- DD-1: Hello world\n- DD-2: Second\n")
         self.assertEqual(parsed["status"], "ok")
         self.assertEqual([row["deltaId"] for row in parsed["deltas"]], ["DD-1", "DD-2"])
+        self.assertEqual(parsed["unreadableLines"], [])
+        mixed = collect_sources.parse_durable_deltas("## Durable Deltas\n- DD-1: readable\n- legacy/path.md\n")
+        self.assertEqual(mixed["status"], "ok")
+        self.assertEqual(mixed["unreadableLines"], ["- legacy/path.md"])
 
 
 if __name__ == "__main__":

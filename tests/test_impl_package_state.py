@@ -17,6 +17,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "plugin-marketplace/plugins/impl-package/scripts/impl_package_state.py"
 FIXTURE = ROOT / "tests/fixtures/impl-package-state"
+BACKFILL_SCRIPTS = ROOT / "plugin-marketplace/plugins/impl-package/skills/backfill-stable-docs/scripts"
 _PYTHON_CACHE_PREFIX = Path(
     os.environ.get("PYTHONPYCACHEPREFIX")
     or Path(tempfile.gettempdir()) / f"impl-package-cli-pycache-{os.getpid()}"
@@ -29,6 +30,8 @@ SUBPROCESS_TESTS = (
     "test_trail_append_named_flags_reject_invalid_values",
 )
 sys.path.insert(0, str(ROOT / "plugin-marketplace/plugins/impl-package/scripts"))
+sys.path.insert(0, str(BACKFILL_SCRIPTS))
+import collect_sources  # noqa: E402
 from impl_package_runtime import attempt_store, cmd_gate, cmd_trail, command_groups, engine, validate_state  # noqa: E402
 from impl_package_state import main as cli_main  # noqa: E402
 from situation import Fact  # noqa: E402
@@ -1665,6 +1668,91 @@ class ImplPackageStateTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout.splitlines()[0])["verdict"], "pass")
         self.assertEqual(self.state(package)["activeCheckpoints"], {})
         self.assertEqual(self.state(package)["attemptHistory"][-1]["lifecycle"], "frozen")
+
+    def test_gate_rejects_path_durable_delta_and_preflight_reports_durable_gap(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self.init(repo, package)
+        head = git(repo, "rev-parse", "HEAD")
+        invalid = "execution/initial/durable-delta.md"
+
+        rejected = self.cli(
+            repo, package, "gate", "blocked", "--comparison-commit", head,
+            "--reason", "fixture", "--durable-delta", invalid, ok=False,
+        )
+        message = rejected.stderr + rejected.stdout
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("one line '<delta-id>: <text>'", message)
+        expected_error = f"invalid --durable-delta value {invalid!r}"
+        self.assertIn(expected_error, message)
+
+        preflight = self.cli(
+            repo, package, "gate", "preflight", "--comparison-commit", head,
+            "--durable-delta", invalid, ok=False,
+        )
+        self.assertNotEqual(preflight.returncode, 0)
+        self.assertIn("[durable]", preflight.stdout)
+        self.assertIn(expected_error, preflight.stdout)
+        self.assertIn('--durable-delta "<delta-id>: <事实增量及 truth pointer>"', preflight.stdout)
+
+    def test_gate_durable_delta_round_trips_and_no_delta_writes_both_lines(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self.init(repo, package)
+        head = git(repo, "rev-parse", "HEAD")
+
+        self.cli(
+            repo, package, "gate", "blocked", "--comparison-commit", head,
+            "--reason", "fixture", "--evidence", "evidence.md",
+            "--durable-delta", "DD-1: stable fact; docs/reference.md §2",
+        )
+        gate = (package / "gate.md").read_text(encoding="utf-8")
+        evidence_section = gate.split("## Evidence\n", 1)[1].split("\n## Durable Deltas\n", 1)[0]
+        self.assertEqual(evidence_section.strip(), "- evidence.md")
+        durable_section = gate.split("## Durable Deltas\n", 1)[1]
+        self.assertEqual(durable_section.strip(), "- DD-1: stable fact; docs/reference.md §2")
+        parsed = collect_sources.parse_durable_deltas(gate)
+        self.assertEqual(parsed["status"], "ok")
+        self.assertEqual(parsed["deltas"][0]["deltaId"], "DD-1")
+        self.assertEqual(parsed["deltas"][0]["statement"], "stable fact; docs/reference.md §2")
+
+        self.init(repo, package)
+        self.cli(
+            repo, package, "gate", "blocked", "--comparison-commit", head,
+            "--reason", "fixture", "--evidence", "evidence.md",
+        )
+        gate = (package / "gate.md").read_text(encoding="utf-8")
+        self.assertIn("## Evidence\n- evidence.md\n", gate)
+        durable_section = gate.split("## Durable Deltas\n", 1)[1]
+        self.assertEqual(durable_section.strip(), "- none\n- Reason: none")
+        self.assertEqual(collect_sources.parse_durable_deltas(gate)["status"], "none")
+
+        self.cli(
+            repo, package, "gate", "blocked", "--comparison-commit", head,
+            "--reason", "fixture", "--no-durable-delta-reason", "no lasting project change",
+        )
+        gate = (package / "gate.md").read_text(encoding="utf-8")
+        durable_section = gate.split("## Durable Deltas\n", 1)[1]
+        self.assertEqual(durable_section.strip(), "- none\n- Reason: no lasting project change")
+
+    def test_gate_rejects_invalid_durable_delta_for_every_verdict(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self.init(repo, package)
+        head = git(repo, "rev-parse", "HEAD")
+
+        invalid_values = (
+            "execution/initial/durable-delta.md",
+            "none: this is not a delta ID",
+            "Reason: not a delta",
+            "rEaSoN: not a delta",
+            "bad/id: invalid delta ID",
+            "DD-1: first line\nsecond line",
+        )
+        for verdict in engine.VERDICTS:
+            for value in invalid_values:
+                with self.subTest(verdict=verdict, value=value), self.assertRaisesRegex(engine.StateError, "invalid --durable-delta"):
+                    engine.command_gate(package, verdict, head, "fixture", [], [value], None, None)
 
     def test_legacy_track_b_report_in_terminal_summary_stays_readable(self) -> None:
         temp, repo, package = self.make_repo()

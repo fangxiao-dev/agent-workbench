@@ -14,8 +14,8 @@ Canonical state locations:
 Gap-catching candidates are item-level and form only when:
 
 1. the package Gate is current and terminal;
-2. its comparison commit is reachable from configured `targetBranch`;
-3. the Gate Durable Delta line has a stable readable `delta-id` (`none` yields no candidates);
+2. its comparison commit is reachable from configured `targetBranch`: as an ancestor, or, for a squash merge, the target's copy of the package Gate records the same commit and the target commit that first brought that record in also changed every path the implementation changed outside the package (`targetReachableBy: squash` is path-level evidence, so calibrate each delta against current target code);
+3. the Gate Durable Delta line has a stable readable `delta-id` (`none` yields no candidates; unreadable lines put the package in `manualDurableDeltaReviewCandidates`);
 4. the corresponding item is **not** already recorded in `records.done` for that comparison commit.
 
 Pending-registry items remain readable even when Gate recognition is unavailable. Closing or deleting a pending line must not reintroduce the same delta: `records.done` is the sole machine dedup for already-handled items. A new patch / new comparison commit can re-open candidacy for the same delta-id.
