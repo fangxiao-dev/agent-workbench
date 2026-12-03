@@ -75,7 +75,7 @@ def evidence_add(package: Path, payload_text: str, dry_run: bool = False) -> dic
     rows, is_batch = _parse_evidence_input(payload_text)
     items = [item for _, item in rows]
     state = e._load_json(package / e.STATE_PATH)
-    summary = e._validate_state(package, state)
+    summary = e._validate_state(package, state, repair_progress=not dry_run)
     e._assert_mutable(summary)
     repo = e._repo_root(package)
     results: list[dict[str, Any]] = []
@@ -151,7 +151,7 @@ def evidence_carry_forward(
     ):
         raise StateError("evidence carry-forward requires non-empty --key/--select, --reason and --judged-by")
     state = e._load_json(package / e.STATE_PATH)
-    summary = e._validate_state(package, state)
+    summary = e._validate_state(package, state, repair_progress=not dry_run)
     e._assert_mutable(summary)
     repo = e._repo_root(package)
     target = e._validate_commit(repo, to)

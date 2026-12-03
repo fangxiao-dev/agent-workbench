@@ -23,6 +23,7 @@ from .state_core import (
     CONCLUSIONS,
     StateError,
     TIMINGS,
+    _is_ancestor,
     _validate_commit,
     _validate_iso_timestamp,
 )
@@ -445,6 +446,8 @@ def _normalize_journey_evidence(
         package, record["artifact"], "evidence artifact", must_exist=False, local_ok=True, allow_review_home=kind == "review",
     )
     record["revision"] = _validate_commit(repo, record["revision"])
+    if kind in {"journey-step", "run-setup", "suite"} and not _is_ancestor(repo, record["revision"], comparison_commit):
+        raise StateError(f"{kind} evidence revision {record['revision'][:7]} is not an ancestor of current HEAD {comparison_commit[:7]}")
 
     spec = summary["_journeySpec"]
     if kind == "journey-step":
@@ -470,9 +473,11 @@ def _normalize_journey_evidence(
         run_setup = state["evidenceIndex"].get(f"run-setup:{run_id}", [])
         if not any(
             setup.get("kind") == "run-setup"
+            # 按 setup 自己的 revision 校验：相对 HEAD 是否过期交给 Gate/impact。
+            and _is_ancestor(repo, setup["revision"], comparison_commit)
             and evidence_record_valid(
                 setup,
-                comparison_commit,
+                setup["revision"],
                 repo=repo,
                 package=package,
                 expected_environment=record["environment"],

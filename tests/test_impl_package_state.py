@@ -1271,8 +1271,9 @@ class ImplPackageStateTests(unittest.TestCase):
         temp, repo, package = self.make_repo()
         self.addCleanup(temp.cleanup)
         self.init(repo, package)
-        progress = package / "progress.md"
-        progress.write_text(progress.read_text(encoding="utf-8") + "\ndrift\n", encoding="utf-8")
+        # progress.md 漂移会自动重建；Execution Record 投影漂移仍阻塞派发。
+        record = package / "execution/initial/execution-record.md"
+        record.write_text(record.read_text(encoding="utf-8").replace("active", "frozen", 1), encoding="utf-8")
         result = self.cli(
             repo,
             package,
@@ -1285,6 +1286,24 @@ class ImplPackageStateTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("package.record.projection-drift", result.stderr)
         self.assertFalse((package / "execution/initial/trail.jsonl").exists())
+
+    def test_trail_append_dispatch_rebuilds_drifted_progress(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self.init(repo, package)
+        progress = package / "progress.md"
+        clean = progress.read_text(encoding="utf-8")
+        progress.write_text("drift", encoding="utf-8")
+        result = self.cli(
+            repo,
+            package,
+            "trail",
+            "append",
+            input_text=json.dumps({**self.dispatch_fields(), "kind": "dispatch", "subject": "attempt",
+                                   "worker": "worker-01", "outcome": "RUNNING", "returned": False}),
+        )
+        self.assertTrue(json.loads(result.stdout)["appended"])
+        self.assertEqual(progress.read_text(encoding="utf-8"), clean)
 
     def test_old_trail_row_with_situation_digest_still_parses_and_new_digest_is_ignored(self) -> None:
         temp, repo, package = self.make_repo()

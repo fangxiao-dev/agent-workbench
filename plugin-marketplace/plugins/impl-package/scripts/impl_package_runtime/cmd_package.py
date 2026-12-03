@@ -302,7 +302,7 @@ def command_amendment_add(
     post_gate: bool = False,
 ) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state)
+    summary = _validate_state(package, state, repair_progress=True)
     frozen = _amendment_post_gate(summary, requested=post_gate)
     if not isinstance(identifier, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", identifier) is None:
         raise StateError("amendment --id must be non-empty identifier text")
@@ -371,7 +371,7 @@ def command_amendment_confirm(
     confirmed_revision: str | None,
 ) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state)
+    summary = _validate_state(package, state, repair_progress=True)
     frozen = _amendment_post_gate(summary)
     if not isinstance(confirmed_by, str) or not confirmed_by.strip():
         raise StateError("--confirmed-by must be non-empty")
@@ -416,7 +416,7 @@ def command_amendment_confirm(
 
 def _amendment_transition(package: Path, mutate: Any, subject_id: str, to: str, outcome_extra: dict[str, Any]) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state)
+    summary = _validate_state(package, state, repair_progress=True)
     frozen = _amendment_post_gate(summary)
     candidate = json.loads(json.dumps(state, ensure_ascii=False))
     idempotent = mutate(candidate["acceptance"]["amendments"])

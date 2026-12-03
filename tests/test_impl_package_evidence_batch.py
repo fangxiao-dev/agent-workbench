@@ -79,8 +79,9 @@ def test_atomic_rollback_when_a_revision_is_not_an_ancestor(tmp_path: Path) -> N
     # a key whose revision lives on a side branch, not an ancestor of head
     subprocess.run(["git", "checkout", "-q", "-b", "side"], cwd=repo, check=True)
     side = _commit_file(repo, "src/side.py", "x = 1\n")
-    subprocess.run(["git", "checkout", "-q", "-"], cwd=repo, check=True)
+    # evidence add 只收 HEAD 的祖先：在 side 分支上登记，再切回
     assert _cli(repo, package, "evidence", "add", input_value=_suite_record(side, "S-safety")).returncode == 0
+    subprocess.run(["git", "checkout", "-q", "-"], cwd=repo, check=True)
     before = (package / ".impl-package/state.json").read_bytes()
     result = _carry(repo, package, head, ("run:run-1", "a"), ("key:suite:S-safety", "b"))
     assert result.returncode != 0

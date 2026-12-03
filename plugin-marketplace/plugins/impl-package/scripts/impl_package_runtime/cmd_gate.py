@@ -54,7 +54,7 @@ def command_checkpoint(
     handoff: bool = False,
 ) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state)
+    summary = _validate_state(package, state, repair_progress=True)
     _assert_mutable(summary)
     if subject != "attempt" and (not re.fullmatch(r"ticket:[^\s]+", subject) or subject.split(":", 1)[1] not in state["tickets"]):
         raise StateError(f"invalid checkpoint subject: {subject}")

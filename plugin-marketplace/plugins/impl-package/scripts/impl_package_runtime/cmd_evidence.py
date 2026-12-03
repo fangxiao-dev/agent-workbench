@@ -142,41 +142,46 @@ def _validate_journey_step_order(state: dict[str, Any], spec: dict[str, Any], re
                 and existing.get("journeyId") == record["journeyId"]
             ):
                 steps_by_position.setdefault(positions[existing["stepId"]], []).append(existing)
-    if not steps_by_position:
-        if current_position != 0:
-            # 按影响范围复测：新 run 可从受影响步骤起步，但承接须对上其他 run 上一步的有效 outputRef。
-            previous_step = journey["steps"][current_position - 1]
-            inherited = record.get("inputRef")
-            ok = isinstance(inherited, str) and any(
-                existing.get("kind") == "journey-step"
-                and existing.get("journeyId") == record["journeyId"]
-                and existing.get("stepId") == previous_step["id"]
-                and existing.get("conclusion") == "supporting"
-                and not existing.get("invalidatedBy")
-                and existing.get("outputRef") == inherited
-                for records in state["evidenceIndex"].values()
-                for existing in records
-            )
-            if not ok:
-                raise StateError(
-                    f"Journey run {record['runId']} must start at {journey['steps'][0]['id']}；"
-                    "若第 1 步刚因对象复用被拒，先修正第 1 步的 outputRef/inputRef 再按 Spec 顺序重试。"
-                    "按影响范围复测时可从受影响步骤起步，但其 inputRef 须等于其他 run 上一步的 outputRef"
-                )
-        return
-    last_position = max(steps_by_position)
-    if set(steps_by_position) != set(range(min(steps_by_position), last_position + 1)):
-        raise StateError(f"Journey run {record['runId']} has a missing earlier step; start a new run")
-    if current_position < last_position or current_position > last_position + 1:
-        raise StateError(f"Journey run {record['runId']} must record steps in Spec order")
-    if current_position == last_position + 1:
-        last_record = steps_by_position[last_position][-1]
-        if last_record.get("conclusion") != "supporting" or last_record.get("invalidatedBy"):
-            raise StateError(f"Journey run {record['runId']} cannot continue after a failed or invalidated step")
-    current_step = journey["steps"][current_position]
+    steps = journey["steps"]
+    current_step = steps[current_position]
     handoff = current_step["handoff"]
-    if current_position > 0 and handoff != "—":
-        previous_step = journey["steps"][current_position - 1]
+    # 顺序只约束承接链：承接为“—”的步骤开一条新链，可单独起 run 或补走。
+    chained = current_position > 0 and handoff != "—"
+    if chained and not steps_by_position:
+        # 新 run 从有承接的步骤起步时，承接须对上其他 run 上一步的有效 outputRef（reach 不跨 run 合并）。
+        previous_step = steps[current_position - 1]
+        inherited = record.get("inputRef")
+        ok = isinstance(inherited, str) and any(
+            existing.get("kind") == "journey-step"
+            and existing.get("journeyId") == record["journeyId"]
+            and existing.get("stepId") == previous_step["id"]
+            and existing.get("conclusion") == "supporting"
+            and not existing.get("invalidatedBy")
+            and existing.get("outputRef") == inherited
+            for records in state["evidenceIndex"].values()
+            for existing in records
+        )
+        if not ok:
+            raise StateError(
+                f"Journey run {record['runId']} must start at {steps[0]['id']} 或承接为“—”的步骤；"
+                "若第 1 步刚因对象复用被拒，先修正第 1 步的 outputRef/inputRef 再按 Spec 顺序重试。"
+                "从有承接的步骤起步时 inputRef 须等于其他 run 上一步的 outputRef（该 run 不计入 reach）"
+            )
+        return
+    chain_end = current_position
+    while chain_end + 1 < len(steps) and steps[chain_end + 1]["handoff"] != "—":
+        chain_end += 1
+    if any(current_position < position <= chain_end for position in steps_by_position) or (
+        chained and current_position - 1 not in steps_by_position
+    ):
+        raise StateError(f"Journey run {record['runId']} must record steps in Spec order")
+    if chained:
+        last_record = steps_by_position[current_position - 1][-1]
+        if current_position not in steps_by_position and (
+            last_record.get("conclusion") != "supporting" or last_record.get("invalidatedBy")
+        ):
+            raise StateError(f"Journey run {record['runId']} cannot continue after a failed or invalidated step")
+        previous_step = steps[current_position - 1]
         previous_records = steps_by_position[current_position - 1]
         previous_record = previous_records[-1]
         previous_output = previous_record.get("outputRef")
@@ -211,7 +216,7 @@ def command_evidence_add(package: Path, payload_text: str, dry_run: bool = False
 
 def command_evidence_invalidate(package: Path, key: str, invalidated_by: str) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state)
+    summary = _validate_state(package, state, repair_progress=True)
     _assert_mutable(summary)
     if not isinstance(invalidated_by, str) or not invalidated_by.strip():
         raise StateError("invalidated-by must be non-empty")
@@ -259,7 +264,7 @@ def command_set_state(
     invalidated_by: str | None = None,
 ) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state)
+    summary = _validate_state(package, state, repair_progress=True)
     _assert_mutable(summary)
     if identifier not in state["tickets"] or target not in TICKET_STATES:
         raise StateError(f"unknown Ticket or invalid state: {identifier}/{target}")
@@ -363,7 +368,7 @@ def command_set_state(
 
 def _add_judgment(package: Path, payload: dict[str, Any]) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state)
+    summary = _validate_state(package, state, repair_progress=True)
     _assert_mutable(summary)
     if payload.get("purpose") != "judgment":
         raise StateError("er-add accepts judgment only; use checkpoint command")
