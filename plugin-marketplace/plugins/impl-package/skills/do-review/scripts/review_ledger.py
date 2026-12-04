@@ -116,9 +116,14 @@ def package_review_directory(package: Path) -> tuple[Path, str, Path]:
     return root, attempt_id, directory
 
 
-def ledger_header_value(path: Path, field: str) -> str | None:
-    match = re.search(rf"^- {re.escape(field)}: `(.*)`[ \t]*$", path.read_text(encoding="utf-8-sig"), re.MULTILINE)
+def _header_value(content: str, field: str) -> str | None:
+    header = re.split(r"(?m)^## ", content, maxsplit=1)[0]
+    match = re.search(rf"^- {re.escape(field)}: `(.*)`[ \t]*$", header, re.MULTILINE)
     return match.group(1).strip() if match else None
+
+
+def ledger_header_value(path: Path, field: str) -> str | None:
+    return _header_value(path.read_text(encoding="utf-8-sig"), field)
 
 
 def ledger_package(path: Path) -> Path | None:
@@ -287,6 +292,11 @@ def create(args: argparse.Namespace) -> int:
     review_run = prepare_review_run(args)
     if not args.ticket:
         raise ValueError("--ticket is required; the ledger header records the tickets review evidence will cover")
+    if args.topic is not None:
+        if not args.topic.strip() or "`" in args.topic or len(("x" + args.topic + "x").splitlines()) != 1:
+            raise ValueError("--topic must be non-empty and cannot contain newlines or backticks")
+        if len(set(args.ticket)) < 2:
+            raise ValueError("--topic requires at least two distinct --ticket values")
     slug = slugify(args.ticket[0])
     resolved_head = str(review_run["resolved_head_sha"])
     short_sha = resolved_head[:7]
@@ -303,12 +313,13 @@ def create(args: argparse.Namespace) -> int:
     ledger_ref = review_home_ref(path)
     tickets = ", ".join(args.ticket or [])
     terminal_line = "- Terminal: `true`\n" if args.terminal else ""
+    topic_line = f"- Topic: `{args.topic.strip()}`\n" if args.topic is not None else ""
     contract_sources = json.dumps(review_run["contract_sources"], ensure_ascii=False, indent=2)
     content = f"""# do-review canonical ledger
 
 - Ledger path: `{ledger_ref}`
 {package_line}- Tickets: `{tickets}`
-{terminal_line}- Review slug: `{slug}`
+{terminal_line}{topic_line}- Review slug: `{slug}`
 - Created at (local): `{datetime.now().astimezone().isoformat(timespec='seconds')}`
 - Resolved base SHA: `{review_run['resolved_base_sha']}`
 - Resolved head SHA: `{resolved_head}`
@@ -357,17 +368,17 @@ def create(args: argparse.Namespace) -> int:
             path.unlink(missing_ok=True)
         raise
     output = {"ledgerPath": str(path), "ledgerRef": ledger_ref, **review_run,
-              "state": "no-group", "next": _first_open_command(path, args.terminal), "alternatives": []}
+              "state": "no-group", "next": _first_open_command(path, args.terminal, args.topic is not None), "alternatives": []}
     print(json.dumps(output, ensure_ascii=False, indent=2, sort_keys=True))
     return 0
 
 
-def _first_open_command(ledger: Path, terminal: bool) -> str:
+def _first_open_command(ledger: Path, terminal: bool, topic: bool = False) -> str:
     return " ".join([f'"{Path(sys.executable).as_posix()}"',
                      f'"{Path(__file__).with_name("review_rounds.py").as_posix()}"',
                      "open", "--ledger", f'"{ledger.as_posix()}"',
-                     *(["--phase", "terminal-final"] if terminal else []),
-                     '--track', '"Track A"', '--track', '"Track C"'])
+                     *(["--phase", "topic"] if topic else ["--phase", "terminal-final"] if terminal else []),
+                     '--track', '"Track A"', *([] if topic else ['--track', '"Track C"'])])
 
 
 def write(args: argparse.Namespace) -> int:
@@ -375,8 +386,10 @@ def write(args: argparse.Namespace) -> int:
     content = sys.stdin.read()
     if not content.strip():
         raise ValueError("refusing to write an empty ledger")
-    if is_terminal_ledger(path) and not re.search(r"(?m)^- Terminal: `true`[ \t]*$", content):
-        raise ValueError("refusing to drop the `- Terminal: `true`` header line of a terminal ledger")
+    original = path.read_text(encoding="utf-8-sig")
+    for field in ("Topic", "Terminal"):
+        if _header_value(original, field) != _header_value(content, field):
+            raise ValueError(f"refusing to add, change, or remove the {field} header")
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(content.rstrip() + "\n", encoding="utf-8", newline="\n")
     os.replace(temporary, path)
@@ -409,8 +422,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Contract source at resolved head, absolute or repository-relative; repeat as needed.",
     )
-    create_parser.add_argument("--terminal", action="store_true",
-                               help="terminal review ledger: full-scope rounds default to terminal-final")
+    kind = create_parser.add_mutually_exclusive_group()
+    kind.add_argument("--terminal", action="store_true",
+                      help="terminal review ledger: full-scope rounds default to terminal-final")
+    kind.add_argument("--topic", help="cross-ticket topic; requires at least two tickets")
     create_parser.add_argument("--mode", help="defaults to Loop")
     create_parser.add_argument("--round-cap", help="defaults to 5")
     create_parser.add_argument("--timestamp", help="YYMMDDHHMM; intended for deterministic tests")

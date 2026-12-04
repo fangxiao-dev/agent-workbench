@@ -57,6 +57,35 @@ class BoardTest(unittest.TestCase):
     def setUp(self) -> None:
         self.status = json.loads(FIXTURE.read_text(encoding="utf-8"))
 
+    def test_untriaged_topic_failure_is_not_displayed_as_pass(self) -> None:
+        group = {"topic": "shared", "review": {"state": "needs-triage"}, "known_findings": True,
+                 "rounds": [{"n": 1, "closed": True, "tracks": [{"track": "Track A", "verdict": "FAIL"}]}],
+                 "findings": []}
+        self.assertFalse(view._group_complete(group))
+        self.assertEqual(view._current([group])["tracks"][0]["verdict"], "FAIL")
+        group["review"]["state"] = "converged"
+        self.assertEqual(view._current([group])["tracks"][0]["verdict"], "PASS")
+
+    def test_topic_findings_do_not_change_ticket_cards(self) -> None:
+        before = {t["id"]: t for t in view.build_board(self.status)["tickets"]}
+        path = "topic.rounds.json"
+        self.status["batches"].append({"rounds_summary": {"path": path}, "tickets": ["T02", "T03"]})
+        self.status["view_extra"]["ledgers"].append({
+            "path": path, "topic": "共同锁", "rounds": [{"group": "g99", "round": 1,
+                "phase": "topic", "closed": True, "tracks": {"Track A": {"verdict": "FAIL"}}}],
+            "findings": [{"id": "F1", "group": "g99", "round": 1, "status": "open",
+                          "tickets": ["T02"], "summary": "冲突"},
+                         {"id": "F2", "group": "g99", "round": 1, "status": "open", "summary": "未归属"}],
+        })
+        board = view.build_board(self.status)
+        tickets = {t["id"]: t for t in board["tickets"]}
+        for ticket in ("T02", "T03"):
+            self.assertEqual((tickets[ticket]["status"], tickets[ticket]["openFindings"]),
+                             (before[ticket]["status"], before[ticket]["openFindings"]))
+        self.assertEqual([f["id"] for f in tickets["T02"]["topicFindings"]], ["F1"])
+        self.assertEqual(tickets["T03"]["topicFindings"], [])
+        self.assertEqual(board["topics"][0]["topic"], "共同锁")
+
     def test_rich_fixture(self) -> None:
         board = _embedded(view.render_html(self.status))
         tickets = {row["id"]: row for row in board["tickets"]}

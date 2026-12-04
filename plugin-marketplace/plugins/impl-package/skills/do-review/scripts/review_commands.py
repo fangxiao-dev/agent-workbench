@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 from review_ledger import (
@@ -24,9 +25,11 @@ from review_state import (
     default_phase,
     default_tracks,
     fresh_group,
+    full_scope_phase,
     group_numbers,
     load,
     parse_findings_section,
+    parse_report_header,
     resolve_report_path,
     group_findings,
     group_rounds,
@@ -149,6 +152,11 @@ def open_round(args) -> int:
     if state["rounds"] and not state["rounds"][-1]["closed"]:
         raise ValueError(f"round {state['rounds'][-1]['round']} is still open; record every track first")
     group, phase, succeeds, labels = open_defaults(ledger, args.group, args.phase, args.succeeds, args.track)
+    ledger_phase = full_scope_phase(ledger)
+    if phase == "topic" and ledger_phase != "topic":
+        raise ValueError("topic phase requires a topic ledger")
+    if ledger_phase == "topic" and phase in ("initial", "terminal-final"):
+        raise ValueError("topic ledger full-scope rounds must use topic phase")
     check_group_owner(ledger, group)
     tracks: dict = {}
     for spec in labels:
@@ -215,7 +223,16 @@ def record(args) -> int:
     state = load(path)
     round_ = current_open(state, args.group)
     report = resolve_report_path(ledger, args.report)
-    header = read_report_header(report)
+    text = None
+    if args.stdin:
+        if not report.is_relative_to(ledger.parent.resolve()):
+            raise ValueError("--stdin report must be inside the ledger review directory")
+        if report.exists():
+            raise ValueError(f"refusing to overwrite report: {report}")
+        text = sys.stdin.buffer.read().decode("utf-8")
+        header = parse_report_header(text, report)
+    else:
+        header = read_report_header(report)
     report_track = header["review-track"]
 
     def short(label: str) -> str:
@@ -231,7 +248,10 @@ def record(args) -> int:
         raise ValueError(f"track {report_track!r} already returned in round {round_['round']}")
     if args.verdict and args.verdict != header["verdict"]:
         raise ValueError(f"--verdict {args.verdict!r} disagrees with the report header ({header['verdict']!r})")
-    parsed = parse_findings_section(report.read_text(encoding="utf-8-sig"), label)
+    parsed = parse_findings_section(text if text is not None else report.read_text(encoding="utf-8-sig"), label)
+    if text is not None:
+        with report.open("x", encoding="utf-8", newline="") as output:
+            output.write(text)
     track.update(verdict=header["verdict"], report=artifact_reference_for(ledger, report),
                  reviewedHead=header["reviewed-head"], reviewRun=header["review-run"],
                  candidates=parsed["candidates"], conclusions=parsed["conclusions"])

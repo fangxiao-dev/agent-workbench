@@ -132,7 +132,7 @@ def export_blockers(ledger: Path, rounds: list[dict], findings: list[dict], fact
                         "--summary", "<summary>", "--severity", "<P?>")
             )
             return {
-                "state": "needs-triage", "groupState": group_status_data(rounds, findings, tail)["state"],
+                "state": "needs-triage", "groupState": group_status_data(rounds, findings, tail, done)["state"],
                 "group": tail, "next": next_step,
                 "alternatives": [command(ledger, "triage", "done", "--group", group, "--round",
                                          str(round_["round"]), "--reason", "<原因>")],
@@ -149,7 +149,7 @@ def export_command(args) -> int:
     ledger = validate_ledger_path(args.ledger, args.package)
     rounds, findings, done = chain_view(ledger)
     tail = require_latest_group(ledger, None)
-    status = group_status_data(rounds, findings, tail)
+    status = group_status_data(rounds, findings, tail, done)
     if not status["converged"]:
         reason = "; ".join(status["reasons"]) or "group is not converged"
         raise ValueError(f"group {tail} is not converged: {reason}")

@@ -8,7 +8,7 @@ import re
 from itertools import combinations
 from pathlib import Path
 
-from review_ledger import is_terminal_ledger, resolve_review_home_ref
+from review_ledger import is_terminal_ledger, ledger_header_value, resolve_review_home_ref
 from review_rules import (
     CODE_ROUND_CAP,
     FINDING_STATES,
@@ -87,7 +87,7 @@ def _ordered(group_rounds_: list[dict]) -> list[dict]:
 
 def group_status(ledger: Path, group: str) -> dict:
     rounds, findings = all_rounds(ledger), [f for _, _, f in all_findings(ledger)]
-    return group_status_data(rounds, findings, group)
+    return group_status_data(rounds, findings, group, triage_done_rows(ledger))
 
 
 def _action_for(state: str, complete: bool, capped: bool, unresolved: list[str],
@@ -209,7 +209,11 @@ COMMIT_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 def read_report_header(report: Path) -> dict[str, str]:
     if not report.is_file():
         raise ValueError(f"report does not exist: {report}")
-    lines = report.read_text(encoding="utf-8-sig").splitlines()[:4]
+    return parse_report_header(report.read_text(encoding="utf-8-sig"), report)
+
+
+def parse_report_header(text: str, report: Path) -> dict[str, str]:
+    lines = text.lstrip("﻿").splitlines()[:4]
     header: dict[str, str] = {}
     for line in lines:
         key, separator, value = line.partition(":")
@@ -319,6 +323,8 @@ def finding_conclusion(finding: dict, round_: dict, facts: dict) -> str | None:
 
 def full_scope_phase(ledger: Path) -> str:
     """The phase of a full-scope round on this ledger (first round, fresh group, cap successor)."""
+    if ledger.is_file() and ledger_header_value(ledger, "Topic") is not None:
+        return "topic"
     return "terminal-final" if is_terminal_ledger(ledger) else "initial"
 
 
@@ -343,7 +349,7 @@ def plan_cleared(rows: list[dict], owned: list[dict]) -> bool:
             or bool(gaps) and all(f["status"] == "downgraded" for f in gaps))
 
 
-def group_status_data(rounds: list[dict], findings: list[dict], group: str) -> dict:
+def group_status_data(rounds: list[dict], findings: list[dict], group: str, done: list[dict] | None = None) -> dict:
     """In-memory twin of group_status for the pure table function."""
     class _View:
         def __init__(self) -> None:
@@ -376,12 +382,19 @@ def group_status_data(rounds: list[dict], findings: list[dict], group: str) -> d
                          and (f.get("ledger"), f.get("round")) == (last.get("ledger"), last["round"])]
                 if fresh:
                     reasons.append(f"the last round raised new design findings: {', '.join(fresh)}")
+            needs_triage = bool(any(r["phase"] == "topic" for r in rows) and unhandled_fail_rounds(
+                current, self.rounds, self.findings, done or []
+            ))
+            if needs_triage:
+                reasons.append("a full-scope round has not been triaged")
             complete = not reasons
             predecessors = sorted({r["succeeds"] for r in rows if r.get("succeeds")})
             raised = [f["id"] for f in owned
                       if f["class"] == "design" and f["status"] != "downgraded" and "from" not in f]
-            converged = bool(chain and complete and predecessors and not raised
-                             and all(self._status(p, False, cache)["complete"] for p in predecessors))
+            converged = bool(chain and complete and (
+                any(r["phase"] == "topic" for r in rows)
+                or (predecessors and not raised
+                    and all(self._status(p, False, cache)["complete"] for p in predecessors))))
             if open_round:
                 value = "plan-open" if open_round["phase"] == "plan" else "code-open"
             elif gaps:
@@ -399,7 +412,8 @@ def group_status_data(rounds: list[dict], findings: list[dict], group: str) -> d
                 "codeRounds": code_rounds,
                 "findings": {s: sum(1 for f in owned if f["status"] == s) for s in FINDING_STATES},
                 "succeeds": predecessors, "raisedDesignFindings": raised,
-                "nextAction": _action_for(value, complete, capped, unresolved, predecessors, raised, current),
+                "nextAction": ("triage the non-PASS full-scope round" if needs_triage and not open_round else
+                               _action_for(value, complete, capped, unresolved, predecessors, raised, current)),
                 "_rounds": rows, "_findings": owned,
             }
             if chain:

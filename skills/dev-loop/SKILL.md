@@ -113,20 +113,21 @@ flowchart TD
         rv-complete["组完成 (11)"]
         rv-converged["已收敛 (12)"]
         rv-exported["已导出 (13)"]
-        rv-no_group -->|"open（A/C，可加 Safety；或 plan）"| rv-round_open
+        rv-no_group -->|"open（普通或终审 A/C；专题 A；或 plan）"| rv-round_open
         rv-round_open -->|"record（还有轨未回）"| rv-round_open
         rv-round_open -->|"最后一轨 record，非 PASS"| rv-needs_triage
         rv-round_open -->|"closure 轮关闭"| rv-needs_verify
-        rv-round_open -->|"全范围轮 PASS，无未决 finding"| rv-complete
+        rv-round_open -->|"普通或终审全范围轮 PASS，无未决 finding"| rv-complete
         rv-round_open -->|"record（接替组仍有未决 finding）"| rv-fixing
-        rv-round_open -->|"最后一轨 record（本组接替完成组且未提出 design finding）"| rv-converged
+        rv-round_open -->|"最后一轨 record（专题完成，或接替完成组且未提出 design finding）"| rv-converged
         rv-round_open -->|"plan 轮 PASS"| rv-plan_pass
         rv-needs_triage -->|"triage add（impl-drift）"| rv-fixing
         rv-needs_triage -->|"triage add（plan-gap）"| rv-plan_fixing
-        rv-needs_triage -->|"triage done（候选不成立）"| rv-complete
+        rv-needs_triage -->|"triage done（候选不成立，普通审阅）"| rv-complete
+        rv-needs_triage -->|"triage done（候选不成立，专题审阅）"| rv-converged
         rv-needs_triage -->|"证据不足，同 phase 重跑"| rv-round_open
         rv-needs_verify -->|"verify（该条 PASS，且无其他未决）"| rv-complete
-        rv-needs_verify -->|"verify（接替组最后一条，且无其他未决）"| rv-converged
+        rv-needs_verify -->|"verify（专题或接替组最后一条，且无其他未决）"| rv-converged
         rv-needs_verify -->|"reopen（该条 FAIL/UNCERTAIN）"| rv-fixing
         rv-needs_verify -->|"reopen / verify 后已达 5 个代码轮"| rv-capped
         rv-plan_fixing -->|"triage fixed --commit"| rv-plan_recheck
@@ -134,7 +135,8 @@ flowchart TD
         rv-plan_recheck -->|"open --phase plan"| rv-round_open
         rv-capped -->|"open --succeeds（新组，未决 finding 迁入）"| rv-round_open
         rv-fixing -->|"triage fixed --commit"| rv-needs_closure
-        rv-fixing -->|"fixed --self-verified / downgrade（最后一条）"| rv-complete
+        rv-fixing -->|"fixed --self-verified / downgrade（普通审阅最后一条）"| rv-complete
+        rv-fixing -->|"fixed --self-verified / downgrade（专题审阅最后一条）"| rv-converged
         rv-needs_closure -->|"open --phase finding-closure"| rv-round_open
         rv-plan_pass -->|"open（initial）"| rv-round_open
         rv-complete -->|"open --succeeds（新组全范围确认）"| rv-round_open
@@ -166,6 +168,8 @@ flowchart TD
 - **`dev-loop`**：流程状态聚合、缺失标注与下一步命令指引；是否推进、派谁、如何分诊仍由主控决定。
 
 ### 执行循环
+
+票级审阅后可按 [do-review 的专题审阅说明](../../plugin-marketplace/plugins/impl-package/skills/do-review/references/review-topology.md#cross-ticket-topic-review)处理跨票接缝。
 
 实施包内每一步都按同一循环走：**读 `status` → 选一个可行动作 → 到动作所属工具登记并执行 → 带返回结果重读 `status`**。Plan 获批交接、会话恢复、收到执行或审阅返回，都是重读的时点；无关 Ticket 继续并行。
 

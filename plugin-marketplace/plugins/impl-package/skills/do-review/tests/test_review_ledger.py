@@ -103,6 +103,28 @@ class ReviewLedgerTests(unittest.TestCase):
             code = self.module.main(argv)
         return code, out.getvalue(), err.getvalue()
 
+    def test_write_keeps_topic_and_terminal_headers_unchanged(self) -> None:
+        code, out, err = self.run_cli(self.create_args())
+        self.assertEqual(code, 0, err)
+        path = Path(json.loads(out)["ledgerPath"])
+        original = path.read_text(encoding="utf-8")
+        for header in ("", "- Topic: `shared`\n", "- Terminal: `true`\n"):
+            baseline = original.replace("- Review slug:", header + "- Review slug:")
+            path.write_text(baseline, encoding="utf-8")
+            for field in ("- Topic: `shared`\n", "- Terminal: `true`\n"):
+                variants = ([baseline.replace(field, ""), baseline.replace(field, field.replace("shared", "other").replace("true", "false"))]
+                            if field in baseline else [baseline.replace("- Review slug:", field + "- Review slug:")])
+                for changed in variants:
+                    with self.subTest(header=header, changed=changed[-40:]):
+                        result, _, _ = self.run_cli(["write", "--ledger", str(path)], changed)
+                        self.assertEqual(result, 2)
+                        self.assertEqual(path.read_text(encoding="utf-8"), baseline)
+            body = baseline + "\n## Note\n```markdown\n- Topic: `example`\n- Terminal: `true`\n```\n"
+            result, _, err = self.run_cli(["write", "--ledger", str(path)], body)
+            self.assertEqual(result, 0, err)
+            self.assertEqual(self.module.ledger_header_value(path, "Topic"), "shared" if "Topic" in header else None)
+            self.assertEqual(self.module.is_terminal_ledger(path), "Terminal" in header)
+
     def test_create_atomically_records_resolved_run_and_head_blob(self) -> None:
         (self.repo / "contract.md").write_text("uncommitted mutation\n", encoding="utf-8")
         code, out, err = self.run_cli(self.create_args("--source", "contract.md"))

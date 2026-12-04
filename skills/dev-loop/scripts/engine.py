@@ -565,7 +565,7 @@ def status_view(package: str | Path) -> dict:
     counts = {name: sum(1 for row in ticket_rows.values()
                         if isinstance(row, dict) and row.get("state") == name)
               for name in ("PENDING", "BLOCKED", "NEEDS-REVALIDATION", "SATISFIED", "RETIRED")}
-    warnings = list(facts["warnings"])
+    warnings = list(facts["warnings"]) + batch_view.get("warnings", [])
     if profile_error:
         warnings.append(profile_error)
     agent_view = agents.status_view(profile, facts.get("dispatches", []))

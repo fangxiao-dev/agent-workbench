@@ -56,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--track", help="optional: read from the report header and, if passed, must agree")
     p.add_argument("--verdict", choices=VERDICTS, help="optional: read from the report header and, if passed, must agree")
     p.add_argument("--report", required=True, help="the track's report artifact path")
+    p.add_argument("--stdin", action="store_true", help="write the UTF-8 report from stdin to --report")
     p.set_defaults(handler=record)
 
     p = common(sub.add_parser("close", help="idempotent alias: the last record already closes the round"))

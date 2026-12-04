@@ -86,7 +86,7 @@ Each finding requires `impact`: `seam` breaks a cross-Ticket interface or data p
 {
   "schemaVersion": 1,
   "reviewRunId": "<stable ReviewRun id>",
-  "phase": "initial | finding-closure | terminal-final",
+  "phase": "initial | topic | finding-closure | terminal-final",
   "resolvedHead": "<40-character commit SHA>",
   "findings": [
     {
@@ -115,7 +115,7 @@ Every summary is the complete latest accepted finding set for that ReviewRun, no
 | Target |  |
 | Base / Head |  |
 | Mode |  |
-| Review phase | initial / finding-closure / terminal-final |
+| Review phase | initial / topic / finding-closure / terminal-final |
 | Safety applicability / coverage | not applicable / selected / omitted applicable risk |
 | Rounds |  |
 | Audit record | retained internally |

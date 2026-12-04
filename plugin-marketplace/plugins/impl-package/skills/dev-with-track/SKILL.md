@@ -54,7 +54,7 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 
 ## Review、Findings 与人工验收
 
-`/impl-package:do-review` 拥有 initial、finding-closure、terminal-final topology、comparison point、coverage 与 closure；本 Skill 判断 formal review requirement 并消费报告。
+`/impl-package:do-review` 拥有 initial、topic、finding-closure、terminal-final topology、comparison point、coverage 与 closure；本 Skill 判断 formal review requirement 并消费报告。
 
 以下任一 material risk 命中时，当前 Ticket 需要独立 formal review：
 
