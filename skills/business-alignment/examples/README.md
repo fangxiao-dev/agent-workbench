@@ -8,10 +8,11 @@
 | `tech-brief.md` | Markdown 对齐文：已定 / 待你确认 / 请你查 | 技术对齐 |
 | `blocks.md` | 公共约定与积木目录 | 所有 HTML |
 
-用法：复制范式文件到项目的对齐目录（例如 `output/business-alignment/对齐-<主题>_<yymmdd>.html`），只改内容区和 `CONFIG`，脚本引擎不改。`questionnaire.html` 只改标「只改这一段」的 `CONFIG` 与 `DATA`。发出前在浏览器里点一遍：意见、选择、翻页、导出、清空。
+用法：复制范式文件到项目的对齐目录（例如 `output/business-alignment/对齐-<主题>_<yymmdd>.html`），只改内容区和 `CONFIG`，脚本引擎不改。`questionnaire.html` 只改标「只改这一段」的 `CONFIG` 与 `DATA`。发出前在浏览器里点一遍：意见、选择、翻页、导出、清空。要放到 kaispan-align 对齐站的，用对齐站的 `scripts/build-doc.mjs` 从源稿生成，不手工改写（见 SKILL.md）。
 
 ## 来源
 
 - `questionnaire.html`：原 to-questionnaire 决策问卷（2026-11 前）。
 - 模拟意图、总表 + 抽屉、上一轮选择 + 当前结论：2026-12-04 KaiSpan 财务包二对齐（业务意见逐项拍板三轮、实现前静态原型改六轮）。
+- 部署到对齐站：2026-12-05 起不再由 session 手工把独立 HTML 改写成 kaispan-align 格式（结构不稳：漏评论入口、导出视角不对），改为对齐站 `scripts/build-doc.mjs` 机械转换；SKILL.md 加「部署到 kaispan-align 对齐站」，`blocks.md` 写明生成器依赖的结构。范式文件本身未改。
 - `deck.html`：2026-11-22 合并两份对齐——「税务所邀请企业」（探索两轮：确认项、上次已确认、情况切换、重置、按页 id 存意见、题号重编换键）与「账号重置密码」（汇报：总览放首页、左侧目录、每页意见、全局导出）。

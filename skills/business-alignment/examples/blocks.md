@@ -11,6 +11,12 @@
 - **用途标注**：`CONFIG.intent` 写明探索 / 拍板 / 汇报 / 模拟，下一个接手改版的 session 据此判断按哪套规则改。
 - 无外部依赖，浏览器直接打开；交付时告诉对方「只存在这台电脑的这个浏览器里，换设备前先导出」。
 
+部署到 kaispan-align 时，上面的存储、导出、清空由对齐站接管（见 SKILL.md「部署到 kaispan-align 对齐站」），生成器只认下面这些结构，写源稿时守住：
+
+- deck：`CONFIG.title`；页全在 `<main id="pages">` 里，每页 `<section class="page" data-id data-title>`；确认项 `.confirm[data-id]`；页和确认项的 id 只用字母、数字、`_`、`-`，全稿唯一。
+- 问卷：只改 `CONFIG` 与 `DATA`；题 `id` 同样只用字母、数字、`_`、`-`；章可加稳定 `id`（不写按章序生成 `ch1`、`ch2`，调整章序会让章级意见错位）。
+- 页专属交互脚本写在该页 `<section>` 里；`data-case` 情况切换由对齐站引擎接管。
+
 ## 可选积木
 
 | 积木 | 用在 | 写法要点 |
@@ -41,3 +47,5 @@
 ## 维护
 
 发现更好的写法：改 `deck.html` 或 `questionnaire.html`，在 `README.md` 的「来源」里记一行（哪次对齐、改了什么）。同一段代码在三份以上材料里原样出现，再考虑抽成独立组件。
+
+改动上面「部署到 kaispan-align」列出的结构（`<main id="pages">`、`section.page`、`.confirm`、`CONFIG` / `DATA` 的写法）时，同步改 kaispan-align 的 `scripts/build-doc.mjs`；两个仓库并排检出时，它的 `node --test` 会直接转换这里的 `deck.html` 和 `questionnaire.html`。
