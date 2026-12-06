@@ -83,6 +83,7 @@ from .cmd_evidence import (
     _validate_first_step_object_is_new,
     _validate_journey_step_order,
     command_evidence_add,
+    command_evidence_collect_qa,
     command_evidence_invalidate,
     command_evidence_carry_forward,
     command_set_state,

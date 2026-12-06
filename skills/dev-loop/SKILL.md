@@ -70,7 +70,7 @@ DEV_LOOP diagram [--sync-md <file> [--check]]
 DEV_LOOP view    --package <pkg> | --json <status.json> [--out <file.html>]
 ```
 
-- `status`：包级主线（接入 / 恢复 → Ticket 推进 → 包级终审 → 最终验证 → Gate → 收尾）、Ticket 概览、审阅目录中的 ledger 与轮次、未派审 return、可续用 agent 与模型路由提示、下一步推荐命令。审阅批次直接从审阅目录的 ledger 读取：票号取 ledger 头 `Tickets`，被审版本取轮次记录，不需要手工 `batch register`。只读现有权威事实自动推导，不要求手动 `advance`。
+- `status`：包级主线（接入 / 恢复 → Ticket 推进 → 包级终审 → 最终验证 → Gate → 收尾）、Ticket 概览、审阅目录中的 ledger 与轮次、未派审 return、可续用 agent 与模型路由提示、下一步推荐命令。审阅批次直接从审阅目录的 ledger 读取：票号取 ledger 头 `Tickets`，被审版本取轮次记录，不需要手工 `batch register`。只读现有权威事实自动推导，不要求手动 `advance`。已有实施 return 但审阅轮次为 0 时标【重要】“未走 do-review”；终审未闭合时提示收口顺序“终审闭合 → 冻结 HEAD → Journey 走查 → 全量门禁”。
 - `view`：看板读取包外审阅目录（`review_ledger.py create --package` 的推算目录，`IMPL_PACKAGE_REVIEW_HOME` 优先）与旧 Attempt 的包内 `execution/<attempt>/reviews/`；Ticket 归属取 ledger 头 `Tickets`，finding 归属仍看 `--ticket`。读不到审阅目录而 state 已有 review 证据时，告警区会写明当前审阅根与原因。把当前状态生成一个离线单文件 HTML 看板（Ticket 依赖图为主体，下方是终审 → Journey 走查 → Gate；点卡片看审阅组与 finding），默认写到系统 temp 并打印路径；只读，不实时刷新。
 - `config`：查看 / 设置本包按职责的模型路由建议（`implementer`、`reviewer`、`fixer` 等），只影响后续推荐，不改写已有 agent 记录；`set-inflight-timeout` 设置在途无返回的提醒阈值（默认 60 分钟）。
 - `agent`：agent 池由 trail 里的真实派发自动推导（宿主无关）；`agent register|update|replace` 只补充 trail 没有的信息：宿主 agent ID、自填模型 / 强度、主题、替代关系。trail 有派发但缺宿主 ID 的显示“待补登记”；未走 trail 的临时派发可手工登记兜底。派发超过阈值仍无返回时出现 `【重要】`，先核对代理是否在运行、消息是否送达，再续派或替换。
@@ -113,20 +113,21 @@ flowchart TD
         rv-complete["组完成 (11)"]
         rv-converged["已收敛 (12)"]
         rv-exported["已导出 (13)"]
-        rv-no_group -->|"open（A/C，可加 Safety；或 plan）"| rv-round_open
+        rv-no_group -->|"open（普通或终审 A/C；专题 A；或 plan）"| rv-round_open
         rv-round_open -->|"record（还有轨未回）"| rv-round_open
         rv-round_open -->|"最后一轨 record，非 PASS"| rv-needs_triage
         rv-round_open -->|"closure 轮关闭"| rv-needs_verify
-        rv-round_open -->|"全范围轮 PASS，无未决 finding"| rv-complete
+        rv-round_open -->|"普通或终审全范围轮 PASS，无未决 finding"| rv-complete
         rv-round_open -->|"record（接替组仍有未决 finding）"| rv-fixing
-        rv-round_open -->|"最后一轨 record（本组接替完成组且未提出 design finding）"| rv-converged
+        rv-round_open -->|"最后一轨 record（专题完成，或接替完成组且未提出 design finding）"| rv-converged
         rv-round_open -->|"plan 轮 PASS"| rv-plan_pass
         rv-needs_triage -->|"triage add（impl-drift）"| rv-fixing
         rv-needs_triage -->|"triage add（plan-gap）"| rv-plan_fixing
-        rv-needs_triage -->|"triage done（候选不成立）"| rv-complete
+        rv-needs_triage -->|"triage done（候选不成立，普通审阅）"| rv-complete
+        rv-needs_triage -->|"triage done（候选不成立，专题审阅）"| rv-converged
         rv-needs_triage -->|"证据不足，同 phase 重跑"| rv-round_open
         rv-needs_verify -->|"verify（该条 PASS，且无其他未决）"| rv-complete
-        rv-needs_verify -->|"verify（接替组最后一条，且无其他未决）"| rv-converged
+        rv-needs_verify -->|"verify（专题或接替组最后一条，且无其他未决）"| rv-converged
         rv-needs_verify -->|"reopen（该条 FAIL/UNCERTAIN）"| rv-fixing
         rv-needs_verify -->|"reopen / verify 后已达 5 个代码轮"| rv-capped
         rv-plan_fixing -->|"triage fixed --commit"| rv-plan_recheck
@@ -134,7 +135,8 @@ flowchart TD
         rv-plan_recheck -->|"open --phase plan"| rv-round_open
         rv-capped -->|"open --succeeds（新组，未决 finding 迁入）"| rv-round_open
         rv-fixing -->|"triage fixed --commit"| rv-needs_closure
-        rv-fixing -->|"fixed --self-verified / downgrade（最后一条）"| rv-complete
+        rv-fixing -->|"fixed --self-verified / downgrade（普通审阅最后一条）"| rv-complete
+        rv-fixing -->|"fixed --self-verified / downgrade（专题审阅最后一条）"| rv-converged
         rv-needs_closure -->|"open --phase finding-closure"| rv-round_open
         rv-plan_pass -->|"open（initial）"| rv-round_open
         rv-complete -->|"open --succeeds（新组全范围确认）"| rv-round_open
@@ -166,6 +168,8 @@ flowchart TD
 - **`dev-loop`**：流程状态聚合、缺失标注与下一步命令指引；是否推进、派谁、如何分诊仍由主控决定。
 
 ### 执行循环
+
+票级审阅后可按 [do-review 的专题审阅说明](../../plugin-marketplace/plugins/impl-package/skills/do-review/references/review-topology.md#cross-ticket-topic-review)处理跨票接缝。
 
 实施包内每一步都按同一循环走：**读 `status` → 选一个可行动作 → 到动作所属工具登记并执行 → 带返回结果重读 `status`**。Plan 获批交接、会话恢复、收到执行或审阅返回，都是重读的时点；无关 Ticket 继续并行。
 

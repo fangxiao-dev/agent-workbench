@@ -18,7 +18,7 @@ FINDING_FIELDS = ("id", "round", "severity", "status", "summary", "class", "trac
 SUMMARY_ORDER = ("审阅中", "修复中", "待关闭", "开发中", "阻塞")
 # Display names shared with the page (embedded as `names`).
 TRACK_NAMES = {"A": "代码", "C": "合同", "S": "安全", "Safety": "安全", "Closure": "复核"}
-PHASE_NAMES = {"plan": "方案审阅", "initial": "初审", "finding-closure": "复审", "terminal-final": "终审"}
+PHASE_NAMES = {"plan": "方案审阅", "initial": "初审", "topic": "专题审阅", "finding-closure": "复审", "terminal-final": "终审"}
 FINDING_NAMES = {"open": "待修", "fixed": "已修待核", "verified": "已核实", "downgraded": "已降级"}
 VERDICT_WORDS = {"PASS": "通过", "FAIL": "未过", "UNCERTAIN": "存疑", "INCOMPLETE": "不完整"}
 # Consecutive follow-the-suggestion decisions of these commands collapse into one history line.
@@ -77,7 +77,10 @@ def _read_ledgers(paths: list[Path], warnings: list[str]) -> list[dict]:
                    for value in rows.values()):
                 raise ValueError("rounds/findings 结构无效")
             done, decisions = ledger.get("triageDone"), ledger.get("decisions")
-            result.append({"path": str(path), **rows,
+            header = path.with_name(path.name[:-len(".rounds.json")] + ".md")
+            module = facts._review_modules(path)[0]
+            topic = module.ledger_header_value(header, "Topic") if header.is_file() else None
+            result.append({"path": str(path), "topic": topic, **rows,
                            "triageDone": done if isinstance(done, list) else [],
                            "decisions": [row for row in decisions if isinstance(row, dict)]
                            if isinstance(decisions, list) else []})
@@ -156,7 +159,7 @@ def _latest_only_ledgers(status: dict) -> list[dict]:
             continue
         tracks = {t["track"]: {"verdict": t.get("verdict")} for t in row.get("tracks") or []}
         result[_key(row["path"])] = {
-            "path": row["path"], "findings": [], "known_findings": False, "partial": True, "terminal": row.get("terminal") is True,
+            "path": row["path"], "findings": [], "known_findings": False, "partial": True, "terminal": row.get("terminal") is True, "topic": row.get("topic"),
             "rounds": [{**{k: row.get(k) for k in ("round", "group", "phase", "closed")},
                         "openSeq": row.get("open_seq", 0), "tracks": tracks}]}
     return list(result.values())
@@ -234,7 +237,7 @@ def _groups(status: dict) -> list[dict]:
         for row in sorted(ledger.get("rounds") or [], key=lambda r: r.get("round") or 0):
             group = groups.setdefault((key, row.get("group")), {
                 "id": row.get("group"), "order": (row.get("openSeq") or 0, key), "tickets": sorted(owners),
-                "final": False, "rounds": [], "findings": [], "review": review,
+                "final": False, "topic": ledger.get("topic"), "rounds": [], "findings": [], "review": review,
                 "known_findings": ledger.get("known_findings", True)})
             group["final"] = group["final"] or bool(ledger.get("terminal")) or row.get("phase") == "terminal-final"
             tracks = [{"track": name, "verdict": (t or {}).get("verdict"), "report": (t or {}).get("report")}
@@ -434,6 +437,11 @@ def _group_complete(group: dict) -> bool:
     """Every finding verified or downgraded and the latest round raised no new design finding."""
     if not group.get("known_findings", True):
         return False
+    if group.get("topic") and ((group.get("review") or {}).get("state") == "needs-triage"
+                               or not group.get("review") and any(
+                                   track.get("verdict") in facts.BAD_VERDICTS
+                                   for row in group["rounds"] for track in row["tracks"])):
+        return False
     if not group["rounds"] or any(row["closed"] is not True for row in group["rounds"]):
         return False
     if any(f.get("status") not in ("verified", "downgraded") for f in group["findings"]):
@@ -465,6 +473,9 @@ def _current(groups: list[dict]) -> dict:
         adjusted = {}
         for name, value in tracks.items():
             if value not in facts.BAD_VERDICTS:
+                adjusted[name] = value
+                continue
+            if group.get("topic") and (group.get("review") or {}).get("state") == "needs-triage":
                 adjusted[name] = value
                 continue
             owned = [f for f in group["findings"] if f.get("track") == name]
@@ -736,13 +747,14 @@ def build_board(status: dict) -> dict:
     items = (status.get("tickets") or {}).get("items") or []
     ids = [item["id"] for item in items]
     groups = _groups(status)
-    final_groups = [g for g in groups if g["final"]]
+    final_groups = [g for g in groups if g["final"] and not g.get("topic")]
+    topic_groups = [g for g in groups if g.get("topic")]
     agents = (status.get("agents") or {}).get("items") or []
 
     tickets = []
     for item in items:
         ticket = item["id"]
-        own = [g for g in groups if not g["final"] and ticket in g["tickets"]]
+        own = [g for g in groups if not g["final"] and not g.get("topic") and ticket in g["tickets"]]
         current = _current(own)
         mine = [a for a in agents
                 if a.get("subject") == f"ticket:{ticket}"
@@ -777,6 +789,8 @@ def build_board(status: dict) -> dict:
         tickets.append({
             "id": ticket, "title": (extra.get("titles") or {}).get(ticket, ""), "state": item.get("state"),
             "status": capsule, "note": note, "bounced": bounced, "groups": own, "review": review,
+            "topicFindings": [{**f, "topic": g["topic"], "group": g["id"]} for g in topic_groups
+                              for f in g["findings"] if ticket in f["tickets"] and f["status"] != "downgraded"],
             "headline": headline, "progress": progress, "history": _history(status, own),
             "deps": [d for d in item.get("edges") or [] if d.get("on") in ids],
             **{k: current[k] for k in ("tracks", "openFindings", "groupNo", "round")}})
@@ -801,6 +815,15 @@ def build_board(status: dict) -> dict:
     final = {"status": final_status, "reason": review.get("reason") or "", "tracks": current["tracks"],
              "round": current["round"], "rounds": final_rounds}
 
+    topics = []
+    for key in dict.fromkeys(g["order"][1] for g in topic_groups):
+        owned = [g for g in topic_groups if g["order"][1] == key]
+        current_topic = _current(owned)
+        topics.append({"topic": owned[-1]["topic"], "tickets": owned[-1]["tickets"],
+                       "tracks": current_topic["tracks"], "openFindings": current_topic["openFindings"],
+                       "state": (owned[-1].get("review") or {}).get("state"),
+                       "findings": [f for g in owned for f in g["findings"]]})
+
     journeys = _journeys(extra.get("journey_steps") or [])
     latest = [{c["kind"] for c in j["runs"][-1]["cells"]} for j in journeys]
     journey_status = ("未开始" if not latest else "有失败" if any("fail" in kinds for kinds in latest)
@@ -818,7 +841,7 @@ def build_board(status: dict) -> dict:
         "counts": [row for row in counts if row[1] or row[0] not in ("阻塞", "已退役")],
         "summary": _summary_line(tickets, final), "nextStep": status.get("next_step") or {},
         "warnings": list(status.get("warnings") or []) + list(extra.get("warnings") or []) + unregistered,
-        "tickets": tickets, "final": final, "journeys": journeys, "journeyStatus": journey_status,
+        "tickets": tickets, "topics": topics, "final": final, "journeys": journeys, "journeyStatus": journey_status,
         "gate": {"status": gate.get("status") or "pending", "reason": gate.get("reason") or ""},
         "workflow": _workflow(),
         "names": {"track": TRACK_NAMES, "phase": PHASE_NAMES, "finding": FINDING_NAMES},

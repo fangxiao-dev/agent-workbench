@@ -144,9 +144,12 @@ def read_rounds_summary(path: str | Path) -> dict:
     decision = review_decision(ledger, state)
     try:
         # The latest round of a terminal ledger may be a closure round, so the header names the ledger.
-        terminal = _review_modules(ledger)[0].is_terminal_ledger(_ledger_for_rounds(ledger))
+        module = _review_modules(ledger)[0]
+        header = _ledger_for_rounds(ledger)
+        terminal = module.is_terminal_ledger(header)
+        topic = module.ledger_header_value(header, "Topic") if header.is_file() else None
     except (OSError, ValueError, ImportError):
-        terminal = False
+        terminal, topic = False, None
     reasons = []
     if latest.get("closed") is not True:
         reasons.append("当前轮次尚未关闭")
@@ -167,7 +170,7 @@ def read_rounds_summary(path: str | Path) -> dict:
                     if state_module.blocking(finding)]
     except Exception as error:
         return {"path": str(ledger), "status": "undetermined", "group": group, "round": number,
-                "review_round": review_round, "phase": phase, "terminal": terminal,
+                "review_round": review_round, "phase": phase, "terminal": terminal, "topic": topic,
                 "open_seq": latest.get("openSeq", 0),
                 "closed": latest.get("closed") is True,
                 "tracks": tracks, "open_findings": [], "open_findings_count": 0, "converged": False,
@@ -185,7 +188,7 @@ def read_rounds_summary(path: str | Path) -> dict:
     converged = round_passed and bool(group_summary.get("converged"))
     return {"path": str(ledger), "status": "confirmed" if converged else "unconfirmed",
             "group": group, "round": number, "review_round": review_round,
-            "phase": phase, "terminal": terminal, "open_seq": latest.get("openSeq", 0),
+            "phase": phase, "terminal": terminal, "topic": topic, "open_seq": latest.get("openSeq", 0),
             "closed": latest.get("closed") is True, "tracks": tracks, "open_findings": findings,
             "open_findings_count": len(findings), "group_state": group_summary.get("state"),
             "group_complete": bool(group_summary.get("complete")),

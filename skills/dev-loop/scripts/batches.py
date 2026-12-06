@@ -138,20 +138,26 @@ def _current_head(package: str | Path) -> str | None:
         return None
 
 
-def _head_covered(package: Path, return_head: object, reviewed_head: object) -> bool:
+def _head_covered(package: Path, return_head: object, reviewed_head: object, warnings: list[str] | None = None) -> bool:
     """A return belongs to a ledger when its head is an ancestor of (or equal to) the reviewed head."""
     if not isinstance(return_head, str) or not isinstance(reviewed_head, str):
         return True
-    result = subprocess.run(
-        ["git", "-C", str(package), "merge-base", "--is-ancestor", return_head, reviewed_head],
-        capture_output=True, text=True, check=False, timeout=3,
-    )
-    # shortcut: non-git fixtures fall back to ticket match; a real repo with an unknown SHA does not.
-    if result.returncode not in (0, 1):
-        probe = subprocess.run(["git", "-C", str(package), "rev-parse", "--git-dir"],
-                               capture_output=True, text=True, check=False, timeout=3)
-        return probe.returncode != 0
-    return result.returncode == 0
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(package), "merge-base", "--is-ancestor", return_head, reviewed_head],
+            capture_output=True, text=True, check=False, timeout=15,
+        )
+        # shortcut: non-git fixtures fall back to ticket match; a real repo with an unknown SHA does not.
+        if result.returncode not in (0, 1):
+            probe = subprocess.run(["git", "-C", str(package), "rev-parse", "--git-dir"],
+                                   capture_output=True, text=True, check=False, timeout=15)
+            return probe.returncode != 0
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as error:
+        if warnings is not None:
+            reason = "超时" if isinstance(error, subprocess.TimeoutExpired) else f"失败：{error}"
+            warnings.append(f"Git 祖先关系检查{reason}：{return_head} → {reviewed_head}；按未覆盖处理")
+        return False
 
 
 def _state_evidence(package: Path) -> tuple[dict, dict]:
@@ -207,7 +213,7 @@ def _return_ticket(item: object) -> str | None:
 
 
 def _implicit_batches(profile: dict, pending: list[dict], package: Path,
-                      known_returns: list[dict] | None = None) -> list[dict]:
+                      known_returns: list[dict] | None = None, warnings: list[str] | None = None) -> list[dict]:
     """One batch per ledger in the review directories; a manual batch register is optional extra information."""
     referenced = {_path_key(package, row.get("rounds_file") or (row.get("rounds_summary") or {}).get("path"))
                   for row in list_batches(profile)}
@@ -227,7 +233,7 @@ def _implicit_batches(profile: dict, pending: list[dict], package: Path,
         tickets = ledger["tickets"]
         returns = [
             return_id for return_id, (ticket, head) in tickets_by_return.items()
-            if return_id and ticket in tickets and _head_covered(package, head, ledger.get("reviewed_head"))
+            if return_id and ticket in tickets and _head_covered(package, head, ledger.get("reviewed_head"), warnings)
         ]
         summary = ledger["rounds_summary"]
         rows.append({
@@ -251,7 +257,8 @@ def status_view(profile: dict, pending_returns: list[dict], package: str | Path,
     """Resolve return coverage and attach per-batch rounds and snapshot warnings."""
     root = Path(package).expanduser().absolute()
     pending = [item for item in pending_returns if isinstance(item, dict)]
-    raw_batches = list_batches(profile) + _implicit_batches(profile, pending, root, known_returns)
+    warnings: list[str] = []
+    raw_batches = list_batches(profile) + _implicit_batches(profile, pending, root, known_returns, warnings)
     coverage: dict[str, str] = {}
     for row in raw_batches:
         batch_id = row.get("batch_id")
@@ -273,6 +280,9 @@ def status_view(profile: dict, pending_returns: list[dict], package: str | Path,
                                    if coverage.get(return_id) == batch_id
                                    and any(_return_id(item) == return_id for item in pending)]
         view["rounds_summary"] = _rounds(root, row["rounds_file"]) if isinstance(row.get("rounds_file"), str) and row["rounds_file"] else None
+        summary = view["rounds_summary"] or {}
+        if summary.get("topic") and view.get("status") != "superseded":
+            view["status"] = "closed" if summary.get("review_state") == "exported" else "open"
         view["current_head"] = current_head
         view["head_drift"] = bool(current_head and isinstance(row.get("reviewed_head"), str)
                                   and row["reviewed_head"] and row["reviewed_head"] != current_head)
@@ -291,4 +301,4 @@ def status_view(profile: dict, pending_returns: list[dict], package: str | Path,
                    if any(_return_id(item) == return_id for item in pending)]
     uncovered = [item for item in pending if _return_id(item) not in coverage]
     return {"items": views, "uncovered_returns": uncovered,
-            "return_assignments": assignments, "current_head": current_head}
+            "return_assignments": assignments, "current_head": current_head, "warnings": warnings}

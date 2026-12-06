@@ -150,7 +150,8 @@ EVIDENCE_ADD_EPILOG = """Every record needs kind, artifact, revision, environmen
   suite:        {"kind":"suite","suiteId":"<id>","artifact":"<package-relative file>","revision":"<commit>","environment":"<Spec environment>","conclusion":"supporting"}
   review:       do not hand-write; run `review_rounds.py export --ledger L --apply` after the group converges
   release:      {"kind":"release","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
-Optional (journey-step): inputRef, outputRef, manualBy, testFile+testCase (R1 only: artifact is component test output), route (R1 text/format | R2 state visibility | R3 causal chain; the re-verification route the controller chose)."""
+Optional (journey-step): inputRef, outputRef, manualBy, testFile+testCase (R1 only: artifact is component test output), route (R1 text/format | R2 state visibility | R3 causal chain; the re-verification route the controller chose).
+A runId covers one Journey and one environment; register a valid run-setup in that environment first. Follow Spec step order. For an inherited step, inputRef must equal the preceding step's outputRef; when starting at an inherited step, match an earlier run's preceding outputRef. Use a fresh business object for each run."""
 
 
 EVIDENCE_ADD_RULES = """
@@ -275,6 +276,16 @@ def _parser(group: str) -> argparse.ArgumentParser:
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
         check.add_argument("--file", required=True, help="JSON object, JSON array or JSON Lines file")
+        collect = commands.add_parser(
+            "collect-qa",
+            help="move this worktree's output/qa/<runId>/ to the main worktree",
+            description=(
+                "`evidence add` resolves output/qa/ paths in the main worktree, but browser tools write into the current worktree. "
+                "Run this before `evidence add`: it copies output/qa/<runId>/ to the main worktree, verifies sha256, then removes the source. "
+                "Refuses to overwrite a different file already there."
+            ),
+        )
+        collect.add_argument("--run", required=True, help="runId, the directory name under output/qa/")
         invalidate = commands.add_parser("invalidate", help="invalidate the records of one evidence key")
         invalidate.add_argument("--key", required=True)
         invalidate.add_argument("--invalidated-by", required=True)
@@ -314,7 +325,11 @@ def _parser(group: str) -> argparse.ArgumentParser:
         checkpoint.add_argument("--blocker")
         checkpoint.add_argument("--evidence", action="append", default=[])
         checkpoint.add_argument("--handoff", action="store_true")
-        commands.add_parser("judgment", help="append a judgment JSON payload from stdin")
+        commands.add_parser(
+            "judgment", help="append a judgment JSON payload from stdin",
+            epilog='Minimum valid stdin JSON:\n  {"purpose":"judgment","subject":"attempt","title":"Decision","content":"Keep the narrow path."}',
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+        )
         lease = commands.add_parser("lease", help="acquire or release exclusive resource leases")
         lease_commands = lease.add_subparsers(dest="lease_action", required=True)
         acquire = lease_commands.add_parser("acquire", help="atomically acquire one or more resource keys")
@@ -330,9 +345,7 @@ def _parser(group: str) -> argparse.ArgumentParser:
             description="Append one validated manual trail event from stdin.",
             epilog=(
                 "Minimum valid stdin JSON:\n"
-                '  {"subject":"attempt","kind":"escape","deviation":"manual route","reason":"no matching situation"}\n\n'
-                'ER judgment is separate: `recovery judgment` requires "purpose":"judgment":\n'
-                '  {"purpose":"judgment","subject":"attempt","title":"Decision","content":"Keep the narrow path."}'
+                '  {"subject":"attempt","kind":"escape","deviation":"manual route","reason":"no matching situation"}'
                 + TRAIL_APPEND_TERMINAL_SUMMARY
             ),
             formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -432,6 +445,8 @@ def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
             return engine.command_evidence_add(package, sys.stdin.read())
         if args.command == "check":
             return engine.command_evidence_add(package, Path(args.file).read_text(encoding="utf-8"), dry_run=True)
+        if args.command == "collect-qa":
+            return engine.command_evidence_collect_qa(package, args.run)
         if args.command == "carry-forward":
             return engine.command_evidence_carry_forward(
                 package, args.key, args.to, args.reason, args.judged_by, args.select, args.dry_run,

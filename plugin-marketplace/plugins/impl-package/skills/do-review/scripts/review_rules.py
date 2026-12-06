@@ -4,8 +4,8 @@ PLAN_WARN_ROUND = 3
 CODE_ROUND_CAP = 5
 GROUP_CHAIN_WARN = 3
 REOPEN_ROOT_CUT = 2
-PHASES = ("plan", "initial", "finding-closure", "terminal-final")
-FULL_SCOPE_PHASES = ("plan", "initial", "terminal-final")
+PHASES = ("plan", "initial", "topic", "finding-closure", "terminal-final")
+FULL_SCOPE_PHASES = ("plan", "initial", "topic", "terminal-final")
 SOURCES = ("plan-gap", "impl-drift")
 CLASSES = ("design", "control")
 SEVERITIES = ("P0", "P1", "P2")
@@ -16,11 +16,12 @@ TRACK_DEFAULTS = {
     "plan": ("Track C",),
     "initial": ("Track A", "Track C"),
     "initial-with-safety": ("Track A", "Track C", "Safety"),
+    "topic": ("Track A",),
     "terminal-final": ("Track A", "Track C"),
     "finding-closure": ("Closure",),
 }
 # Tracks a phase may add on the parent's judgment; offered as alternatives, never in `next`.
-TRACK_OPTIONAL = {"terminal-final": ("Safety", "Track B")}
+TRACK_OPTIONAL = {"terminal-final": ("Safety", "Track B"), "topic": ("Track C", "Safety")}
 
 STATE_TABLE = (
     {
@@ -32,8 +33,8 @@ STATE_TABLE = (
             {"pattern": 'open --phase plan --track "Track C"'},
         ),
         "edges": (
-            {"target": "round-open", "label": "open（A/C，可加 Safety；或 plan）", "channel": "cross",
-             "main": True, "target_phases": ("initial", "plan"), "main_target_phases": ("initial",)},
+            {"target": "round-open", "label": "open（普通或终审 A/C；专题 A；或 plan）", "channel": "cross",
+             "main": True, "target_phases": ("initial", "topic", "plan"), "main_target_phases": ("initial", "topic",)},
         ),
         "column": "main", "board_status": "未开始", "nodes": (), "detail": None,
     },
@@ -44,20 +45,20 @@ STATE_TABLE = (
         "edges": (
             {"target": "round-open", "label": "record（还有轨未回）", "channel": "loop"},
             {"target": "needs-triage", "label": "最后一轨 record，非 PASS", "channel": "cross", "main": True,
-             "source_phases": FULL_SCOPE_PHASES, "main_source_phases": ("initial", "terminal-final")},
+             "source_phases": FULL_SCOPE_PHASES, "main_source_phases": ("initial", "topic", "terminal-final")},
             {"target": "needs-verify", "label": "closure 轮关闭", "main": True,
              "source_phases": ("finding-closure",), "main_source_phases": ("finding-closure",)},
-            {"target": "complete", "label": "全范围轮 PASS，无未决 finding", "channel": "outer-right",
-             "source_phases": FULL_SCOPE_PHASES},
-            {"target": "fixing", "label": "record（接替组仍有未决 finding）", "channel": "inner-right",
+            {"target": "complete", "label": "普通或终审全范围轮 PASS，无未决 finding", "channel": "outer-right",
              "source_phases": ("initial", "terminal-final")},
-            {"target": "converged", "label": "最后一轨 record（本组接替完成组且未提出 design finding）",
-             "channel": "outer-right", "source_phases": ("initial", "terminal-final", "finding-closure")},
+            {"target": "fixing", "label": "record（接替组仍有未决 finding）", "channel": "inner-right",
+             "source_phases": ("initial", "topic", "terminal-final")},
+            {"target": "converged", "label": "最后一轨 record（专题完成，或接替完成组且未提出 design finding）",
+             "channel": "outer-right", "source_phases": ("initial", "topic", "terminal-final", "finding-closure")},
             {"target": "plan-pass", "label": "plan 轮 PASS", "source_phases": ("plan",)},
         ),
         "column": "main", "board_status": "审阅中",
         "nodes": (
-            {"name": "ro-initial", "label": "初审中", "column": "main", "phases": ("initial", "terminal-final")},
+            {"name": "ro-initial", "label": "初审中", "column": "main", "phases": ("initial", "topic", "terminal-final")},
             {"name": "ro-closure", "label": "复审中", "column": "main", "phases": ("finding-closure",)},
             {"name": "ro-plan", "label": "方案审阅中", "column": "plan", "phases": ("plan",)},
         ),
@@ -84,12 +85,13 @@ STATE_TABLE = (
             {"pattern": "open --group {tail} --phase {phase} {rerun_tracks}",
              "when": "_normal_triage", "when_text": "非导出链阻塞且证据不足时同 phase 重跑"},
             {"pattern": "open --group {tail} --phase {phase} {variant_tracks}", "each": "track_variants",
-             "when": "_normal_triage", "when_text": "同上且该阶段声明了可选附加轨（终审：Safety / Track B 的各种组合）"},
+             "when": "_normal_triage", "when_text": "同上且该阶段声明了可选附加轨（终审：Safety / Track B；专题：Track C / Safety）"},
         ),
         "edges": (
             {"target": "fixing", "label": "triage add（impl-drift）", "main": True},
             {"target": "plan-fixing", "label": "triage add（plan-gap）", "channel": "cross"},
-            {"target": "complete", "label": "triage done（候选不成立）", "channel": "left-gap"},
+            {"target": "complete", "label": "triage done（候选不成立，普通审阅）", "channel": "left-gap"},
+            {"target": "converged", "label": "triage done（候选不成立，专题审阅）", "channel": "outer-right"},
             {"target": "round-open", "label": "证据不足，同 phase 重跑", "channel": "return-left",
              "target_phases": FULL_SCOPE_PHASES},
         ),
@@ -112,7 +114,7 @@ STATE_TABLE = (
         ),
         "edges": (
             {"target": "complete", "label": "verify（该条 PASS，且无其他未决）", "main": True},
-            {"target": "converged", "label": "verify（接替组最后一条，且无其他未决）", "channel": "outer-right"},
+            {"target": "converged", "label": "verify（专题或接替组最后一条，且无其他未决）", "channel": "outer-right"},
             {"target": "fixing", "label": "reopen（该条 FAIL/UNCERTAIN）", "channel": "return"},
             {"target": "capped", "label": "reopen / verify 后已达 5 个代码轮", "channel": "cross"},
         ),
@@ -148,7 +150,7 @@ STATE_TABLE = (
              "each": "full_variants"},
         ),
         "edges": ({"target": "round-open", "label": "open --succeeds（新组，未决 finding 迁入）",
-                   "channel": "return-right", "target_phases": ("initial",), "badge": "封顶接替"},),
+                   "channel": "return-right", "target_phases": ("initial", "topic",), "badge": "封顶接替"},),
         "column": "cap", "board_status": "修复中", "nodes": (), "detail": None,
     },
     {
@@ -163,7 +165,8 @@ STATE_TABLE = (
         ),
         "edges": (
             {"target": "needs-closure", "label": "triage fixed --commit", "main": True},
-            {"target": "complete", "label": "fixed --self-verified / downgrade（最后一条）", "channel": "left-gap"},
+            {"target": "complete", "label": "fixed --self-verified / downgrade（普通审阅最后一条）", "channel": "left-gap"},
+            {"target": "converged", "label": "fixed --self-verified / downgrade（专题审阅最后一条）", "channel": "outer-right"},
         ),
         "column": "main", "board_status": "修复中", "nodes": (), "detail": None,
     },
@@ -183,7 +186,7 @@ STATE_TABLE = (
         "next_template": ({"pattern": "open --phase {full_phase} {rerun_tracks}"},),
         "alternatives_template": ({"pattern": "open --phase {full_phase} {variant_tracks}", "each": "full_variants"},),
         "edges": ({"target": "round-open", "label": "open（initial）", "channel": "cross",
-                   "target_phases": ("initial",)},),
+                   "target_phases": ("initial", "topic",)},),
         "column": "plan", "board_status": "未开始", "nodes": (), "detail": None,
     },
     {
@@ -195,7 +198,7 @@ STATE_TABLE = (
              "each": "full_variants"},
         ),
         "edges": ({"target": "round-open", "label": "open --succeeds（新组全范围确认）", "channel": "return-right",
-                   "main": True, "target_phases": ("initial",), "main_target_phases": ("initial",),
+                   "main": True, "target_phases": ("initial", "terminal-final"), "main_target_phases": ("initial",),
                    "badge": "新组确认"},),
         "column": "main", "board_status": "审阅中", "nodes": (), "detail": None,
     },

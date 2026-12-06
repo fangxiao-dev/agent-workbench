@@ -376,6 +376,8 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         ticket = ticket.replace("- Suites: S-source", "- Suites: none").replace(
             "- Required review: none", "- Required review: integration review")
         (self.package_dir / "tickets" / "01-t01.md").write_text(ticket, encoding="utf-8")
+        if "--topic" in create_flags:
+            (self.package_dir / "tickets" / "02-t02.md").write_text(ticket.replace("TKT-01", "TKT-02"), encoding="utf-8")
         self._git("init", "-q")
         self._git("config", "user.email", "review@example.test")
         self._git("config", "user.name", "Review Driver")
@@ -587,6 +589,109 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         self.assertLessEqual(steps, 40)
         self.assertTrue(any("triage done" in row["command"] for row in driver.steps))
         self.assert_satisfies()
+
+    def test_topic_journey_executes_only_next_through_export(self) -> None:
+        driver = self.driver(["FAIL", "PASS"], ["- issue | a.py:1 | P1 | broken", "- F1 | PASS | fixed"],
+                             "topic-journey", "--topic", "shared", "--ticket", "TKT-02")
+        driver.run_until_done()
+        self.record_path(driver)
+        self.assertEqual(driver.decision()["state"], "exported")
+        state = json.loads((self.package_dir / ".impl-package" / "state.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(state["evidenceIndex"]["review:TKT-01"]), 1)
+        self.assertEqual(len(state["evidenceIndex"]["review:TKT-02"]), 1)
+        rounds = json.loads(driver.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))["rounds"]
+        self.assertEqual([r["phase"] for r in rounds], ["topic", "finding-closure"])
+
+    def test_exported_topic_batch_reopens_on_new_work(self) -> None:
+        driver = self.driver(["FAIL"], [None], "topic-batch", "--topic", "shared", "--ticket", "TKT-02")
+        driver.run_next()
+        driver.run_next()
+        driver.run_next(0)
+        driver.run_next()
+        dev_loop = load_module(ROOT / "skills" / "dev-loop" / "scripts" / "dev_loop.py", "dev_loop_topic_test")
+        batches = sys.modules[dev_loop._PACKAGE_NAME + ".batches"]
+        profile = {"batches": []}
+
+        def batch_status() -> str:
+            rows = batches.status_view(profile, [], self.package_dir)["items"]
+            return next(row["status"] for row in rows if row["rounds_file"] == str(driver.ledger.with_suffix(".rounds.json")))
+
+        self.assertEqual(driver.decision()["state"], "exported")
+        self.assertEqual(batch_status(), "closed")
+        state_path = driver.ledger.with_suffix(".rounds.json")
+        profile["batches"].append({"batch_id": "manual", "tickets": ["TKT-01", "TKT-02"],
+                                   "returns": [], "status": "open", "rounds_file": str(state_path)})
+        self.assertEqual(batch_status(), "closed")
+        saved = state_path.read_bytes()
+        driver.run_command(review_next.command(driver.ledger, "open", "--phase", "topic"))
+        self.assertEqual(batch_status(), "open")
+        driver.verdicts = ["FAIL"]
+        driver.run_next()
+        self.assertEqual(driver.decision()["state"], "needs-triage")
+        profile["batches"][0]["status"] = "closed"
+        self.assertEqual(batch_status(), "open")
+        manual = profile["batches"].pop()
+        self.assertEqual(batch_status(), "open")
+        profile["batches"].append(manual)
+        state_path.write_bytes(saved)
+        driver.run_command(review_next.command(driver.ledger, "triage", "add", "--summary", "new issue", "--severity", "P1"))
+        self.assertEqual(batch_status(), "open")
+
+    def test_topic_phase_rejects_wrong_ledger(self) -> None:
+        driver = self.driver([], [], "ordinary")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(self.module.main(["open", "--ledger", str(driver.ledger), "--phase", "topic"]), 2)
+        topic = self.create_ledger("2611291210", "--topic", "shared", "--ticket", "TKT-02")
+        for phase in ("initial", "terminal-final"):
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(self.module.main(["open", "--ledger", str(topic), "--phase", phase]), 2)
+        for flags in (("--topic", "shared"), ("--topic", "bad\nheader", "--ticket", "TKT-02"),
+                      ("--topic", "bad`header", "--ticket", "TKT-02"),
+                      ("--topic", "shared", "--terminal", "--ticket", "TKT-02")):
+            with self.assertRaises(AssertionError):
+                self.create_ledger("2611291220", *flags)
+
+    def test_record_stdin_validates_before_writing(self) -> None:
+        driver = self.driver([], [], "stdin")
+        driver.run_next()
+        report = driver.ledger.parent / "stdin-report.md"
+        args = ["record", "--ledger", str(driver.ledger), "--report", str(report), "--stdin"]
+        before = driver.ledger.with_suffix(".rounds.json").read_bytes()
+        with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"invalid"), encoding="utf-8")), redirect_stderr(io.StringIO()):
+            self.assertEqual(self.module.main(args), 2)
+        self.assertFalse(report.exists())
+        self.assertEqual(driver.ledger.with_suffix(".rounds.json").read_bytes(), before)
+        text = f"verdict: PASS\nreviewed-head: {driver.head}\nreview-run: r\nreview-track: Track A\n正文\n"
+        with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode("utf-8")), encoding="utf-8")), redirect_stdout(io.StringIO()):
+            self.assertEqual(self.module.main(args), 0)
+        self.assertEqual(report.read_text(encoding="utf-8"), text)
+        with mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(text.encode("utf-8")), encoding="utf-8")), redirect_stderr(io.StringIO()):
+            self.assertEqual(self.module.main(args), 2)
+
+    def test_topic_done_and_downgrade_converge(self) -> None:
+        driver = self.driver(["FAIL"], [None], "topic-done", "--topic", "shared", "--ticket", "TKT-02")
+        driver.run_next()
+        driver.run_next()
+        self.assertEqual(driver.decision()["state"], "needs-triage")
+        status = review_state.group_status(driver.ledger, "g1")
+        self.assertEqual(driver.decision()["groupState"], "code-closed")
+        self.assertFalse(status["complete"])
+        self.assertFalse(status["converged"])
+        self.assertNotEqual(status["nextAction"], "review converged")
+        driver.run_next(0)
+        self.assertEqual(driver.decision()["state"], "converged")
+        driver.run_next()
+        self.assertEqual(driver.decision()["state"], "exported")
+        self.record_path(driver)
+        ledger = self.create_ledger("2611291210", "--topic", "shared", "--ticket", "TKT-02")
+        other = Driver(self.module, self.repo, self.package_dir, ledger, self.head, ["FAIL"], [None], "topic-downgrade")
+        other.run_next()
+        other.run_next()
+        other.run_next()
+        self.assertEqual(other.decision()["state"], "fixing")
+        other.run_next(0)
+        self.assertEqual(other.decision()["state"], "converged")
+        self.record_path(other)
 
     def test_scenario_9_terminal_ledger_stays_terminal_final(self) -> None:
         driver = self.driver(["PASS", "PASS", "PASS", "PASS"], [None, None, None, None], "scenario-9", "--terminal")

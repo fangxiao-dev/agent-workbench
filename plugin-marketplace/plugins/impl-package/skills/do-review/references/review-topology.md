@@ -19,6 +19,10 @@ For `initial`, with no explicit reviewer list, start from the registry's lean `d
 
 Completion criterion: the ledger states whether Safety is applicable, the evidence for that decision, and whether it is selected, scoped within closure, or explicitly omitted.
 
+## Cross-ticket topic review
+
+After all Ticket-level reviews and before package `terminal-final`, the controller may open a topic review for seams or shared themes: one business fact changed by multiple write paths, write entries competing for the same lock, or one Ticket's output feeding another with potentially different semantics. This is optional and adds no Gate. Create one ledger per topic with `review_ledger.py create --package P --topic "<topic>" --ticket T01 --ticket T02` and the usual base/head. Full-scope rounds use `topic`, default to Track A, and offer Track C and Safety as alternatives. Plan and finding-closure work as usual. A complete topic group is converged without a fresh confirmation group; export writes supporting review evidence for each Ticket.
+
 ## Review phase
 
 Record one phase separately from the review mode:
@@ -35,7 +39,7 @@ Completion criterion: every dispatch records its phase and resolved reviewer lea
 
 ## Review group continuation
 
-Applies to every review (`initial` rounds, `finding-closure`, `terminal-final`, `N rounds` and `Loop`). A review group owns the findings it raises: it keeps reviewing until the same group has verified each fix, and a fresh group then confirms. The ordered state table in `plugin-marketplace/plugins/impl-package/skills/impl-package/references/review-workflow-state-table.md` is the single source for the next step: `review_rounds.py status` prints `state`, the unique `next` command, and `alternatives` for choices the parent owns. `open`, `record`, `triage` and `export` print the same fields; failures state `<state>: <reason>` and `改正：<command>`.
+A review group owns the findings it raises and keeps reviewing until the same group has verified each fix. In ordinary and terminal reviews a fresh group then confirms; a complete topic group converges without a fresh confirmation group. The ordered state table in `plugin-marketplace/plugins/impl-package/skills/impl-package/references/review-workflow-state-table.md` is the single source for the next step: `review_rounds.py status` prints `state`, the unique `next` command, and `alternatives` for choices the parent owns. `open`, `record`, `triage` and `export` print the same fields; failures state `<state>: <reason>` and `改正：<command>`.
 
 Principles (everything else is the tables):
 

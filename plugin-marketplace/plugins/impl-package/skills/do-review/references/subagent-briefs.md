@@ -16,7 +16,7 @@ Review target:
 - Included commits:
 - Scope source / package roots:
 - Mode:
-- Review phase: initial / finding-closure / terminal-final
+- Review phase: initial / topic / finding-closure / terminal-final
 - Round:
 - Track label / reviewer role:
 - Assigned reviewer skill:

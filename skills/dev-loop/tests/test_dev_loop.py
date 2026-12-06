@@ -33,6 +33,13 @@ render = importlib.import_module(f"{_PREFIX}.render")
 
 STAGES = ["intake", "tickets", "final-review", "final-verify", "gate", "closeout"]
 
+
+def test_head_coverage_timeout_warns_and_does_not_cover():
+    warnings = []
+    with mock.patch.object(batches.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 15)):
+        assert not batches._head_covered(Path("."), "a", "b", warnings)
+    assert warnings and "超时" in warnings[0]
+
 SPEC_MD = """# Spec
 
 ## 1. 核心目标
@@ -237,6 +244,13 @@ class _PackageMixin:
 
 
 class MainlineTest(_PackageMixin, unittest.TestCase):
+    def test_open_topic_batch_remains_visible_after_terminal_converges(self) -> None:
+        facts_ = _pipeline_facts(rounds=[_terminal_summary("terminal.rounds.json")])
+        topic = {"status": "open", "rounds_summary": {"topic": "shared", "closed": True,
+                 "tracks": [{"track": "Track A", "verdict": "FAIL"}], "open_findings_count": 1}}
+        stage = _stage({"pipeline": engine.derive_pipeline(facts_, [topic])}, "final-review")
+        self.assertEqual(stage["status"], "attention")
+
     def test_new_single_ticket_starts_at_intake(self) -> None:
         root = self.build({"TKT-1": "PENDING"})
         view = self.view(root)

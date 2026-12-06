@@ -97,7 +97,7 @@ def _decision_context(ledger: Path, rounds: list[dict], findings: list[dict], fa
     if not rounds:
         return ctx
     tail = max((r.get("openSeq", 0), r["group"]) for r in rounds)[1]
-    status = group_status_data(rounds, findings, tail)
+    status = group_status_data(rounds, findings, tail, done)
     ctx.update(tail=tail, status=status, group_state=status["state"],
                open_round=next((r for r in rounds if not r.get("closed")), None),
                unhandled=unhandled_fail_rounds(tail, rounds, findings, done, facts))

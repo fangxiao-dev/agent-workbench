@@ -127,7 +127,8 @@ const T=B.tickets,byId=new Map(T.map(t=>[t.id,t]));
 const CW=232,CH=96,GX=96,GY=36,X0=16,Y0=24,SW=176,SH=120,SG=64;
 const nCols=Math.max(0,...T.map(t=>t.column+1)),graphW=nCols?nCols*(CW+GX)-GX:0;
 const graphH=T.length?Math.max(...T.map(t=>t.row))*(CH+GY)+CH:40;
-const chainW=3*SW+2*SG,W=Math.max(graphW,chainW)+X0*2,chainY=Y0+graphH+80,H=chainY+SH+24;
+const topicH=(B.topics||[]).length?48+48*B.topics.length:0;
+const chainW=3*SW+2*SG,W=Math.max(graphW,chainW)+X0*2,chainY=Y0+graphH+80+topicH,H=chainY+SH+24;
 svg.setAttribute('width',W);svg.setAttribute('height',H);
 const defs=el('defs',{}),marker=el('marker',{id:'m',viewBox:'0 0 10 10',refX:8,refY:5,markerWidth:6,markerHeight:6,orient:'auto'},defs);
 el('path',{d:'M0,1L9,5L0,9z',fill:'#94a3b8'},marker);
@@ -155,6 +156,17 @@ function trackPills(g,tracks,x,y,room){const gap=Math.min(40,room/Math.max(1,tra
   el('rect',{x:cx,y,width:w,height:22,rx:11,fill:'#fff',stroke:c},p);
   fit(tx(p,cx+w/2,y+15,trackName(t.track),{'text-anchor':'middle','font-size':11,fill:c,'font-weight':600}),w-4)})}
 
+if(topicH){
+ const x=(W-chainW)/2,y=Y0+graphH+48;
+ el('rect',{x,y,width:chainW,height:topicH-8,rx:14,fill:'#fff',stroke:'#e2e8f0'},svg);
+ tx(svg,x+16,y+24,'专题审阅',{'font-weight':700,'font-size':14});
+ B.topics.forEach((topic,i)=>{const rowY=y+48+i*48,g=el('g',{class:'card'});
+  el('rect',{x:x+4,y:rowY-18,width:chainW-8,height:46,fill:'transparent'},g);
+  tx(g,x+16,rowY,topic.topic,{'font-weight':600});
+  tx(g,x+16,rowY+18,topic.tickets.join('、')+' · '+(WF[topic.state]||topic.state||'未开始')+' · 待修 '+topic.openFindings,{'font-size':12,fill:'#64748b'});
+  trackPills(g,topic.tracks,x+chainW-140,rowY-12,120);
+  clickable(g,'专题审阅 '+topic.topic,from=>openTopic(topic,from))});
+}
 const cards=new Map();
 for(const t of T){const {x,y}=pos.get(t.id),c=COL[t.status]||IDLE,idle=c===IDLE,g=el('g',{class:'card','data-id':t.id});cards.set(t.id,g);
  el('title',{},g).textContent=t.id+' '+t.title+' · '+t.status;
@@ -241,6 +253,7 @@ function historyBlock(t){
 function detailBlock(t){const r=t.review,p=t.progress;
  const commands=[p.next,...p.alternatives].filter(Boolean);
  return h('details',{class:'more'},h('summary',null,'细节'),
+  t.topicFindings.length?section('专题审阅问题',t.topicFindings.map(f=>[h('div',{class:'hint'},f.topic),finding(f)]),'无'):null,
   section('依赖',t.deps.map(d=>h('span',{class:'dep'},d.on+' · '+({implementation:'实现',acceptance:'验收',release:'发布'}[d.kind]||d.kind))),'无'),
   section('内部状态',[h('div',{class:'hint'},'Ticket state '+(t.state||'—')),
    r?h('div',{class:'hint'},`局面 ${WF[r.node]||r.state} · state ${r.state} · groupState ${r.groupState||'—'}`):null].filter(Boolean),'无'),
@@ -299,6 +312,10 @@ function openTicket(t,from){
  show(from,t.id+' '+t.title,
   h('div',{class:'badge',style:`background:${color}22`},[t.status,t.headline].filter(Boolean).join(' · ')),
   progressCard(t),historyBlock(t),detailBlock(t));
+}
+function openTopic(topic,from){
+ show(from,'专题审阅 · '+topic.topic,h('p',{class:'hint'},topic.tickets.join('、')),
+  section('Finding',topic.findings.map(finding),'无 finding 记录'));
 }
 function openFinal(from){
  show(from,'包级终审',h('div',{style:'margin-top:8px'},tag(B.final.status,COL[B.final.status]||IDLE),hint(B.final.reason)),

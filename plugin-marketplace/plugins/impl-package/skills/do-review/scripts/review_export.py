@@ -132,7 +132,7 @@ def export_blockers(ledger: Path, rounds: list[dict], findings: list[dict], fact
                         "--summary", "<summary>", "--severity", "<P?>")
             )
             return {
-                "state": "needs-triage", "groupState": group_status_data(rounds, findings, tail)["state"],
+                "state": "needs-triage", "groupState": group_status_data(rounds, findings, tail, done)["state"],
                 "group": tail, "next": next_step,
                 "alternatives": [command(ledger, "triage", "done", "--group", group, "--round",
                                          str(round_["round"]), "--reason", "<原因>")],
@@ -149,7 +149,7 @@ def export_command(args) -> int:
     ledger = validate_ledger_path(args.ledger, args.package)
     rounds, findings, done = chain_view(ledger)
     tail = require_latest_group(ledger, None)
-    status = group_status_data(rounds, findings, tail)
+    status = group_status_data(rounds, findings, tail, done)
     if not status["converged"]:
         reason = "; ".join(status["reasons"]) or "group is not converged"
         raise ValueError(f"group {tail} is not converged: {reason}")
@@ -159,6 +159,10 @@ def export_command(args) -> int:
     latest = latest_code_round(rounds, tail)
     records = evidence_records(ledger, tail, latest)
     extra = {"group": tail, "round": latest["round"], "records": records}
+    from review_ledger import is_terminal_ledger
+    if is_terminal_ledger(ledger):
+        extra["notice"] = ("【重要】写 review.terminal_summary 时 Track A 必须是最终 HEAD 上的结果，不能标 reused；"
+                           "收敛后若 HEAD 又变了，先在新 HEAD 重审 Track A（C/Safety 可凭 reuseEvidence 复用），再进 Gate。")
     if args.apply:
         extra["applied"] = apply_evidence(ledger, records)
     return emit(payload(ledger, **extra))

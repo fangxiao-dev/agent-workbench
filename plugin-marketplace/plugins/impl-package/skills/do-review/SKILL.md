@@ -34,6 +34,8 @@ allowed-tools:
 - **Loop convergence**：口径只有一个，见 [review-topology.md](references/review-topology.md) 的 Review group continuation：组状态与问题状态的转移表由 `review_rounds.py status --group` 给出，每一步都是一条命令。收敛 = 一个全新审阅组完成且自己没提出设计类问题，否则新组接手这些问题，再换下一组确认；同组代码轮最多 5 轮是兜底，不设跨组总轮数上限。只有用户可见行为与数据安全算阻断，parent 采信 finding 前先用资深工程负责人的视角过滤；同类问题第二次出现先做源头裁剪。严重度与设计类/控制类归类由 parent 在 evidence verification、dedup、classification 后判断，控制类由 parent 直接修，不再开轮。只看对本 ReviewRun 的 phase 与 change unit 有价值的 finding；backlog 和属于其他阶段的候选只记录、转交。
 - **Closure ≠ terminal**：`finding-closure` 只核对命名 findings，不能替代 `terminal-final`；`terminal-final` 在已知仍会改变实现或合同的事项闭合后启动，必须固定最终 implementation `HEAD`，按终审 admission 规则处理候选轨。沿用已 PASS 的轨不等于用 closure 顶替终审：closure 只核对点名 findings；沿用 PASS 的依据是该轨输入未变、结论继续成立。两者依据不同，不可互相替代。
 
+跨票专题审阅由主控判断：所有 Ticket 票级审阅后、包级 `terminal-final` 前，票间接缝或共同主题需要审阅时可选开启，不增加 Gate。例如同一业务事实在多条写路径上改状态、多个写入口争同一锁、一张票的输出是另一张票的输入且口径可能不同。每个专题用 `create --topic "<主题>" --ticket T01 --ticket T02` 建 ledger；全范围轮使用 `topic`，缺省 Track A，可选 Track C 和 Safety。专题组 complete 即 converged，无需新确认组；plan 和 finding-closure 不变。详见 [review-topology.md](references/review-topology.md)。
+
 ## 1. Create One Immutable ReviewRun
 
 1. 确定完整 change unit 与可靠 base/head refs；审查 supplied PR/package/branch range 的全部可达 package commits，不只看 `HEAD^`。完整 change unit 是后续 coverage 的边界，避免只凭最近一个父提交漏掉可达变更。
@@ -46,7 +48,7 @@ allowed-tools:
 
 ## 2. Resolve Mode, Phase, Topology And Capacity
 
-1. 选择 `N rounds`（默认一轮）、`Loop`（不设跨组总轮数上限；每组代码轮最多 5，连续 3 个新组仍未收敛时 `open` 告警）或只针对命名 findings 的 `Closure verification`，再读 [review-topology.md](references/review-topology.md) 处理 Safety admission、`initial`/`finding-closure`/`terminal-final`、final-HEAD 和 Loop lifecycle。先确定 phase 和 lifecycle，避免把 closure 当成 terminal 或把 Loop 的规则临时改写。
+1. 选择 `N rounds`（默认一轮）、`Loop`（不设跨组总轮数上限；每组代码轮最多 5，连续 3 个新组仍未收敛时 `open` 告警）或只针对命名 findings 的 `Closure verification`，再读 [review-topology.md](references/review-topology.md) 处理 Safety admission、`initial`/`topic`/`finding-closure`/`terminal-final`、final-HEAD 和 Loop lifecycle。先确定 phase 和 lifecycle，避免把 closure 当成 terminal 或把 Loop 的规则临时改写。
 2. 无显式 reviewer 时，`initial` 从 registry `default_tracks`（Track A/C）起步，按 Safety admission 条件追加 `safety-review`；Impl-Package 的 Ticket 级 `initial` 例外：主审按复杂度二选一——触及权限、并发、公开接口或跨前后端用 Track A，照既有结构实现或改动小用一个 independent `reviewer`；Ticket Coverage 的 Required review 或 Safety admission 命中时加 Safety，需要核对合同、文案或 Journey 控件时加 Track C，并在 ReviewRun 记录选择理由；`terminal-final` 无显式 reviewer 时始终从 registry `terminal_tracks`（Track A/C）起步——不受本次 ReviewRun 中 `initial` 或任何更早阶段实际选中子集的影响——按 Safety admission 条件追加 Safety；`finding-closure` 只用一个 independent `reviewer`，不按 registry 拆 track，也不另起 Safety leaf，reviewer 只检查 named findings 内的 safety implications；复用遵循 `$dispatcher` 的 reviewer lifecycle。显式 closure selection 仍必须解析成恰好一个 leaf，其它 phase 按声明顺序运行并顺序编号 label。这样 closure scope 不会被扩成一次新的全量发现。
 3. reviewer 的 worker 选择独立于 topology，由 worker skill 负责 model/effort defaults，其它 phase 使用当前 host 对 caller target class 的 defaults（受显式约束）。worker 选择不应反向改变 required topology。
 
@@ -63,6 +65,8 @@ allowed-tools:
 2. Round 1 不传 prior findings；后续只传 parent 已验证的上一轮 canonical context，不传 raw reviewer output。第 2 轮起续用同一审阅组的 leaf 会话，每轮写明“重新分析”或“只核实关闭”，组内问题全部核实关闭（或降级）且最近一轮没有新的设计类问题后，换全新一组做一轮全量审阅（同组代码轮最多 5 轮为兜底），规则见 [review-topology.md](references/review-topology.md) 的 Review group continuation，普通审阅与终审都适用。按已解析 topology 与 matching leaf 执行本轮审查，逐项返回 PASS/FAIL/UNCERTAIN；canonical context 保持轮次之间的证据边界。
 3. timeout、cancellation、`PARTIAL` 或缺 evidence 都是 incomplete，不是 PASS。等待本轮登记的全部 track（核实轮只登记所需的轨，其余轨沿用上轮 PASS）；缺失或 incomplete 会阻断，除非用户授权了该精确 degraded topology。否则“没有返回”会被错误收敛为通过。
 
+leaf 只返回文本而未写报告文件时，parent 用 `review_rounds.py record --ledger L --report <路径> --stdin` 落盘 leaf 的完整报告原文。
+
 ## 4. Canonicalize The Round
 
 1. 所有 leaf 返回后按 [output-templates.md](references/output-templates.md) 校验 ledger fields、evidence、dedup key、finding classification、convergence 和 atomic update；leaf 输出在 parent 写入唯一 canonical ledger 前只是 candidate，不建 per-round ledgers。Impl-Package 的 ledger 和报告在包外审阅目录；登记到 state/trail 的包外 artifact 写成 `review-home:<相对审阅根的路径>`，不存绝对路径。四行头由 `record --report` 当场校验；Gate 对 `review-home:` 只做语法校验（相对、无 `..`），不要求文件存在。先 canonicalize 再采信，才能防止 candidate evidence 绕过 parent 的验证与去重。
@@ -70,7 +74,7 @@ allowed-tools:
 2. Impl-Package target 在 ledger 原子更新后，主控按 [output-templates.md](references/output-templates.md) 形成 Canonical Finding Summary，调用 `python <plugin-root>/scripts/review_track_stats.py record --package <package>`，把本轮完整 accepted finding 集合写入 package trail 的 `review.canonical_summary` fact。`findingKey` 按 broken invariant/observable failure 稳定命名；多轨共同发现保留全部 `tracks`。记录失败使本轮 canonicalization `INCOMPLETE`，不得只留下 Markdown ledger 或从 reviewer prose 推导统计。
 3. Track C 的 source recheck 属于当前 ReviewRun 的 post-classification check，不创建新 phase/lifecycle；其它 accepted finding 和 unaccepted candidate 不触发它。将 recheck 限在已接受的 Spec fidelity finding，避免重复派发或把未采信候选升级成 handoff 阻断。
 
-4. Loop 在分类后按 topology 的 review group 转移表推进（`status --group`）；`finding-closure` 不能冒充 `terminal-final`，terminal result 必须在最终 implementation `HEAD` 以完整适用 topology 复核。只有完成分类与最终 HEAD 复核，收敛或 terminal PASS 才有完整证据。terminal-final 落盘 output-templates 中的 `review.terminal_summary`，运行时核对 required 结果；包外报告不由运行时读取正文核对同一 ReviewRun，四行头在 `record --report` 时当场校验，运行时/Gate 对 `review-home:` 只做语法校验，不要求文件存在。
+4. Loop 在分类后按 topology 的 review group 转移表推进（`status --group`）；`finding-closure` 不能冒充 `terminal-final`，terminal result 必须在最终 implementation `HEAD` 以完整适用 topology 复核。只有完成分类与最终 HEAD 复核，收敛或 terminal PASS 才有完整证据。terminal_summary 的 Track A 不能 `reused`，必须在最终 HEAD 重审（`export` 对终审 ledger 会提示，不要等 Gate 预检才发现）。事后补登多张票时，组名在审阅目录内全局唯一，每张票用不同组名（如 `<package>-0N-g1`）。terminal-final 落盘 output-templates 中的 `review.terminal_summary`，运行时核对 required 结果；包外报告不由运行时读取正文核对同一 ReviewRun，四行头在 `record --report` 时当场校验，运行时/Gate 对 `review-home:` 只做语法校验，不要求文件存在。
 
 ## 5. Report
 

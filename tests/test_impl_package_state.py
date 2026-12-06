@@ -910,8 +910,9 @@ class ImplPackageStateTests(unittest.TestCase):
 
         self.assertIn("Minimum valid stdin JSON:", help_result.stdout)
         self.assertIn(trail_event, help_result.stdout)
-        self.assertIn('`recovery judgment` requires "purpose":"judgment"', help_result.stdout)
-        self.assertIn(judgment, help_result.stdout)
+        self.assertNotIn(judgment, help_result.stdout)
+        judgment_help = self.cli(repo, package, "--no-situation", "recovery", "judgment", "--help")
+        self.assertIn(judgment, judgment_help.stdout)
         appended = self.cli(repo, package, "--no-situation", "trail", "append", input_text=trail_event)
         self.assertTrue(json.loads(appended.stdout)["appended"])
         recorded = self.cli(repo, package, "--no-situation", "recovery", "judgment", input_text=judgment)

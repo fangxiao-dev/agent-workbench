@@ -18,7 +18,7 @@
 **页面步**
 
 - 用你自带的内置浏览器工具走查（Claude 用自己的浏览器工具，Codex 用 codex in chrome，其余按宿主），每步操作后截图，截图拍到通过标准依赖的可见元素：标签、来源、数值、状态。先把视口或窗口调到宿主工具允许的最大桌面尺寸，确认截图拍全通过标准依赖的元素、布局不是窄屏形态；用什么方法、设多大，按你的宿主工具能做到的自行选择，尺寸不是重点。Claude 子代理用 Claude in Chrome 时，先以 `createIfEmpty: true` 建自己的标签组，结束时关掉自己的标签。
-- 需要存成文件当 Gate 登记依据的那一步，整步改用 Playwright MCP 工具交互操作（`browser_navigate`、`browser_click`、`browser_snapshot` 等），不写脚本：截图前先 `browser_resize` 到 1280×800，再用 `browser_take_screenshot` 截图，参数为 `type: "png"`、`scale: "css"`，`filename` 写到 `output/qa/<runId>/` 下。原因：内置浏览器和 Chrome 扩展的截图只能送进模型，存不出原图，送进模型的又是压缩很重的 JPEG，看不清字。只有走查过程中用来观察、不登记的截图，仍用内置浏览器。
+- 需要存成文件当 Gate 登记依据的那一步，整步改用 Playwright MCP 工具交互操作（`browser_navigate`、`browser_click`、`browser_snapshot` 等），不写脚本：截图前先 `browser_resize` 到 1280×800，再用 `browser_take_screenshot` 截图，参数为 `type: "png"`、`scale: "css"`，`filename` 写到 `output/qa/<runId>/` 下（Playwright MCP 只能写当前工作树；在 linked worktree 里截图会落在该 worktree 的 `output/qa/<runId>/`，登记前由主控跑 `evidence collect-qa --run <runId>` 移到主工作区）。原因：内置浏览器和 Chrome 扩展的截图只能送进模型，存不出原图，送进模型的又是压缩很重的 JPEG，看不清字。只有走查过程中用来观察、不登记的截图，仍用内置浏览器。
 - 每张截图除了核对通过标准、查技术错误，还要站在该步角色的视角判断业务上说不说得通。比如文案是不是写给这个角色看的，数据是不是属于这个角色，字段是不是有实际内容，有没有恒为“—”的情况。说不通的按缺陷上报，即使通过标准没写到也要报。
 - 页面上要手填的业务文本（原因、说明、备注、名称）按该角色真实会写的话填，用产品的业务语言；不写 QA、fixture、test 之类测试话术。这些文本会原样显示在后续页面和截图里，测试话术会被当成界面泄漏，也让业务复审无法判断显示是否合理。
 - 每步按[走查记录模板](../assets/walkthrough-record.md)落一行，截图和其他原始产物存主控指定的不进 git 的 run 目录（例如 `output/qa/<runId>/`），走查记录里写它们的本机路径；截图照常每一步都拍，只是不提交，页面步的证据登记直接指向本地截图路径；每个文件或接口步另挑 1 个关键返回，交主控入库作为 Gate 凭据。走查人写你自己的标识，登记时作为 `manualBy`。
