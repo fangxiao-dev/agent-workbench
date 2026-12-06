@@ -266,7 +266,10 @@ def _validate_state(
     ticket_ids = {row["id"] for row in documents}
     tickets = state["tickets"]
     if not isinstance(tickets, dict) or set(tickets) != ticket_ids:
-        raise StateError("ticket state does not match current Attempt Ticket files")
+        raise StateError(
+            "ticket state does not match current Attempt Ticket files；"
+            "同一 Attempt 新增 Ticket 后，重跑 `package init` 把新票以 PENDING 追加进 state"
+        )
     for identifier, row in tickets.items():
         if not isinstance(row, dict) or row.get("state") not in TICKET_STATES:
             raise StateError(f"invalid Ticket state record: {identifier}")

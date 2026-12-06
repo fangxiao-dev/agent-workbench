@@ -68,13 +68,13 @@ STATE_TABLE = (
         "row": 3, "name": "needs-triage", "label": "待分诊", "condition": "_needs_triage",
         "condition_text": "有未分诊的非 PASS 全范围轮，或导出链上有阻塞轮", "reason": "triage", "prepare": "triage",
         "next_template": (
-            {"pattern": "triage add --group {blocked_group} --round {round} --candidate {candidate} --severity <P0|P1|P2>",
+            {"pattern": "triage add --group {blocked_group} --round {round} --candidate {candidate} --severity <P0|P1|P2> --class <design|control>",
              "when": "_export_gate_candidate", "when_text": "导出链阻塞且有候选"},
-            {"pattern": "triage add --group {blocked_group} --round {round} --summary <summary> --severity <P?>",
+            {"pattern": "triage add --group {blocked_group} --round {round} --summary <summary> --severity <P?> --class <design|control>",
              "when": "_export_gate_manual", "when_text": "导出链阻塞且无候选"},
-            {"pattern": "triage add --group {tail} --round {round} --candidate {candidate} --severity <P0|P1|P2>",
+            {"pattern": "triage add --group {tail} --round {round} --candidate {candidate} --severity <P0|P1|P2> --class <design|control>",
              "when": "_pending", "when_text": "本组有候选"},
-            {"pattern": "triage add --group {tail} --round {round} --summary <summary> --severity <P?>",
+            {"pattern": "triage add --group {tail} --round {round} --summary <summary> --severity <P?> --class <design|control>",
              "when": "_manual", "when_text": "本组无待登记候选"},
         ),
         "alternatives_template": (

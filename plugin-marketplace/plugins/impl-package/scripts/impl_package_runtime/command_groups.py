@@ -145,13 +145,13 @@ def _ticket_transition(package: Path, args: argparse.Namespace, target: str) -> 
 
 
 EVIDENCE_ADD_EPILOG = """Every record needs kind, artifact, revision, environment, conclusion; minimum JSON per kind:
-  journey-step: {"kind":"journey-step","runId":"r1","journeyId":"J1","stepId":"J1-S1","actor":"agent","entry":"<Spec entry>","surface":"page","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
+  journey-step: {"kind":"journey-step","runId":"r1","journeyId":"J1","stepId":"J1-S1","actor":"<Spec step role name, not 'agent'>","entry":"<Spec step entry>","surface":"page","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
   run-setup:    {"kind":"run-setup","runId":"r1","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
   suite:        {"kind":"suite","suiteId":"<id>","artifact":"<package-relative file>","revision":"<commit>","environment":"<Spec environment>","conclusion":"supporting"}
   review:       do not hand-write; run `review_rounds.py export --ledger L --apply` after the group converges
   release:      {"kind":"release","artifact":"<package-relative file>","revision":"<commit>","environment":"local","conclusion":"supporting"}
 Optional (journey-step): inputRef, outputRef, manualBy, testFile+testCase (R1 only: artifact is component test output), route (R1 text/format | R2 state visibility | R3 causal chain; the re-verification route the controller chose).
-A runId covers one Journey and one environment; register a valid run-setup in that environment first. Follow Spec step order. For an inherited step, inputRef must equal the preceding step's outputRef; when starting at an inherited step, match an earlier run's preceding outputRef. Use a fresh business object for each run."""
+A runId covers one Journey and one environment; register a valid run-setup in that environment first. Follow Spec step order. Required journey-step fields: runId, journeyId, stepId, actor (= the Spec step's role), entry, surface. A step that hands off to the next one must carry outputRef. For an inherited step, inputRef must equal the preceding step's outputRef; when starting at an inherited step, match an earlier run's preceding outputRef. Use a fresh business object for each run."""
 
 
 EVIDENCE_ADD_RULES = """
