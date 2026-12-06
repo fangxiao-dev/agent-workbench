@@ -59,7 +59,8 @@ def _package_relative_artifact(package: Path, value: Any, field: str, *, must_ex
     except ValueError as exc:
         raise StateError(f"{field} escapes the package: {value!r}") from exc
     if must_exist and not resolved.exists():
-        raise StateError(f"{field} does not exist: {path.as_posix()}")
+        hint = "；截图若写在当前 worktree，先跑 evidence collect-qa --run <runId> 移到主工作区" if path.parts[:2] == ("output", "qa") else ""
+        raise StateError(f"{field} does not exist: {path.as_posix()}{hint}")
     anchor = f"#{anchor_value}" if separator else ""
     return path.as_posix() + anchor
 

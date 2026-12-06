@@ -123,7 +123,8 @@ def check_group_owner(ledger: Path, group: str) -> None:
         raise ValueError(
             f"group {group} already belongs to {path.name} in this review directory; "
             f"改正：回原 ledger 续审 `review_rounds.py status --ledger \"{other}\" --group {group}`，"
-            f"或在本 ledger 省略 --group 开新组 `review_rounds.py open --ledger \"{ledger}\"`"
+            f"或在本 ledger 省略 --group 开新组 `review_rounds.py open --ledger \"{ledger}\"`；"
+            "事后给多张票补登时，组名在审阅目录内全局唯一，每张票用不同组名（如 <package>-0N-g1）"
         )
 
 

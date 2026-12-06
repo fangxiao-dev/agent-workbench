@@ -168,7 +168,7 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
     elif early_terminal_review:
         review_stage = ("active", "首轮终审进行中，可与已可执行的走查并行；问题按旅程成批与已采纳 finding 合批修；最终 HEAD 仍需收敛后才算完成")
     elif returns:
-        review_stage = ("active", f"有 {len(returns)} 个未纳入有效审阅批次的 worker-return")
+        review_stage = ("active", f"【重要】未走 do-review：有 {len(returns)} 个未纳入有效审阅批次的 worker-return（需要正式审阅的票，审阅轮次 0 不等于可以跳过；Required review 为 none 的除外）")
     elif open_batches:
         summary = open_batches[-1].get("rounds_summary")
         tracks = summary.get("tracks", []) if isinstance(summary, dict) else []
@@ -222,7 +222,7 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
     elif review_converged:
         verify_stage = ("active", "终审已收敛，等待最终验证事实")
     else:
-        verify_stage = ("pending", "等待 terminal-final 审阅收敛")
+        verify_stage = ("pending", "等待 terminal-final 审阅收敛。【重要】收口顺序：终审闭合 → 冻结 HEAD → Journey 走查 → 全量门禁；终审闭合前不要跑全量门禁")
     if projection_status != "confirmed" and not gate_authoritative_pass:
         gate_stage = ("attention", "Situation projection 未确认，不能确认 Gate 状态")
     elif verdict == "pass" and gate_conflict:
@@ -381,14 +381,14 @@ def _review_actions(facts: dict, batch_view: dict, situation: dict,
             actions.append({"object": ticket, "return_id": return_id,
                             "skill": "/impl-package:dev-with-track",
                             "command": "/impl-package:dev-with-track",
-                            "reason": f"{ticket} 的 Required review 无法判定（{reason or 'Coverage 未确认'}）；主控按 dev-with-track material risk 判定是否开正式轮次。",
-                            "important": False, "kind": "pending-return"})
+                            "reason": f"【重要】未走 do-review：{ticket} 的 Required review 无法判定（{reason or 'Coverage 未确认'}）；主控按 dev-with-track material risk 判定是否开正式轮次。",
+                            "important": True, "kind": "pending-return"})
             continue
 
         batch = _review_batch(return_id, batch_view)
         round_state, summary = _review_round_state(batch, package, attempt, unlinked_rounds)
         if round_state == "start":
-            reason = f"{ticket} 需要正式审阅。先用 do-review 固定审阅版本、登记本轮轨道，再派 reviewer。"
+            reason = f"【重要】未走 do-review：{ticket} 需要正式审阅。先用 do-review 固定审阅版本、登记本轮轨道，再派 reviewer。"
             actions.append({"object": ticket, "return_id": return_id,
                             "skill": "/impl-package:do-review", "command": "/impl-package:do-review",
                             "reason": reason, "important": True, "kind": "pending-return"})

@@ -70,7 +70,7 @@ DEV_LOOP diagram [--sync-md <file> [--check]]
 DEV_LOOP view    --package <pkg> | --json <status.json> [--out <file.html>]
 ```
 
-- `status`：包级主线（接入 / 恢复 → Ticket 推进 → 包级终审 → 最终验证 → Gate → 收尾）、Ticket 概览、审阅目录中的 ledger 与轮次、未派审 return、可续用 agent 与模型路由提示、下一步推荐命令。审阅批次直接从审阅目录的 ledger 读取：票号取 ledger 头 `Tickets`，被审版本取轮次记录，不需要手工 `batch register`。只读现有权威事实自动推导，不要求手动 `advance`。
+- `status`：包级主线（接入 / 恢复 → Ticket 推进 → 包级终审 → 最终验证 → Gate → 收尾）、Ticket 概览、审阅目录中的 ledger 与轮次、未派审 return、可续用 agent 与模型路由提示、下一步推荐命令。审阅批次直接从审阅目录的 ledger 读取：票号取 ledger 头 `Tickets`，被审版本取轮次记录，不需要手工 `batch register`。只读现有权威事实自动推导，不要求手动 `advance`。已有实施 return 但审阅轮次为 0 时标【重要】“未走 do-review”；终审未闭合时提示收口顺序“终审闭合 → 冻结 HEAD → Journey 走查 → 全量门禁”。
 - `view`：看板读取包外审阅目录（`review_ledger.py create --package` 的推算目录，`IMPL_PACKAGE_REVIEW_HOME` 优先）与旧 Attempt 的包内 `execution/<attempt>/reviews/`；Ticket 归属取 ledger 头 `Tickets`，finding 归属仍看 `--ticket`。读不到审阅目录而 state 已有 review 证据时，告警区会写明当前审阅根与原因。把当前状态生成一个离线单文件 HTML 看板（Ticket 依赖图为主体，下方是终审 → Journey 走查 → Gate；点卡片看审阅组与 finding），默认写到系统 temp 并打印路径；只读，不实时刷新。
 - `config`：查看 / 设置本包按职责的模型路由建议（`implementer`、`reviewer`、`fixer` 等），只影响后续推荐，不改写已有 agent 记录；`set-inflight-timeout` 设置在途无返回的提醒阈值（默认 60 分钟）。
 - `agent`：agent 池由 trail 里的真实派发自动推导（宿主无关）；`agent register|update|replace` 只补充 trail 没有的信息：宿主 agent ID、自填模型 / 强度、主题、替代关系。trail 有派发但缺宿主 ID 的显示“待补登记”；未走 trail 的临时派发可手工登记兜底。派发超过阈值仍无返回时出现 `【重要】`，先核对代理是否在运行、消息是否送达，再续派或替换。

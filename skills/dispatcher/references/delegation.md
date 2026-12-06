@@ -24,6 +24,8 @@
 
 worker 以 `DONE | BLOCKED | INCOMPLETE` 返回局部 outcome；调查附 `EVIDENCE_SUFFICIENT | EVIDENCE_GAP`。主控核对可归因 diff、证据和残留后才消费，返回不会自动授权后续动作。
 
+brief 末尾写一句：没有阻塞就做完再回报，不要中途停下汇报进度；只有真正阻塞（缺授权、缺输入、关键前提失效）才提前返回。
+
 review receipt 确认审查已派发；主控消费该固定增量的独立审查结果后，才依据结论记录 `PASSED`。
 
 执行者选择沿用主路径的复用规则。reviewer 与 implementer 保持独立；同一 review scope 复核时输入新的固定增量。有界 test campaign 可在环境和 comparison point 不变时复用执行上下文。

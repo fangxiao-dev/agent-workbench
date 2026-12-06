@@ -1420,6 +1420,66 @@ def test_local_screenshot_resolves_to_the_main_worktree_from_a_linked_worktree(t
     assert added.returncode == 0, added.stderr
 
 
+def _linked_with_screenshot(tmp_path: Path):
+    repo, package, revision = _init_v36(tmp_path)
+    linked = tmp_path / "linked-wt"
+    _git(repo, "worktree", "add", "--detach", str(linked), "HEAD")
+    linked_package = linked / package.relative_to(repo)
+    shutil.copytree(package, linked_package, dirs_exist_ok=True)
+    shot = linked / "output/qa/run-1/J1-S1.png"
+    shot.parent.mkdir(parents=True)
+    shot.write_bytes(b"fixture image")
+    return repo, linked, linked_package, revision
+
+
+def test_collect_qa_moves_linked_worktree_screenshots_to_the_main_worktree(tmp_path: Path) -> None:
+    repo, linked, linked_package, revision = _linked_with_screenshot(tmp_path)
+
+    moved = _cli(linked, linked_package, "evidence", "collect-qa", "--run", "run-1")
+
+    assert moved.returncode == 0, moved.stderr
+    assert (repo / "output/qa/run-1/J1-S1.png").read_bytes() == b"fixture image"
+    assert not (linked / "output/qa/run-1").exists()
+    added = _cli(linked, linked_package, "evidence", "add", input_value=_journey_record(
+        revision, "J1-S1", artifact="output/qa/run-1/J1-S1.png", manual_by="张三"))
+    assert added.returncode == 0, added.stderr
+
+
+def test_collect_qa_refuses_to_overwrite_a_different_file_and_moves_nothing(tmp_path: Path) -> None:
+    repo, linked, linked_package, _revision = _linked_with_screenshot(tmp_path)
+    (linked / "output/qa/run-1/other.png").write_bytes(b"other")
+    clash = repo / "output/qa/run-1/J1-S1.png"
+    clash.parent.mkdir(parents=True)
+    clash.write_bytes(b"different")
+
+    rejected = _cli(linked, linked_package, "evidence", "collect-qa", "--run", "run-1")
+
+    assert rejected.returncode != 0
+    assert "J1-S1.png" in rejected.stderr
+    assert (linked / "output/qa/run-1/other.png").exists()
+    assert not (repo / "output/qa/run-1/other.png").exists()
+
+
+def test_collect_qa_resumes_when_the_target_already_holds_an_identical_file(tmp_path: Path) -> None:
+    repo, linked, linked_package, _revision = _linked_with_screenshot(tmp_path)
+    done = repo / "output/qa/run-1/J1-S1.png"
+    done.parent.mkdir(parents=True)
+    done.write_bytes(b"fixture image")
+
+    moved = _cli(linked, linked_package, "evidence", "collect-qa", "--run", "run-1")
+
+    assert moved.returncode == 0, moved.stderr
+    assert not (linked / "output/qa/run-1").exists()
+    assert not list((repo / "output/qa/run-1").glob("*.part"))
+
+
+def test_collect_qa_rejects_the_main_worktree_and_path_like_run_ids(tmp_path: Path) -> None:
+    repo, package, _revision = _init_v36(tmp_path)
+
+    assert _cli(repo, package, "evidence", "collect-qa", "--run", "run-1").returncode != 0
+    assert _cli(repo, package, "evidence", "collect-qa", "--run", "../x").returncode != 0
+
+
 def test_journey_step_evidence_records_the_reverify_route(tmp_path: Path) -> None:
     repo, package, revision = _init_v36(tmp_path)
     shot = repo / "output/qa/run-1/J1-S1.png"

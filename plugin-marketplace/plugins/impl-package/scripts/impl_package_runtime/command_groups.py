@@ -276,6 +276,16 @@ def _parser(group: str) -> argparse.ArgumentParser:
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
         check.add_argument("--file", required=True, help="JSON object, JSON array or JSON Lines file")
+        collect = commands.add_parser(
+            "collect-qa",
+            help="move this worktree's output/qa/<runId>/ to the main worktree",
+            description=(
+                "`evidence add` resolves output/qa/ paths in the main worktree, but browser tools write into the current worktree. "
+                "Run this before `evidence add`: it copies output/qa/<runId>/ to the main worktree, verifies sha256, then removes the source. "
+                "Refuses to overwrite a different file already there."
+            ),
+        )
+        collect.add_argument("--run", required=True, help="runId, the directory name under output/qa/")
         invalidate = commands.add_parser("invalidate", help="invalidate the records of one evidence key")
         invalidate.add_argument("--key", required=True)
         invalidate.add_argument("--invalidated-by", required=True)
@@ -435,6 +445,8 @@ def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
             return engine.command_evidence_add(package, sys.stdin.read())
         if args.command == "check":
             return engine.command_evidence_add(package, Path(args.file).read_text(encoding="utf-8"), dry_run=True)
+        if args.command == "collect-qa":
+            return engine.command_evidence_collect_qa(package, args.run)
         if args.command == "carry-forward":
             return engine.command_evidence_carry_forward(
                 package, args.key, args.to, args.reason, args.judged_by, args.select, args.dry_run,

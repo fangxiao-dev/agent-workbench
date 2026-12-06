@@ -74,7 +74,7 @@ leaf 只返回文本而未写报告文件时，parent 用 `review_rounds.py reco
 2. Impl-Package target 在 ledger 原子更新后，主控按 [output-templates.md](references/output-templates.md) 形成 Canonical Finding Summary，调用 `python <plugin-root>/scripts/review_track_stats.py record --package <package>`，把本轮完整 accepted finding 集合写入 package trail 的 `review.canonical_summary` fact。`findingKey` 按 broken invariant/observable failure 稳定命名；多轨共同发现保留全部 `tracks`。记录失败使本轮 canonicalization `INCOMPLETE`，不得只留下 Markdown ledger 或从 reviewer prose 推导统计。
 3. Track C 的 source recheck 属于当前 ReviewRun 的 post-classification check，不创建新 phase/lifecycle；其它 accepted finding 和 unaccepted candidate 不触发它。将 recheck 限在已接受的 Spec fidelity finding，避免重复派发或把未采信候选升级成 handoff 阻断。
 
-4. Loop 在分类后按 topology 的 review group 转移表推进（`status --group`）；`finding-closure` 不能冒充 `terminal-final`，terminal result 必须在最终 implementation `HEAD` 以完整适用 topology 复核。只有完成分类与最终 HEAD 复核，收敛或 terminal PASS 才有完整证据。terminal-final 落盘 output-templates 中的 `review.terminal_summary`，运行时核对 required 结果；包外报告不由运行时读取正文核对同一 ReviewRun，四行头在 `record --report` 时当场校验，运行时/Gate 对 `review-home:` 只做语法校验，不要求文件存在。
+4. Loop 在分类后按 topology 的 review group 转移表推进（`status --group`）；`finding-closure` 不能冒充 `terminal-final`，terminal result 必须在最终 implementation `HEAD` 以完整适用 topology 复核。只有完成分类与最终 HEAD 复核，收敛或 terminal PASS 才有完整证据。terminal_summary 的 Track A 不能 `reused`，必须在最终 HEAD 重审（`export` 对终审 ledger 会提示，不要等 Gate 预检才发现）。事后补登多张票时，组名在审阅目录内全局唯一，每张票用不同组名（如 `<package>-0N-g1`）。terminal-final 落盘 output-templates 中的 `review.terminal_summary`，运行时核对 required 结果；包外报告不由运行时读取正文核对同一 ReviewRun，四行头在 `record --report` 时当场校验，运行时/Gate 对 `review-home:` 只做语法校验，不要求文件存在。
 
 ## 5. Report
 

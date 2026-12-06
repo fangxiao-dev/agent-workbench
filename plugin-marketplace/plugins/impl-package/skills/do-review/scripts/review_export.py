@@ -159,6 +159,10 @@ def export_command(args) -> int:
     latest = latest_code_round(rounds, tail)
     records = evidence_records(ledger, tail, latest)
     extra = {"group": tail, "round": latest["round"], "records": records}
+    from review_ledger import is_terminal_ledger
+    if is_terminal_ledger(ledger):
+        extra["notice"] = ("【重要】写 review.terminal_summary 时 Track A 必须是最终 HEAD 上的结果，不能标 reused；"
+                           "收敛后若 HEAD 又变了，先在新 HEAD 重审 Track A（C/Safety 可凭 reuseEvidence 复用），再进 Gate。")
     if args.apply:
         extra["applied"] = apply_evidence(ledger, records)
     return emit(payload(ledger, **extra))
