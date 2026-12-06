@@ -357,7 +357,7 @@ def _ticket_coverage(text: str, ticket: str) -> dict[str, Any]:
         stripped = line.strip()
         if not stripped.startswith("-"):
             continue
-        match = re.fullmatch(r"-\s*(Journey steps|Suites|Required review):\s*(.*?)\s*", stripped)
+        match = re.fullmatch(r"-\s*(Journey steps|Suites|Required review|Rules):\s*(.*?)\s*", stripped)
         if match is None:
             raise StateError(f"Ticket {ticket} Coverage contains an invalid row: {stripped}")
         name, value = match.groups()

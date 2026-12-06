@@ -302,6 +302,7 @@ class Driver:
             "<修复提交>": "b" * 40,
             "<P0|P1|P2>": "P1",
             "<P?>": "P1",
+            "<design|control>": "design",
             "<summary>": "manual review finding",
             "<原因>": "candidate does not hold",
             "<一句话>": "cut the requirement at its root",

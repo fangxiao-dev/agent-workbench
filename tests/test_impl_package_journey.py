@@ -2480,6 +2480,18 @@ def test_spec_rewrite_marks_drifted_journey_evidence_invalidated(tmp_path: Path)
     assert rejected.returncode != 0
 
 
+def test_init_accepts_optional_rules_row_in_ticket_coverage(tmp_path: Path) -> None:
+    tickets = {
+        "01.md": _ticket("TKT-01", "J1-S1", "S-resolver").replace("- Required review: none\n", "- Required review: none\n- Rules: HR-001\n"),
+        "02.md": _ticket("TKT-02", "J1-S2", "S-workflow"),
+    }
+    repo, package = _make_package(tmp_path, tickets=tickets)
+
+    result = _init(repo, package)
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_init_reports_plan_ticket_and_coverage_problems_together(tmp_path: Path) -> None:
     bad_plan = PLAN.replace("Harness isolation: per-run", "Harness isolation: shared")
     tickets = {
