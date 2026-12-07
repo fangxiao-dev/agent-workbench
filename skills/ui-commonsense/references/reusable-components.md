@@ -33,3 +33,7 @@ Use this reference before adding UI that looks like a reusable control, feedback
 - Creating custom loading button states that shift layout or hide accessible pending copy.
 - Copying table, badge, dialog, or combobox markup without checking the inventory.
 - Extracting a component too early when the behavior is still domain-specific and only used once.
+
+## When The Library Lacks A Component
+
+Bring in a mature component (for example from shadcn) when the need arises, and adapt only its styling through design tokens: color, radius, font size, control height, spacing. Its interaction and structure stay as shipped: use its existing variants, and use it in place of a hand-written substitute.
