@@ -25,7 +25,7 @@ These types can coexist, but they should not be mixed carelessly as sibling navi
 
 ## Navigation Rules
 
-- Same-level navigation should use the same abstraction type.
+- Same-level navigation should use the same abstraction type. This includes options inside one switch: when they differ in kind (expense / income versus bank statements), show them as visually separate groups that drive one shared action area below.
 - Do not place a broad management label next to the concrete object it manages.
 - Do not promote an object action into a sibling tab unless it is truly a cross-object workflow.
 - If a tab name is a generic noun such as "Management", "Operations", "Overview", or "Configuration", ask what object, workflow, report, or settings group it actually contains.
