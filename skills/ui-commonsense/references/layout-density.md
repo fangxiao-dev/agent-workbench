@@ -8,7 +8,7 @@ Use this reference when UI feels too sparse, too cramped, visually unbalanced, o
 - Layout should reflect content shape. Short labels, numbers, action buttons, and free-text notes should not all receive equal-width columns.
 - Keep related controls close together. The user should not have to scan across a wide blank area to understand what a button affects.
 - Prefer compact rows for repeated operational items. Use cards only when each repeated item is truly independent.
-- Do not stretch content vertically just because the parent has available height.
+- Do not stretch content vertically just because the parent has available height. Peer cards in one row are the exception: equal height, tops aligned.
 - Dense operational rows should look intentional even when there is only one item; a single row should not inflate into a large card-like panel.
 
 ## Common Defects
@@ -23,6 +23,7 @@ Use this reference when UI feels too sparse, too cramped, visually unbalanced, o
 - Adding broad `overflow-x-auto` or scroll containers to a shared shell to hide one page's wide table. This can break sticky headers, sidebars, overlays, focus containment, and viewport-specific verification.
 - Filter/tool/action grids with fixed desktop columns that push buttons or selects outside the card at medium widths.
 - Short page-level controls stacked one per row (a view switcher, then a date/period navigator in its own card, then a title) while the right side of each row stays empty.
+- A page-wide filter (such as the period) placed beside the tabs, so it reads as belonging to one tab.
 - Short metadata split across several lines under a title ("2 people in this store" / "data as of 01.01.2027").
 
 ## Fix Patterns
@@ -34,9 +35,19 @@ Use this reference when UI feels too sparse, too cramped, visually unbalanced, o
 - Remove section wrappers that do not add grouping meaning.
 - Use row dividers instead of separate cards when list items belong to one continuous set.
 - Scope overflow fixes to the content that is actually wide. For example, wrap a business table or row group locally instead of placing horizontal scrolling on the admin shell, page root, sticky header ancestor, or navigation container.
-- Put short controls that act on the same view on one toolbar row: view switcher first, period navigator (‹ period › back-to-today) right next to it, with no separate card around the navigator; let the row wrap on narrow screens. Apply the same layout to every view mode (day/week/month).
+- Use one toolbar row with navigation (tabs, view switcher) on the left and controls on the right. Filters that apply to the whole page, such as the period navigator (‹ period › back-to-today), belong to the control side. All controls share one height, with no separate card around them; let the row wrap on narrow screens. Apply the same layout to every view mode (day/week/month).
 - Join short metadata into one muted line with a separator, e.g. `2 people · data as of 01.01.2027`.
 - For toolbar and filter forms, use responsive wrapping first: let inputs form 1-2 columns before wide desktop, keep action buttons `min-w-0`, and only switch to dense fixed tracks when the viewport can actually contain them.
+
+## Entry Cards
+
+A card that leads into a module holds its title, the main entry, and the status the user needs now.
+
+- The title names the card; add no small category tag that repeats it.
+- With no content, the card shows only what can be used: no reserved empty area, no disabled button.
+- Cards in one row share height and align their content to the top.
+- Fix leftover whitespace by changing the layout, not by adding placeholders.
+- When permissions leave only one or two cards, keep the normal card width, aligned left, instead of stretching across the page.
 
 ## Checks
 

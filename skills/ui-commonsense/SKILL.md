@@ -31,15 +31,16 @@ Load `references/reusable-components.md` for reusable component discovery, extra
 
 Normal UI should expose user-meaningful names, statuses, timestamps, actors, quantities, and operational evidence. Do not show database-facing keys, record IDs, operation IDs, idempotency keys, or integration linkage keys unless the surface is explicitly a developer/debug/diagnostic view.
 
-## Forbidden: Explanatory Subtext
+## Text Economy
 
-Do not add small grey explanatory lines under titles, controls, sections, or tables. Examples: "到今天为止该付多少小时" under a month switcher, "按门店看·当前门店…，切换门店请使用顶栏选择器", or a paragraph under a table title explaining how its columns are calculated. They clutter the layout and push content down.
+Say each thing once, with the cheapest form that still carries its meaning.
 
-- Make the meaning clear through the label, column header, or value itself, such as "计薪工时" or "截至 11月2日".
-- If an explanation is really needed, put it in the page's "使用说明" or behind a hover or `?` tooltip on the specific term, not as always-visible subtext.
-- Status that the user must act on, such as a warning, error, or blocking reason, is not subtext. Show it as a proper alert or inline message.
+- **Let symbols speak.** An upload icon on a dashed area already says "upload here"; drop the "drop PDFs here" copy (the control keeps its accessible name). Auxiliary actions such as back, refresh, and history are icon-only (`references/visual-states.md`).
+- **Show each fact once.** A period needs one control, not a label, a picker, and a hint that each name it.
+- **Keep meaning in labels: buttons are short, labels are exact.** Add visible text when a control is too small to reveal its job (a lone calendar icon) or a shortened label changes the meaning ("Month" for "Accounting month").
+- **No always-visible explanatory subtext** (small grey lines under titles, controls, sections, or tables). Carry the meaning in the label, column header, or value, such as "计薪工时" or "截至 11月2日". A needed explanation goes in the page's "使用说明" or a hover / `?` tooltip on the term. A warning, error, or blocking reason the user must act on is a proper alert or inline message.
 
-When reviewing, treat any new always-visible explanatory subtext as a defect.
+When reviewing, treat redundant or explanatory copy as a defect.
 
 ## Reference Map
 
@@ -50,7 +51,7 @@ When reviewing, treat any new always-visible explanatory subtext as a defect.
   Use before adding reusable-looking controls, feedback messages, buttons, dialogs, tables, badges, comboboxes, editable rows, or admin UI patterns.
 
 - `references/layout-density.md`
-  Use for excessive whitespace, equal-width columns, cramped rows, baseline misalignment, oversized empty states, or dashboard/card density problems.
+  Use for excessive whitespace, equal-width columns, cramped rows, baseline misalignment, oversized empty states, page toolbars and page-wide filters, entry cards, or dashboard/card density problems.
 
 - `references/drawers.md`
   Use for drawer/sheet forms, full-height panels, vertical stretching, sticky headers/footers, and drawer action placement.

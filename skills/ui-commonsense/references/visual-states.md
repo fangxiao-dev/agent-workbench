@@ -14,9 +14,9 @@ Use this reference for hover, selected, focus, disabled, loading, primary, secon
 - Hover states should not look like permanent selection.
 - Selected states should remain visible after pointer leaves.
 - Focus rings must remain visible and keyboard-navigable.
-- Disabled controls should explain why when the reason is not obvious.
+- Disabled controls should explain why when the reason is not obvious. An action that has nothing to act on yet (submit with no input) is hidden instead.
 - Loading buttons should preserve approximate width and show pending scope.
-- Icon-only buttons need accessible labels and familiar icons.
+- Icon-only buttons need a familiar icon, a hover tooltip, and an `aria-label`. Auxiliary actions (back, refresh, history) default to icon-only.
 - Strong black/dark fills should be reserved for primary actions or explicit design-system selected state.
 
 ## Common Defects
