@@ -17,12 +17,13 @@ Repository-local entry map for practical UI defect prevention. This skill is not
 
 ## Reusable Component Check
 
-Before creating an action result, async submit button, dialog, data table, badge, combobox, editable row, or repeated admin control:
+Before creating a button, card, badge, action result, async submit button, dialog, data table, combobox, editable row, or repeated admin control:
 
-1. Check `docs/top-level-knowledge/ui-component-inventory.md`.
-2. Search the codebase for the relevant component or behavior keyword.
-3. Prefer an existing component when it covers about 80% of the need.
-4. If you intentionally do not reuse it, state the missing behavior or mismatch.
+1. Check `@kaispan/ui` (`packages/ui/src/index.ts` and `packages/ui/src/styles/tokens.css`) for shared primitives and semantic Tailwind tokens.
+2. Check `docs/system-knowledge/ui-component-inventory.md`.
+3. Search the codebase for the relevant component or behavior keyword.
+4. Prefer an existing component when it covers about 80% of the need.
+5. If you intentionally do not reuse it, state the missing behavior or mismatch.
 
 Load `references/reusable-components.md` for reusable component discovery, extraction, or review work.
 
