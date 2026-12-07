@@ -45,6 +45,7 @@ A card that leads into a module holds its title, the main entry, and the status 
 
 - The title names the card; add no small category tag that repeats it.
 - With no content, the card shows only what can be used: no reserved empty area, no disabled button.
+- Cards in one row share height and align their content to the top.
 - Fix leftover whitespace by changing the layout, not by adding placeholders.
 - When permissions leave only one or two cards, keep the normal card width, aligned left, instead of stretching across the page.
 
