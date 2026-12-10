@@ -494,6 +494,19 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertFalse(review_export.exported(self.ledger, "g1", rounds))
         self.assertTrue(review_export.exported(other, "g1", rounds))
 
+    def test_apply_evidence_writes_to_explicit_package_over_ledger_header(self) -> None:
+        current = self.root / "current" / "package"
+        (current / ".impl-package").mkdir(parents=True)
+        (current / ".impl-package" / "state.json").write_text("{}", encoding="utf-8")
+        done = subprocess.CompletedProcess([], 0, stdout="{}", stderr="")
+        with mock.patch.object(review_export.subprocess, "run", return_value=done) as run:
+            review_export.apply_evidence(self.ledger, [], current)
+            self.assertEqual(run.call_args.args[0][3], str(current.resolve()))
+            review_export.apply_evidence(self.ledger, [])
+            self.assertEqual(run.call_args.args[0][3], str(self.package))
+        with self.assertRaisesRegex(ValueError, "pass --package"):
+            review_export.apply_evidence(self.ledger, [], self.root / "missing")
+
     def test_open_succeeds_refuses_an_untriaged_fail_round(self) -> None:
         self.run_round("g1", "initial", "FAIL")
         code, _, err = self.open("g2", "Track A", succeeds="g1")
