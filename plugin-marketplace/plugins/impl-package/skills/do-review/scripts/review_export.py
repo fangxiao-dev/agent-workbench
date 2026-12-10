@@ -89,8 +89,12 @@ def find_impl_package_state() -> Path | None:
     return None
 
 
-def apply_evidence(ledger: Path, records: list[dict]) -> dict:
-    package = ledger_package(ledger)
+def apply_evidence(ledger: Path, records: list[dict], package: Path | None = None) -> dict:
+    # The ledger header keeps the package path seen at create time (often another worktree);
+    # an explicit --package names the checkout whose state.json should receive the evidence.
+    package = package.resolve() if package is not None else ledger_package(ledger)
+    if package is not None and not (package / ".impl-package" / "state.json").is_file():
+        raise ValueError(f"package state not found at {package}; pass --package <current package dir>")
     state_cli = find_impl_package_state()
     if package is None or state_cli is None:
         raise ValueError("cannot locate impl_package_state.py for --apply")
@@ -164,5 +168,5 @@ def export_command(args) -> int:
         extra["notice"] = ("【重要】写 review.terminal_summary 时 Track A 必须是最终 HEAD 上的结果，不能标 reused；"
                            "收敛后若 HEAD 又变了，先在新 HEAD 重审 Track A（C/Safety 可凭 reuseEvidence 复用），再进 Gate。")
     if args.apply:
-        extra["applied"] = apply_evidence(ledger, records)
+        extra["applied"] = apply_evidence(ledger, records, args.package)
     return emit(payload(ledger, **extra))

@@ -292,10 +292,10 @@ def review_ledgers(package: Path) -> list[dict]:
     return result
 
 
-def _package_engine_module():
+def _package_engine_module(name: str = "engine"):
     for parent in Path(__file__).resolve().parents:
         scripts = parent / "plugin-marketplace" / "plugins" / "impl-package" / "scripts"
-        source = scripts / "impl_package_runtime" / "engine.py"
+        source = scripts / "impl_package_runtime" / f"{name}.py"
         if not source.is_file():
             continue
         scripts_text = str(scripts)
@@ -303,7 +303,7 @@ def _package_engine_module():
         if inserted:
             sys.path.insert(0, scripts_text)
         try:
-            module = importlib.import_module("impl_package_runtime.engine")
+            module = importlib.import_module(f"impl_package_runtime.{name}")
             if Path(module.__file__).resolve() != source.resolve():
                 raise ImportError(f"impl-package engine 已从其他路径加载：{module.__file__}")
             return module
@@ -324,6 +324,22 @@ def read_ticket_dependencies(package: str | Path, state: dict | None) -> tuple[d
         return engine._ticket_dependencies(engine._ticket_documents(root, attempt)), None
     except Exception as error:
         return {}, f"Ticket 依赖无法读取：{error}"
+
+
+def read_unregistered_amendments(package: Path) -> list[str]:
+    """Contract files changed since contractBaseline without an Amendment; same check `gate preflight` runs."""
+    if not (package / ".impl-package" / "state.json").is_file():
+        return []
+    # Unreadable state/repo is already reported by the Situation projection; Gate stays the hard check.
+    try:
+        core = _package_engine_module("state_core")
+        validate = _package_engine_module("validate_state")
+        plan = _package_engine_module("plan_tickets")
+        summary = validate._validate_state(package, core._load_json(package / core.STATE_PATH))
+        rows = plan._contract_amendment_findings(package, core._repo_root(package), summary["_acceptance"])
+        return [row["path"] for row in rows]
+    except Exception:
+        return []
 
 
 def _formal_review_facts(package: Path, state: dict | None) -> dict[str, dict]:
@@ -436,7 +452,7 @@ def read_facts(package: str | Path) -> dict:
     dispatches, code_returns, trail_error = _current_attempt_dispatches(root, state)
     if trail_error:
         warnings.append(trail_error)
-    return {"projection": projection,
+    return {"unregistered_amendments": read_unregistered_amendments(root), "projection": projection,
             "projection_status": "confirmed" if projection is not None else "undetermined",
             "state": state, "state_status": state_status, "rounds": rounds,
             "formal_review": _formal_review_facts(root, state), "dispatches": dispatches,

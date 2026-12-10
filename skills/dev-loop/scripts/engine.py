@@ -560,6 +560,12 @@ def status_view(package: str | Path) -> dict:
     stages = derive_pipeline(facts, batch_view["items"], package)
     situation = _situation_queues(facts, batch_view)
     actions = _review_actions(facts, batch_view, situation, package)
+    unregistered = facts.get("unregistered_amendments") or []
+    if unregistered:
+        actions.insert(0, {"object": "、".join(unregistered), "skill": "/impl-package:dev-with-track",
+                           "command": "impl_package_state.py package amendment add",
+                           "reason": f"【重要】合同文件 {'、'.join(unregistered)} 已改但未登记 Amendment："
+                                     "先 amendment add 登记并告知 Owner，再派依赖它的实现。"})
     state = facts.get("state")
     ticket_rows = state.get("tickets", {}) if isinstance(state, dict) else {}
     counts = {name: sum(1 for row in ticket_rows.values()

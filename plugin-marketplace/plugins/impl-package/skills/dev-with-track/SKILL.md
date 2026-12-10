@@ -9,7 +9,7 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 
 本 Skill 按 3.6（Journey 验收）书写；`formatVersion` 不是 3.6 的旧 package 不再支持。
 
-**执行顺序由 `$dev-loop` 驱动**：开工、恢复和每次收到返回后先运行 `dev-loop status`，从它列出的可行动作中选择，到动作所属工具（正式审阅归 `/impl-package:do-review`）登记并执行，再重读状态。本 Skill 提供这些动作所需的业务裁决、Ticket 合同、Evidence 与 Gate 判断；直接调用本 Skill 恢复时同样先回到 `dev-loop status`。
+**执行顺序由 `$dev-loop` 驱动**：开工、恢复和每次收到返回后先运行 `dev-loop status`，从它列出的可行动作中选择，到动作所属工具（正式审阅归 `/impl-package:do-review`）登记并执行，再重读状态。本 Skill 提供这些动作所需的业务裁决、Ticket 合同、Evidence 与 Gate 判断；直接调用本 Skill 恢复时同样先回到 `dev-loop status`。合同改动先 `amendment add`、审阅意见先 `triage add`、派活先看 `status` 下一步——这三件只走脚本，并行派发与分层验证的节奏同样遵循 `$dev-loop` 模式二的“只走脚本的动作”与“调度与验证节奏”。
 
 ## 业务判断点
 
@@ -94,6 +94,8 @@ Completion claim 不能宽于 evidence；准备写 terminal pass 或声称 compl
 
 `gate pass` 前先确认机械前置条件，否则会被逐条拒绝：
 - `review.terminal_summary` 的 `comparisonHead` 是当前 HEAD 的完整 SHA，Track A 的 `reviewedHead` 必须是当前 HEAD，不能复用；C 和 Safety 可以凭 reuseEvidence 复用；例外：该 commit 到 HEAD 只改了本包目录、`docs/`、`.agents/`、`.claude/` 或 `.md`（可用环境变量 `IMPL_PACKAGE_NON_RUNTIME_PREFIXES=ops/,x/` 追加前缀）时各轨视为有效，只提交文档不必重审；`gate pass --commit` 成功后只把本包目录提交为一个无署名 commit；
+- 登记证据本身会推进 HEAD，所以收口按这个顺序一气做完：登记全部证据并提交 → 在新 HEAD 上写 `review.terminal_summary`（`comparisonHead` 取这个 HEAD）→ 立即 `gate preflight` → `gate pass`；中间不再插入其他提交；
+- ledger 是在另一个 worktree 打开的时候，`review_rounds.py export --apply` 带 `--package <当前包目录>`，否则证据会写进 ledger 头记录的那个 worktree；
 - 仓库存在 `docs/implementations/retired.json`（至少 `{"packages": []}`）；
 - `ticket satisfy` 需带 `--expect <当前状态>`；`--revision` 默认 HEAD。
 

@@ -251,6 +251,14 @@ class MainlineTest(_PackageMixin, unittest.TestCase):
         stage = _stage({"pipeline": engine.derive_pipeline(facts_, [topic])}, "final-review")
         self.assertEqual(stage["status"], "attention")
 
+    def test_unregistered_contract_change_is_the_first_important_action(self) -> None:
+        root = self.build({"TKT-1": "PENDING"})
+        with mock.patch.object(facts, "read_unregistered_amendments", return_value=["spec.md"]):
+            action = self.view(root)["actions"][0]
+        self.assertIn("【重要】", action["reason"])
+        self.assertIn("amendment add", action["command"])
+        self.assertEqual(action["object"], "spec.md")
+
     def test_new_single_ticket_starts_at_intake(self) -> None:
         root = self.build({"TKT-1": "PENDING"})
         view = self.view(root)
