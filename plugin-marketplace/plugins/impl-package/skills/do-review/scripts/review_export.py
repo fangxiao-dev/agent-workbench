@@ -89,7 +89,7 @@ def find_impl_package_state() -> Path | None:
     return None
 
 
-def apply_evidence(ledger: Path, records: list[dict], package: Path | None = None) -> dict:
+def apply_evidence(ledger: Path, records: list[dict], package: Path | None = None, freeze_reason: str | None = None) -> dict:
     # The ledger header keeps the package path seen at create time (often another worktree);
     # an explicit --package names the checkout whose state.json should receive the evidence.
     package = package.resolve() if package is not None else ledger_package(ledger)
@@ -99,7 +99,8 @@ def apply_evidence(ledger: Path, records: list[dict], package: Path | None = Non
     if package is None or state_cli is None:
         raise ValueError("cannot locate impl_package_state.py for --apply")
     result = subprocess.run(
-        [sys.executable, str(state_cli), "--package", str(package), "evidence", "add"],
+        [sys.executable, str(state_cli), "--package", str(package), "evidence", "add",
+         *(["--freeze-reason", freeze_reason] if freeze_reason else [])],
         input=json.dumps(records, ensure_ascii=False), capture_output=True, text=True,
         encoding="utf-8", errors="replace", check=False,
     )
@@ -168,5 +169,5 @@ def export_command(args) -> int:
         extra["notice"] = ("【重要】写 review.terminal_summary 时 Track A 必须是最终 HEAD 上的结果，不能标 reused；"
                            "收敛后若 HEAD 又变了，先在新 HEAD 重审 Track A（C/Safety 可凭 reuseEvidence 复用），再进 Gate。")
     if args.apply:
-        extra["applied"] = apply_evidence(ledger, records, args.package)
+        extra["applied"] = apply_evidence(ledger, records, args.package, getattr(args, "freeze_reason", None))
     return emit(payload(ledger, **extra))

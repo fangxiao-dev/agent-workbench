@@ -274,8 +274,8 @@ def _parser(group: str) -> argparse.ArgumentParser:
             help="build journey-step records for one Journey from the Spec step table and a run's screenshots",
             description=(
                 "Read the Spec Journey step table and output/qa/<run>/ screenshots (main worktree) and emit "
-                "run-setup + journey-step JSON Lines (inputRef/outputRef chain and runId prefix filled in). "
-                "Prints to stdout by default; --apply registers them (same checks as `evidence add`). "
+                "run-setup + journey-step records (inputRef/outputRef chain and runId prefix filled in). "
+                "Prints one JSON object {records: [...]} by default (pipe it to `evidence add` with --no-situation); --apply registers them (same checks as `evidence add`). "
                 "Screenshot match: file name starts with <step id> (e.g. J4-S3*.png) or <Sn>* inside the run."
             ),
         )

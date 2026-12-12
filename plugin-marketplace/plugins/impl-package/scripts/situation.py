@@ -417,7 +417,7 @@ def _git_result(repo: Path, *arguments: str) -> tuple[int, str, str]:
 NON_RUNTIME_PREFIXES = ("docs/", ".agents/", ".claude/")
 NON_RUNTIME_SUFFIXES = (".md",)
 # 测试文件默认非运行时：*.spec.* / *.test.* / *.test-support.*（含 *.integration.spec.ts）。
-NON_RUNTIME_TEST_RE = re.compile(r"\.(?:spec|test|test-support)\.[A-Za-z0-9]+$")
+NON_RUNTIME_TEST_RE = re.compile(r"[^/]*\.(?:spec|test|test-support)\.[^/]+$")
 # 额外的非运行时路径前缀，逗号分隔，例如 "ops/,scripts/dev/"；只做加法。
 NON_RUNTIME_ENV = "IMPL_PACKAGE_NON_RUNTIME_PREFIXES"
 

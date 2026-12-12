@@ -6,9 +6,10 @@ Coverage sources (a Spec table cannot gain a column under the 3.6 Spec contract,
 - Suite: `covers: <path>[, <path>...]` inside the Entry cell, else the directory of each `--spec <file>` in the Entry command.
 - Journey run: judged step by step. A step's coverage is `covers: <path>[, ...]` inside any of its cells, else path-like tokens in
   操作入口 / 观察表面 (substring match, so a route `/employees/new` matches `app/employees/new/page.tsx`).
-  Run whose steps all derive and none is hit → one `run:<id>` carry. Otherwise each step is its own unit: hit → rerun,
-  derivable and untouched → carry (`key:journey:<run>:<step>`), nothing derivable → listed under `undecided` for the controller
-  to judge step by step (never turns the whole Journey into "affected").
+  Gate only counts a run that walked every step, so any hit step → the whole run is rerun in a new run.
+  No hit and all derivable → one `run:<id>` carry. No hit but some step underivable → derivable steps/run-setup carry by key
+  (`key:journey:<run>:<step>`), the rest are listed under `undecided` for the controller to judge (never turns the
+  whole Journey into "affected").
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from typing import Any
 
 from situation import evidence_revision_coverage, runtime_changed_files
 
+from . import cmd_freeze
 from .state_core import STATE_PATH, _load_json, _repo_root, _run_git, _validate_commit
 
 _COVERS_RE = re.compile(r"covers:\s*(.+)$", re.I)
@@ -176,34 +178,38 @@ def evidence_impact(package: Path, to: str, judged_by: str | None = None) -> dic
                 continue
             hit = _hits(step_files, tokens, prefix=False)
             verdicts[key] = ("hit" if hit else "clean", step_files, hit)
+        # run-setup 随步骤一起判：它自己的改动文件对步骤覆盖路径的命中同样算命中
+        setup_pairs = [(k, rs) for k, rs in pairs if k.startswith("run-setup:")]
+        for key, _rs in setup_pairs:
+            setup_files = union_changed([r for k, r in pairs if k == key])
+            if setup_files is None or not all_tokens:
+                verdicts[key] = ("undecided", setup_files, [])
+            else:
+                hit = _hits(setup_files, all_tokens, prefix=False)
+                verdicts[key] = ("hit" if hit else "clean", setup_files, hit)
         kinds = {v[0] for v in verdicts.values()}
-        if not step_pairs or kinds in ({"clean"}, {"hit"}):
+        # Gate 只认同一 run 走通全部步骤：任一步命中就必须新开 run 整条重走，不做步骤级补跑
+        if not verdicts or "hit" in kinds or kinds == {"clean"}:
             unit = {"kind": "run", "id": run_id, "key": f"run:{run_id}", "select": f"run:{run_id}",
                     "journeys": journey_ids, "covers": all_tokens,
-                    "command": f"新开 run 重走 Journey {', '.join(journey_ids)} 受影响步骤并 evidence add（见 evidence add --help）"}
+                    "command": f"新开 run 重走 Journey {', '.join(journey_ids)} 并 evidence add（见 evidence add --help）"}
             classify(unit, files, _hits(files or [], all_tokens, prefix=False), all_tokens or None)
             continue
-        # 混合：按步骤分流。逐步无法推导的步骤交主控判，不拖累其它步骤。
-        carried_steps = 0
+        # 无命中但有推不出覆盖的步骤：可判定的步骤先沿用，其余逐步交主控判（判可沿用后追加 --select key:<key>）
         for key, (kind, step_files, hit) in verdicts.items():
-            step_id = key.split(":", 2)[2]
-            entry = steps_by_id.get(step_id, {}).get("operationEntry", "")
             if kind == "undecided":
+                step_id = key.split(":", 2)[2] if key.startswith("journey:") else None
                 undecided.append({
-                    "kind": "step", "id": step_id, "key": key, "run": run_id, "operationEntry": entry,
+                    "kind": "step" if step_id else "run-setup", "id": step_id or run_id, "key": key, "run": run_id,
+                    "operationEntry": steps_by_id.get(step_id, {}).get("operationEntry", "") if step_id else "",
                     "reason": "无法判定改动文件" if step_files is None
                     else "无法推导覆盖路径（在该步单元格写 covers: <路径> 可自动判定）",
                     "changedFiles": step_files or [],
                 })
                 continue
-            unit = {"kind": "step", "id": step_id, "key": key, "select": f"key:{key}", "run": run_id,
-                    "covers": step_tokens[key], "command": f"重走 {step_id}（run {run_id} 的同一业务对象）并 evidence add（见 evidence add --help）"}
-            classify(unit, step_files, hit, step_tokens[key])
-            carried_steps += kind == "clean"
-        setup_key = f"run-setup:{run_id}"
-        if carried_steps and any(k == setup_key for k, _ in pairs):
-            classify({"kind": "run-setup", "id": run_id, "key": setup_key, "select": f"key:{setup_key}", "covers": [],
-                      "command": "随已沿用的步骤一并沿用"}, files, [], all_tokens or None)
+            unit = {"kind": "step" if key.startswith("journey:") else "run-setup", "id": key.split(":")[-1], "key": key,
+                    "select": f"key:{key}", "run": run_id, "covers": all_tokens, "command": ""}
+            classify(unit, step_files, hit, all_tokens or None)
 
     package_arg = shlex.quote(package_rel)
     carry_command = None
@@ -211,6 +217,9 @@ def evidence_impact(package: Path, to: str, judged_by: str | None = None) -> dic
         parts = [f"impl_package_state.py --package {package_arg} evidence carry-forward --to {target} --judged-by {shlex.quote(judged)}"]
         for unit in carry:
             parts.append(f"--select {shlex.quote(unit['select'])} --reason {shlex.quote(unit['reason'])}")
+        drift = cmd_freeze.freeze_drift(package)
+        if drift and drift["files"]:  # 冻结后沿用同样需要理由
+            parts.append("--freeze-reason <原因>")
         carry_command = " ".join(parts)
     return {"to": target, "rerun": rerun, "carry": carry, "undecided": undecided, "carryCommand": carry_command, "current": current}
 

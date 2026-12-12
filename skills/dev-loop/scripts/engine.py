@@ -94,6 +94,20 @@ def _situation_queues(facts: dict, batch_view: dict) -> dict[str, list]:
     return queues
 
 
+def current_rounds(facts: dict, batch_rows: list[dict], package: str | Path | None) -> list[dict]:
+    """Ledger summaries that count for the current Attempt: batch-superseded ledgers and earlier Attempts removed."""
+    state = facts.get("state")
+    superseded_paths = {_batch_rounds_path(row, package) for row in batch_rows
+                        if row.get("status") == "superseded"}
+    superseded_paths.discard(None)
+    rounds = [row for row in facts.get("rounds", [])
+              if not isinstance(row, dict) or _rounds_path_key(row.get("path"), package) not in superseded_paths]
+    rounds.extend(row["rounds_summary"] for row in batch_rows
+                  if row.get("status") != "superseded" and isinstance(row.get("rounds_summary"), dict))
+    return [round_ for round_ in rounds if isinstance(round_, dict)
+            and _current_attempt_round(round_, state, package)]
+
+
 def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
                     package: str | Path | None = None) -> list[dict]:
     state = facts.get("state")
@@ -110,15 +124,7 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
                                and gate.get("error") is None)
     returns = facts.get("uncovered_returns", facts.get("pending_returns", []))
     batch_rows = batch_rows or []
-    superseded_paths = {_batch_rounds_path(row, package) for row in batch_rows
-                        if row.get("status") == "superseded"}
-    superseded_paths.discard(None)
-    rounds = [row for row in facts.get("rounds", [])
-              if not isinstance(row, dict) or _rounds_path_key(row.get("path"), package) not in superseded_paths]
-    rounds.extend(row["rounds_summary"] for row in batch_rows
-                  if row.get("status") != "superseded" and isinstance(row.get("rounds_summary"), dict))
-    rounds = [round_ for round_ in rounds if isinstance(round_, dict)
-              and _current_attempt_round(round_, state, package)]
+    rounds = current_rounds(facts, batch_rows, package)
     final_rounds = [round_ for round_ in rounds
                     if round_.get("terminal") or round_.get("phase") == "terminal-final"]
     final_paths = {_rounds_path_key(row.get("path"), package) for row in final_rounds}
@@ -572,8 +578,7 @@ def status_view(package: str | Path) -> dict:
     preflight = None
     if review_stage and review_stage["status"] != "pending":
         preflight = closeout.preflight_summary(package)
-        actions[:0] = closeout.final_pass_actions([*facts.get("rounds", []), *(
-            row["rounds_summary"] for row in batch_view["items"] if isinstance(row.get("rounds_summary"), dict))])
+        actions[:0] = closeout.final_pass_actions(current_rounds(facts, batch_view["items"], package))
     freeze = closeout.freeze_alert(package) if state is not None else None
     if freeze:
         actions.insert(0, freeze)

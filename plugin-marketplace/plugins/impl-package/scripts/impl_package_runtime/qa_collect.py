@@ -24,6 +24,10 @@ def collect_run(worktree: Path, main: Path, run_id: str) -> dict[str, Any]:
     if not source.is_dir():
         raise StateError(f"nothing to collect: {source} does not exist")
     target = main / "output" / "qa" / run_id
+    # 源与目标的真实路径都必须落在各自的 output/qa 之内（拒绝上级目录经 symlink / junction 指到别处）
+    for path, root in ((source, worktree / "output" / "qa"), (target.parent, main / "output" / "qa")):
+        if path.exists() and not path.resolve().is_relative_to(root.resolve()):
+            raise StateError(f"{path} resolves outside {root}; refusing to move files through a link")
     entries = [Path(root) / name for root, dirs, names in os.walk(source) for name in (*dirs, *names)]
     # symlinks/junctions would be skipped by the walk but deleted with the source dir
     links = [str(p.relative_to(source)) for p in entries if p.resolve() != p.parent.resolve() / p.name]

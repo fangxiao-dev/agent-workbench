@@ -41,7 +41,8 @@ def _run_json(package: str | Path, *args: str) -> dict | None:
 def preflight_summary(package: str | Path) -> dict | None:
     """`gate preflight` digest for the terminal-review stage: {ok, line, counts}; None when it cannot be computed."""
     report = _run_json(package, "gate", "preflight", "--json")
-    if not isinstance(report, dict) or "ok" not in report or "counts" not in report:
+    if (not isinstance(report, dict) or not isinstance(report.get("ok"), bool)
+            or not isinstance(report.get("counts"), dict) or not isinstance(report.get("gaps"), list)):
         return None
     counts = report["counts"]
     if report["ok"]:
@@ -55,6 +56,8 @@ def preflight_summary(package: str | Path) -> dict | None:
 
 def freeze_alert(package: str | Path) -> dict | None:
     """Action row (important) when runtime files changed after `gate freeze`; None otherwise."""
+    if not (Path(package).expanduser() / ".impl-package" / "gate-freeze.json").is_file():
+        return None  # 从未冻结：不为此起子进程
     report = _run_json(package, "gate", "freeze", "--check")
     if not isinstance(report, dict) or not report.get("frozen") or not report.get("files"):
         return None
@@ -69,7 +72,11 @@ def final_pass_actions(rounds: list[dict]) -> list[dict]:
     收敛后才发现某轨最后结论仍是 FAIL（问题已修但没人出 PASS）会逼出额外 closure 轮；提前提示。
     """
     actions = []
+    seen: set[str] = set()
     for row in rounds:
+        if not isinstance(row, dict) or str(row.get("path")) in seen:
+            continue
+        seen.add(str(row.get("path")))
         if not isinstance(row, dict) or not (row.get("terminal") or row.get("phase") == "terminal-final"):
             continue
         if row.get("closed") is not True or row.get("open_findings_count"):

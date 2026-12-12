@@ -54,6 +54,10 @@ def test_from_walkthrough_reports_steps_without_screenshot_and_honours_skip(tmp_
     missing = _from_walkthrough(repo, package, rev)
     assert missing.returncode != 0 and "J1-S2" in missing.stderr
     assert _state(package)["evidenceIndex"] == {}
+    _walkthrough_files(repo)
+    broken = _from_walkthrough(repo, package, rev, "--skip", "J1-S1")  # S2 承接 S1：链不能断
+    assert broken.returncode != 0 and "J1-S1" in broken.stderr
+    (repo / "output/qa/run-9/J1-S2-after.png").unlink()
     skipped = _from_walkthrough(repo, package, rev, "--skip", "J1-S2")
     assert skipped.returncode == 0, skipped.stderr
     assert [r["kind"] for r in json.loads(skipped.stdout.splitlines()[0])["records"]] == ["run-setup", "journey-step"]
@@ -90,6 +94,8 @@ def test_test_files_are_not_runtime_changes(tmp_path: Path) -> None:
     head = _git(repo, "rev-parse", "HEAD")
     rel = package.relative_to(repo).as_posix()
     assert runtime_changed_files(repo, rel, rev, head) == []
+    _commit_file(repo, "app/types/foo.test.d.ts", "x\n")  # *.test.* 任意扩展名链
+    assert runtime_changed_files(repo, rel, rev, _git(repo, "rev-parse", "HEAD")) == []
     _commit_file(repo, "app/specs/runtime.ts", "x\n")  # 目录名含 spec 但不是 *.spec.*：仍是运行时
     assert runtime_changed_files(repo, rel, rev, _git(repo, "rev-parse", "HEAD")) == ["app/specs/runtime.ts"]
 
@@ -115,6 +121,8 @@ def test_gate_freeze_flags_runtime_commits_after_the_frozen_head(tmp_path: Path)
     carry = ("evidence", "carry-forward", "--key", "journey:run-1:J1-S1", "--to", head, "--reason", "r", "--judged-by", "me")
     assert _cli(repo, package, *carry).returncode != 0
     assert _cli(repo, package, *carry, "--freeze-reason", "P0 修复").returncode == 0
+    again = _cli(repo, package, "gate", "freeze")  # 漂移后不能静默重置基准
+    assert again.returncode != 0 and "--clear" in again.stderr
     assert json.loads(_cli(repo, package, "gate", "freeze", "--clear").stdout.splitlines()[0]) == {"frozen": False, "cleared": True}
     assert json.loads(_cli(repo, package, "gate", "freeze", "--check").stdout.splitlines()[0]) == {"frozen": False}
 
@@ -151,14 +159,13 @@ def test_impact_lists_undecided_steps_instead_of_failing_the_whole_journey(tmp_p
     assert "需主控逐步判" in _cli(repo, package, "evidence", "impact", "--to", head).stdout
 
 
-def test_impact_step_hit_is_rerun_alone(tmp_path: Path) -> None:
+def test_impact_any_step_hit_reruns_the_whole_run(tmp_path: Path) -> None:
     repo, package, _ = _init_v36(tmp_path)
     _spec_with_partial_covers(repo, package)
     head = _commit_file(repo, "app/billing/page.tsx", "x\n")
-    result = _impact(repo, package, head)
-    assert [u["key"] for u in result["rerun"]] == ["journey:run-1:J1-S1"]
-    assert [u["key"] for u in result["undecided"]] == ["journey:run-1:J1-S2"]
-    assert result["carry"] == []
+    result = _impact(repo, package, head)  # Gate 只认同一 run 走通全部步骤，不做步骤级补跑
+    assert [u["key"] for u in result["rerun"]] == ["run:run-1"]
+    assert result["undecided"] == [] and result["carry"] == []
 
 
 def test_impact_test_only_changes_keep_every_unit_current(tmp_path: Path) -> None:

@@ -43,7 +43,9 @@ def _step_files(files: list[Path], journey: str, step_id: str) -> list[Path]:
 def _pick_artifact(matches: list[Path], surface: str) -> Path | None:
     images = [f for f in matches if f.suffix.casefold() in IMAGE_SUFFIXES]
     others = [f for f in matches if f.suffix.casefold() not in IMAGE_SUFFIXES]
-    pool = images if surface == "page" else others or matches
+    if surface == "file":  # 文件步的产物不能是 .md/.txt/.log（与 evidence add 一致）
+        others = [f for f in others if f.suffix.casefold() not in {".md", ".txt", ".log"}]
+    pool = images if surface == "page" else others if surface == "file" else others or matches
     return sorted(pool)[-1] if pool else None  # 同一步重走多次时取最后一张
 
 
@@ -74,13 +76,14 @@ def build_records(
     }]
     missing: list[str] = []
     previous: dict[str, Any] | None = None
+    previous_id: str | None = None
     for step in journey["steps"]:
         surface = {"页面": "page", "文件": "file", "记录": "log"}[step["entryType"]]
         artifact = _pick_artifact(_step_files(files, journey_id, step["id"]), surface)
         if artifact is None:
             if step["id"] not in skip:
                 missing.append(step["id"])
-            previous = None
+            previous, previous_id = None, step["id"]
             continue
         record: dict[str, Any] = {
             "kind": "journey-step", "runId": run_id, "journeyId": journey_id, "stepId": step["id"],
@@ -90,11 +93,13 @@ def build_records(
         if surface == "page":
             record["manualBy"] = walker
         if step["handoff"] != "—":
+            if previous is None and step["id"] not in skip and previous_id is not None:
+                raise StateError(f"{step['id']} 承接 {previous_id}，但 {previous_id} 没有登记（--skip 或缺产物）；承接链不能断开，请一并跳过或补齐")
             ref = f"{run_id}-{step['handoff']}"  # 业务对象标识需带 runId 前缀：每次 run 用新对象
             record["inputRef"] = ref
             if previous is not None:
                 previous["outputRef"] = ref
-        previous = record
+        previous, previous_id = (None if step["id"] in skip else record), step["id"]
         if step["id"] not in skip:
             records.append(record)
     if missing:

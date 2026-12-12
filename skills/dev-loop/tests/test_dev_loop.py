@@ -1033,6 +1033,7 @@ class CloseoutChecksTest(_PackageMixin, unittest.TestCase):
 
     def test_status_alerts_on_runtime_drift_after_freeze(self) -> None:
         root = self.build({"TKT-1": "PENDING"})
+        (root / ".impl-package" / "gate-freeze.json").write_text("{}", encoding="utf-8")
         drift = {"frozen": True, "files": ["app/x.ts"], "warning": "【重要】冻结头 abc 之后有 1 个运行时文件被改"}
         with mock.patch.object(closeout, "_run_json", return_value=drift):
             view = engine.status_view(root)
