@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agents, batches, facts
+from . import agents, batches, closeout, facts
 from .facts import BAD_VERDICTS, read_facts, read_ticket_dependencies
 from .store import load_profile, save_profile
 
@@ -568,6 +568,15 @@ def status_view(package: str | Path) -> dict:
                                      "先 amendment add 登记并告知 Owner，再派依赖它的实现。"})
     state = facts.get("state")
     ticket_rows = state.get("tickets", {}) if isinstance(state, dict) else {}
+    review_stage = next((stage for stage in stages if stage["id"] == "final-review"), None)
+    preflight = None
+    if review_stage and review_stage["status"] != "pending":
+        preflight = closeout.preflight_summary(package)
+        actions[:0] = closeout.final_pass_actions([*facts.get("rounds", []), *(
+            row["rounds_summary"] for row in batch_view["items"] if isinstance(row.get("rounds_summary"), dict))])
+    freeze = closeout.freeze_alert(package) if state is not None else None
+    if freeze:
+        actions.insert(0, freeze)
     counts = {name: sum(1 for row in ticket_rows.values()
                         if isinstance(row, dict) and row.get("state") == name)
               for name in ("PENDING", "BLOCKED", "NEEDS-REVALIDATION", "SATISFIED", "RETIRED")}
@@ -596,7 +605,7 @@ def status_view(package: str | Path) -> dict:
             "in_flight_dispatches": in_flight, "in_flight_timeout_minutes": timeout_minutes,
             "routing": profile["routing"], "routing_hint": routing_hint,
             "projection_status": facts["projection_status"], "state_status": facts["state_status"],
-            "actions": actions, "warnings": warnings,
+            "preflight": preflight, "actions": actions, "warnings": warnings,
             "next_step": _next_step(facts, stages, batch_view, situation, actions)}
 
 

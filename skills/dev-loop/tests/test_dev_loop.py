@@ -30,6 +30,7 @@ store = importlib.import_module(f"{_PREFIX}.store")
 agents = importlib.import_module(f"{_PREFIX}.agents")
 batches = importlib.import_module(f"{_PREFIX}.batches")
 render = importlib.import_module(f"{_PREFIX}.render")
+closeout = importlib.import_module(f"{_PREFIX}.closeout")
 
 STAGES = ["intake", "tickets", "final-review", "final-verify", "gate", "closeout"]
 
@@ -988,6 +989,57 @@ class DiagramTest(unittest.TestCase):
         broken = {**review, "edges": review["edges"] + [["missing", "round-open", "x"]]}
         self.assertTrue(dev_loop.diagram.review_conflicts(broken))
 
+
+
+class CloseoutChecksTest(_PackageMixin, unittest.TestCase):
+    def _final(self, **overrides) -> dict:
+        row = _terminal_summary("reviews/final.rounds.json", tracks=[{"track": "Track A", "verdict": "PASS"}])
+        row["final_track_verdicts"] = {"Track A": "PASS", "Track C": "FAIL", "Track D": None}
+        row.update(overrides)
+        return row
+
+    def test_final_pass_flags_tracks_whose_last_verdict_is_not_pass(self) -> None:
+        actions = closeout.final_pass_actions([self._final(review_next="review_rounds.py open --phase finding-closure")])
+        self.assertEqual(len(actions), 1)
+        self.assertTrue(actions[0]["important"])
+        self.assertIn("Track C=FAIL", actions[0]["reason"])
+        self.assertIn("Track D=未返回", actions[0]["reason"])
+        self.assertEqual(actions[0]["command"], "review_rounds.py open --phase finding-closure")
+
+    def test_final_pass_is_silent_when_all_pass_or_review_still_open(self) -> None:
+        self.assertEqual(closeout.final_pass_actions([self._final(final_track_verdicts={"Track A": "PASS"})]), [])
+        self.assertEqual(closeout.final_pass_actions([self._final(closed=False)]), [])
+        self.assertEqual(closeout.final_pass_actions([self._final(open_findings_count=2)]), [])
+        self.assertEqual(closeout.final_pass_actions([{**self._final(), "phase": "initial", "terminal": False}]), [])
+
+    def test_rounds_summary_reports_each_tracks_last_verdict_across_closure_rounds(self) -> None:
+        rounds = _rounds([
+            _closed_round("g1", {"Track A": "PASS", "Track C": "FAIL"}),
+            _closed_round("g1", {"Track C": "PASS"}, phase="finding-closure", number=2, open_seq=3),
+        ])
+        root = self.build({"TKT-1": "SATISFIED"}, rounds={"reviews/final.rounds.json": rounds})
+        summary = facts.read_rounds_summary(root / "reviews" / "final.rounds.json")
+        self.assertEqual(summary["final_track_verdicts"], {"Track A": "PASS", "Track C": "PASS"})
+
+    def test_status_shows_preflight_and_final_pass_actions_from_the_terminal_stage(self) -> None:
+        rounds = _rounds([_closed_round("g1", {"Track A": "PASS", "Track C": "FAIL"})])
+        root = self.build({"TKT-1": "SATISFIED"}, rounds={"execution/attempt-1/reviews/final.rounds.json": rounds})
+        report = {"ok": False, "counts": {"journey": 2, "durable": 1}, "gaps": [{}, {}, {}]}
+        with mock.patch.object(closeout, "_run_json", side_effect=lambda package, *a: report if a[0] == "gate" and a[1] == "preflight" else None):
+            view = engine.status_view(root)
+            text = render.status_text(view)
+        self.assertEqual(view["preflight"]["counts"], {"journey": 2, "durable": 1})
+        self.assertIn("Gate preflight: 3 个缺口（journey 2，durable 1）", text)
+
+    def test_status_alerts_on_runtime_drift_after_freeze(self) -> None:
+        root = self.build({"TKT-1": "PENDING"})
+        drift = {"frozen": True, "files": ["app/x.ts"], "warning": "【重要】冻结头 abc 之后有 1 个运行时文件被改"}
+        with mock.patch.object(closeout, "_run_json", return_value=drift):
+            view = engine.status_view(root)
+        self.assertEqual(view["actions"][0]["kind"], "freeze-drift")
+        self.assertIn("【重要】", render.status_text(view))
+        with mock.patch.object(closeout, "_run_json", return_value={"frozen": True, "files": [], "warning": None}):
+            self.assertFalse(any(a.get("kind") == "freeze-drift" for a in engine.status_view(root)["actions"]))
 
 
 class TriagedBatchTest(unittest.TestCase):

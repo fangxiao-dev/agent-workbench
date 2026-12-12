@@ -131,6 +131,12 @@ def read_rounds_summary(path: str | Path) -> dict:
         return _rounds_failure(ledger, "undetermined", "最新轮次缺少 group/round/phase")
     tracks = [{"track": name, "verdict": result.get("verdict") if isinstance(result, dict) else None}
               for name, result in latest["tracks"].items()]
+    # 每轨在本组（含 closure 轮）里最后一次的 verdict：终审 Gate 要求各轨最终为 PASS
+    final_track_verdicts: dict = {}
+    for row in state["rounds"]:
+        if isinstance(row, dict) and row.get("group") == latest.get("group") and isinstance(row.get("tracks"), dict):
+            for name, result in row["tracks"].items():
+                final_track_verdicts[name] = result.get("verdict") if isinstance(result, dict) else None
     code_rounds = [row for row in state["rounds"]
                    if isinstance(row, dict) and row.get("group") == group and row.get("phase") != "plan"
                    and row.get("closed") is True]
@@ -173,7 +179,8 @@ def read_rounds_summary(path: str | Path) -> dict:
                 "review_round": review_round, "phase": phase, "terminal": terminal, "topic": topic,
                 "open_seq": latest.get("openSeq", 0),
                 "closed": latest.get("closed") is True,
-                "tracks": tracks, "open_findings": [], "open_findings_count": 0, "converged": False,
+                "tracks": tracks, "final_track_verdicts": final_track_verdicts,
+                "open_findings": [], "open_findings_count": 0, "converged": False,
                 "group_state": None, "group_complete": False, "group_next_action": None,
                 "reviewed_head": reviewed_head, **_review_fields(decision),
                 "reasons": [*reasons, f"无法确认 do-review group 收敛：{error}"]}
@@ -189,7 +196,8 @@ def read_rounds_summary(path: str | Path) -> dict:
     return {"path": str(ledger), "status": "confirmed" if converged else "unconfirmed",
             "group": group, "round": number, "review_round": review_round,
             "phase": phase, "terminal": terminal, "topic": topic, "open_seq": latest.get("openSeq", 0),
-            "closed": latest.get("closed") is True, "tracks": tracks, "open_findings": findings,
+            "closed": latest.get("closed") is True, "tracks": tracks,
+            "final_track_verdicts": final_track_verdicts, "open_findings": findings,
             "open_findings_count": len(findings), "group_state": group_summary.get("state"),
             "group_complete": bool(group_summary.get("complete")),
             "group_next_action": group_summary.get("nextAction"),
