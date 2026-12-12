@@ -416,6 +416,8 @@ def _git_result(repo: Path, *arguments: str) -> tuple[int, str, str]:
 # 版本漂移按实际判断：这些路径的改动不会改变运行行为，证据自动沿用。
 NON_RUNTIME_PREFIXES = ("docs/", ".agents/", ".claude/")
 NON_RUNTIME_SUFFIXES = (".md",)
+# 测试文件默认非运行时：*.spec.* / *.test.* / *.test-support.*（含 *.integration.spec.ts）。
+NON_RUNTIME_TEST_RE = re.compile(r"\.(?:spec|test|test-support)\.[A-Za-z0-9]+$")
 # 额外的非运行时路径前缀，逗号分隔，例如 "ops/,scripts/dev/"；只做加法。
 NON_RUNTIME_ENV = "IMPL_PACKAGE_NON_RUNTIME_PREFIXES"
 
@@ -447,7 +449,11 @@ def runtime_changed_files(repo: Path, package_rel: str, start: str, end: str) ->
         return None
     return [
         path for path in out.split("\0")
-        if path and not (path.startswith(_non_runtime_prefixes()) or path.endswith(NON_RUNTIME_SUFFIXES))
+        if path and not (
+            path.startswith(_non_runtime_prefixes())
+            or path.endswith(NON_RUNTIME_SUFFIXES)
+            or NON_RUNTIME_TEST_RE.search(path)
+        )
     ]
 
 

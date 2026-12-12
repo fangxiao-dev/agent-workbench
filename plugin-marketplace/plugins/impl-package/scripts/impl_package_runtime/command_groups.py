@@ -14,7 +14,7 @@ from typing import Any
 
 import situation
 
-from . import cmd_gate, engine, impact, usage_log
+from . import cmd_freeze, cmd_gate, engine, impact, usage_log, walkthrough
 
 
 def _text(value: Any, missing: str = "?") -> str:
@@ -175,6 +175,9 @@ Terminal review coverage (written once the final terminal-final review has retur
   safetyApplicable=true additionally needs a Track D result. A track reviewed at an older head needs "reused":true and "reuseEvidence":"review-home:<file>" (never Track A)."""
 
 
+FREEZE_REASON_HELP = "required when runtime files changed after `gate freeze`; say why the frozen head is being moved past"
+
+
 def _parser(group: str) -> argparse.ArgumentParser:
     parser = usage_log.UsageArgumentParser(prog=f"impl_package_state.py --package <package> {group}")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -258,13 +261,33 @@ def _parser(group: str) -> argparse.ArgumentParser:
                 child.add_argument("--evidence", required=True)
                 child.add_argument("--successor")
     elif group == "evidence":
-        commands.add_parser(
+        add_evidence = commands.add_parser(
             "add",
             help="add JSON evidence record(s) from stdin",
             description="Add evidence from stdin: one JSON object, a JSON array, or JSON Lines (one record per line). A batch is all-or-nothing; errors name the failing line.",
             epilog=EVIDENCE_ADD_EPILOG + EVIDENCE_ADD_RULES,
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
+        add_evidence.add_argument("--freeze-reason", help=FREEZE_REASON_HELP)
+        walk = commands.add_parser(
+            "from-walkthrough",
+            help="build journey-step records for one Journey from the Spec step table and a run's screenshots",
+            description=(
+                "Read the Spec Journey step table and output/qa/<run>/ screenshots (main worktree) and emit "
+                "run-setup + journey-step JSON Lines (inputRef/outputRef chain and runId prefix filled in). "
+                "Prints to stdout by default; --apply registers them (same checks as `evidence add`). "
+                "Screenshot match: file name starts with <step id> (e.g. J4-S3*.png) or <Sn>* inside the run."
+            ),
+        )
+        walk.add_argument("--journey", required=True, help="Journey id, e.g. J4")
+        walk.add_argument("--run", required=True, help="runId = directory name under output/qa/")
+        walk.add_argument("--rev", required=True, help="commit the walkthrough ran against")
+        walk.add_argument("--walker", default="walker", help="manualBy value (default: walker)")
+        walk.add_argument("--environment", default="local")
+        walk.add_argument("--skip", action="append", default=[], help="step id to leave out (e.g. a partial FAIL); repeatable")
+        walk.add_argument("--setup-artifact", help="run-setup artifact file name inside output/qa/<run>/ (default: first *setup*/*precheck*/*walkthrough* non-image file)")
+        walk.add_argument("--apply", action="store_true", help="register the records instead of printing them")
+        walk.add_argument("--freeze-reason", help=FREEZE_REASON_HELP)
         check = commands.add_parser(
             "check",
             help="dry-run `evidence add` on a file; writes nothing",
@@ -295,7 +318,7 @@ def _parser(group: str) -> argparse.ArgumentParser:
             description=(
                 "For every Required Suite and Journey run, intersect the runtime files changed since the evidence revision with the paths it covers. "
                 "Suite coverage: `covers: a/, b/` in the Spec Entry cell, else the directory of each `--spec <file>`. "
-                "Journey coverage: `covers:` in a step cell, else path/route tokens in 操作入口/观察表面; underivable counts as affected. "
+                "Journey coverage is judged per step: `covers:` in any step cell, else path/route tokens in 操作入口/观察表面; a step with neither is listed under 'undecided' for you to judge, not counted as affected. "
                 "Prints rerun commands and one ready `evidence carry-forward` batch."
             ),
         )
@@ -318,6 +341,7 @@ def _parser(group: str) -> argparse.ArgumentParser:
         carry.add_argument("--reason", action="append", default=[])
         carry.add_argument("--judged-by", required=True)
         carry.add_argument("--dry-run", action="store_true", help="write nothing; report keys and runtime-changed files per group")
+        carry.add_argument("--freeze-reason", help=FREEZE_REASON_HELP)
     elif group == "recovery":
         checkpoint = commands.add_parser("checkpoint", help="overwrite the active checkpoint")
         checkpoint.add_argument("--subject", default="attempt")
@@ -370,6 +394,18 @@ def _parser(group: str) -> argparse.ArgumentParser:
             child.add_argument("--no-durable-delta-reason")
             child.add_argument("--environment")
             child.add_argument("--commit", action="store_true", help="after the Gate is written, commit only the package directory (no attribution trailer)")
+        freeze = commands.add_parser(
+            "freeze",
+            help="record the frozen HEAD after the terminal review closes; later runtime commits are flagged",
+            description=(
+                "Write <package>/.impl-package/gate-freeze.json (default: current HEAD). After that, `evidence add` and "
+                "`evidence carry-forward` refuse to run when runtime files (tests, docs and package files excluded) changed "
+                "after the frozen head unless --freeze-reason is given; `--check` is the read-only drift report dev-loop status uses."
+            ),
+        )
+        freeze.add_argument("--head", help="commit to freeze (default: HEAD)")
+        freeze.add_argument("--check", action="store_true", help="read-only: report drift since the frozen head")
+        freeze.add_argument("--clear", action="store_true", help="remove the freeze record")
         pre = commands.add_parser("preflight", help="read-only: run every `gate pass` check and list gaps with fix commands")
         pre.add_argument("--comparison-commit", help="default: HEAD")
         pre.add_argument(
@@ -442,7 +478,9 @@ def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
         return _ticket_transition(package, args, args.target)
     if group == "evidence":
         if args.command == "add":
-            return engine.command_evidence_add(package, sys.stdin.read())
+            return engine.command_evidence_add(package, sys.stdin.read(), freeze_reason=args.freeze_reason)
+        if args.command == "from-walkthrough":
+            return walkthrough.command_from_walkthrough(package, args)
         if args.command == "check":
             return engine.command_evidence_add(package, Path(args.file).read_text(encoding="utf-8"), dry_run=True)
         if args.command == "collect-qa":
@@ -450,6 +488,7 @@ def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
         if args.command == "carry-forward":
             return engine.command_evidence_carry_forward(
                 package, args.key, args.to, args.reason, args.judged_by, args.select, args.dry_run,
+                freeze_reason=args.freeze_reason,
             )
         return engine.command_evidence_invalidate(package, args.key, args.invalidated_by)
     if group == "recovery":
@@ -470,6 +509,8 @@ def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
                 "review_recheck": args.review_recheck,
             },
         )
+    if args.command == "freeze":
+        return cmd_freeze.command_gate_freeze(package, args.head, args.check, args.clear)
     return engine.command_gate(package, args.verdict, args.comparison_commit, args.reason, args.evidence,
                                args.durable_delta, args.no_durable_delta_reason, args.environment, args.commit)
 

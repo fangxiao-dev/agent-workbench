@@ -4,8 +4,11 @@ Read-only. Reuses `runtime_changed_files` (the same notion of "runtime change" a
 
 Coverage sources (a Spec table cannot gain a column under the 3.6 Spec contract, so the Entry / step cells carry it):
 - Suite: `covers: <path>[, <path>...]` inside the Entry cell, else the directory of each `--spec <file>` in the Entry command.
-- Journey run: `covers:` inside any step cell, else path-like tokens in 操作入口 / 观察表面 (substring match, so a route
-  `/employees/new` matches `app/employees/new/page.tsx`). A step with nothing derivable makes the Journey count as affected.
+- Journey run: judged step by step. A step's coverage is `covers: <path>[, ...]` inside any of its cells, else path-like tokens in
+  操作入口 / 观察表面 (substring match, so a route `/employees/new` matches `app/employees/new/page.tsx`).
+  Run whose steps all derive and none is hit → one `run:<id>` carry. Otherwise each step is its own unit: hit → rerun,
+  derivable and untouched → carry (`key:journey:<run>:<step>`), nothing derivable → listed under `undecided` for the controller
+  to judge step by step (never turns the whole Journey into "affected").
 """
 from __future__ import annotations
 
@@ -46,13 +49,21 @@ def suite_cover_paths(entry: str) -> list[str] | None:
     return dirs or None
 
 
+def step_cover_tokens(step: dict[str, Any]) -> list[str] | None:
+    """Coverage tokens of one Journey step: explicit `covers:` in any cell first, else path/route tokens; None when nothing derives."""
+    cells = [step["operationEntry"], step["observationSurface"], step.get("expected", ""), step.get("control", "")]
+    explicit = [p for cell in cells for p in (_explicit_covers(cell) or [])]
+    if explicit:
+        return explicit
+    found = [_norm(t) for cell in cells[:2] for t in _TOKEN_RE.findall(cell.replace("`", ""))]
+    return found or None
+
+
 def journey_cover_tokens(steps: list[dict[str, Any]]) -> list[str] | None:
     tokens: list[str] = []
     for step in steps:
-        cells = [step["operationEntry"], step["observationSurface"]]
-        explicit = [p for cell in cells for p in (_explicit_covers(cell) or [])]
-        found = explicit or [_norm(t) for cell in cells for t in _TOKEN_RE.findall(cell.replace("`", ""))]
-        if not found:
+        found = step_cover_tokens(step)
+        if found is None:
             return None
         tokens.extend(found)
     return tokens
@@ -145,21 +156,54 @@ def evidence_impact(package: Path, to: str, judged_by: str | None = None) -> dic
     seen_runs = {k.split(":", 2)[1] if k.startswith("journey:") else k.split(":", 1)[1]
                  for k in state["evidenceIndex"] if k.startswith(("journey:", "run-setup:"))}
     current += len(seen_runs - runs.keys())
+    undecided: list[dict[str, Any]] = []
+    steps_by_id = spec["steps"]
     for run_id, pairs in sorted(runs.items()):
         records = [r for _, r in pairs]
         journey_ids = sorted({r["journeyId"] for _, r in pairs if r.get("journeyId")}
                              | {r["journeyId"] for k, rs in state["evidenceIndex"].items() if k.startswith(f"journey:{run_id}:") for r in rs})
+        step_pairs = [(k, rs) for k, rs in pairs if k.startswith("journey:")]
+        step_tokens = {k: (step_cover_tokens(steps_by_id[k.split(":", 2)[2]]) if k.split(":", 2)[2] in steps_by_id else None)
+                       for k, _ in step_pairs}
         files = union_changed(records)
-        tokens: list[str] | None = []
-        for journey in spec["journeys"]:
-            if journey["id"] in journey_ids:
-                part = journey_cover_tokens(journey["steps"])
-                tokens = None if part is None or tokens is None else tokens + part
-        hit = _hits(files or [], tokens or [], prefix=False)
-        unit = {"kind": "run", "id": run_id, "key": f"run:{run_id}", "select": f"run:{run_id}",
-                "journeys": journey_ids, "covers": tokens or [],
-                "command": f"新开 run 重走 Journey {', '.join(journey_ids)} 受影响步骤并 evidence add（见 evidence add --help）"}
-        classify(unit, files, hit, tokens)
+        all_tokens = [t for v in step_tokens.values() if v for t in v]
+        verdicts: dict[str, tuple[str, list[str] | None, list[str]]] = {}  # key -> (clean|hit|undecided, files, hits)
+        for key, _rs in sorted(step_pairs):
+            step_files = union_changed([r for k, r in pairs if k == key])
+            tokens = step_tokens[key]
+            if step_files is None or tokens is None:
+                verdicts[key] = ("undecided", step_files, [])
+                continue
+            hit = _hits(step_files, tokens, prefix=False)
+            verdicts[key] = ("hit" if hit else "clean", step_files, hit)
+        kinds = {v[0] for v in verdicts.values()}
+        if not step_pairs or kinds in ({"clean"}, {"hit"}):
+            unit = {"kind": "run", "id": run_id, "key": f"run:{run_id}", "select": f"run:{run_id}",
+                    "journeys": journey_ids, "covers": all_tokens,
+                    "command": f"新开 run 重走 Journey {', '.join(journey_ids)} 受影响步骤并 evidence add（见 evidence add --help）"}
+            classify(unit, files, _hits(files or [], all_tokens, prefix=False), all_tokens or None)
+            continue
+        # 混合：按步骤分流。逐步无法推导的步骤交主控判，不拖累其它步骤。
+        carried_steps = 0
+        for key, (kind, step_files, hit) in verdicts.items():
+            step_id = key.split(":", 2)[2]
+            entry = steps_by_id.get(step_id, {}).get("operationEntry", "")
+            if kind == "undecided":
+                undecided.append({
+                    "kind": "step", "id": step_id, "key": key, "run": run_id, "operationEntry": entry,
+                    "reason": "无法判定改动文件" if step_files is None
+                    else "无法推导覆盖路径（在该步单元格写 covers: <路径> 可自动判定）",
+                    "changedFiles": step_files or [],
+                })
+                continue
+            unit = {"kind": "step", "id": step_id, "key": key, "select": f"key:{key}", "run": run_id,
+                    "covers": step_tokens[key], "command": f"重走 {step_id}（run {run_id} 的同一业务对象）并 evidence add（见 evidence add --help）"}
+            classify(unit, step_files, hit, step_tokens[key])
+            carried_steps += kind == "clean"
+        setup_key = f"run-setup:{run_id}"
+        if carried_steps and any(k == setup_key for k, _ in pairs):
+            classify({"kind": "run-setup", "id": run_id, "key": setup_key, "select": f"key:{setup_key}", "covers": [],
+                      "command": "随已沿用的步骤一并沿用"}, files, [], all_tokens or None)
 
     package_arg = shlex.quote(package_rel)
     carry_command = None
@@ -168,7 +212,7 @@ def evidence_impact(package: Path, to: str, judged_by: str | None = None) -> dic
         for unit in carry:
             parts.append(f"--select {shlex.quote(unit['select'])} --reason {shlex.quote(unit['reason'])}")
         carry_command = " ".join(parts)
-    return {"to": target, "rerun": rerun, "carry": carry, "carryCommand": carry_command, "current": current}
+    return {"to": target, "rerun": rerun, "carry": carry, "undecided": undecided, "carryCommand": carry_command, "current": current}
 
 
 def render_impact(result: dict[str, Any]) -> str:
@@ -177,6 +221,10 @@ def render_impact(result: dict[str, Any]) -> str:
     lines += [f"  - {u['key']}：{u['reason']}\n      重跑：{u['command']}" for u in result["rerun"]] or ["  无"]
     lines.append(f"\n可沿用 ({len(result['carry'])}):")
     lines += [f"  - {u['key']}：{u['reason']}" for u in result["carry"]] or ["  无"]
+    undecided = result.get("undecided") or []
+    if undecided:
+        lines.append(f"\n需主控逐步判 ({len(undecided)})：以下步骤推不出覆盖路径，请按改动文件逐步判断（可沿用的并入沿用命令，受影响的重走该步）")
+        lines += [f"  - {u['key']}（{u['operationEntry']}）：{u['reason']}" for u in undecided]
     if result["carryCommand"]:
         lines.append(f"\n沿用命令：\n  {result['carryCommand']}")
     return "\n".join(lines)

@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from impl_package_runtime import engine as e
+from impl_package_runtime import cmd_freeze, engine as e, qa_collect
 from impl_package_runtime.engine import StateError
 from situation import runtime_changed_files
 
@@ -71,8 +71,13 @@ def _parse_evidence_input(payload_text: str) -> tuple[list[tuple[str, Any]], boo
     raise StateError("evidence-add input must be an object or non-empty array")
 
 
-def evidence_add(package: Path, payload_text: str, dry_run: bool = False) -> dict[str, Any]:
+def evidence_add(
+    package: Path, payload_text: str, dry_run: bool = False, freeze_reason: str | None = None,
+) -> dict[str, Any]:
     rows, is_batch = _parse_evidence_input(payload_text)
+    drift = None if dry_run else cmd_freeze.require_freeze_reason(package, freeze_reason)
+    if not dry_run:
+        qa_collect.collect_missing_qa(package, [item for _, item in rows])
     items = [item for _, item in rows]
     state = e._load_json(package / e.STATE_PATH)
     summary = e._validate_state(package, state, repair_progress=not dry_run)
@@ -97,9 +102,10 @@ def evidence_add(package: Path, payload_text: str, dry_run: bool = False) -> dic
         e._validate_state(package, state, projections=False)
         e._write_json(package / e.STATE_PATH, state)
         e._refresh_projections(package, state)
+    extra = {"freezeDrift": {"head": drift["head"], "files": drift["files"], "reason": drift["reason"]}} if drift else {}
     if not is_batch:
-        return results[0]
-    return {"records": results, "added": added, "duplicates": len(items) - added}
+        return {**results[0], **extra}
+    return {"records": results, "added": added, "duplicates": len(items) - added, **extra}
 
 
 def _carry_forward_keys(state: dict[str, Any], selector: str) -> list[str]:
@@ -127,7 +133,7 @@ def _carry_forward_keys(state: dict[str, Any], selector: str) -> list[str]:
 
 def evidence_carry_forward(
     package: Path, key: str | None, to: str, reason: str | list[str] | None, judged_by: str,
-    selects: list[str] | None = None, dry_run: bool = False,
+    selects: list[str] | None = None, dry_run: bool = False, freeze_reason: str | None = None,
 ) -> dict[str, Any]:
     """Record the agent's judgment that supporting evidence still covers runtime changes up to `to`.
 
@@ -136,6 +142,7 @@ def evidence_carry_forward(
     """
     if key is not None and selects:
         raise StateError("evidence carry-forward takes either --key or --select, not both")
+    drift = None if dry_run else cmd_freeze.require_freeze_reason(package, freeze_reason)
     legacy = key is not None
     if legacy:
         selects = [f"key:{key}"]
@@ -195,6 +202,7 @@ def evidence_carry_forward(
         return runtime_files[revision]
 
     if dry_run:
+        freeze = cmd_freeze.freeze_drift(package)
         report = []
         for selector, group_reason, keys in groups:
             files: set[str] = set()
@@ -203,14 +211,16 @@ def evidence_carry_forward(
                     if record.get("conclusion") == "supporting" and record.get("invalidatedBy") is None:
                         files.update(changed_files(record["revision"]) or [])
             report.append({"select": selector, "reason": group_reason, "keys": keys, "runtimeChangedFiles": sorted(files)})
-        return {"dryRun": True, "to": target, "groups": report}
+        return {"dryRun": True, "to": target, "groups": report,
+                **({"freezeWarning": cmd_freeze.freeze_warning(freeze)} if freeze and freeze["files"] else {})}
     if changed:
         e._validate_state(package, state, projections=False)
         e._write_json(package / e.STATE_PATH, state)
         e._refresh_projections(package, state)
+    extra = {"freezeDrift": {"head": drift["head"], "files": drift["files"], "reason": drift["reason"]}} if drift else {}
     if legacy:
         carried = {"to": target, "reason": groups[0][1], "judgedBy": judged_by.strip()}
-        return {"evidenceKey": key, "carriedForward": carried, "idempotent": not changed}
+        return {"evidenceKey": key, "carriedForward": carried, "idempotent": not changed, **extra}
     summary_files = {path for revision in {r["revision"] for _, _, ks in groups for k in ks for r in state["evidenceIndex"][k]} for path in changed_files(revision) or []}
     return {
         "to": target,
@@ -219,4 +229,5 @@ def evidence_carry_forward(
         "carriedKeys": len(assigned),
         "runtimeChangedFiles": len(summary_files),
         "idempotent": not changed,
+        **extra,
     }
