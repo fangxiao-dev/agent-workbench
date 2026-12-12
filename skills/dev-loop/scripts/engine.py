@@ -6,7 +6,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import agents, batches, facts
+from . import agents, batches, closeout, facts
 from .facts import BAD_VERDICTS, read_facts, read_ticket_dependencies
 from .store import load_profile, save_profile
 
@@ -94,6 +94,20 @@ def _situation_queues(facts: dict, batch_view: dict) -> dict[str, list]:
     return queues
 
 
+def current_rounds(facts: dict, batch_rows: list[dict], package: str | Path | None) -> list[dict]:
+    """Ledger summaries that count for the current Attempt: batch-superseded ledgers and earlier Attempts removed."""
+    state = facts.get("state")
+    superseded_paths = {_batch_rounds_path(row, package) for row in batch_rows
+                        if row.get("status") == "superseded"}
+    superseded_paths.discard(None)
+    rounds = [row for row in facts.get("rounds", [])
+              if not isinstance(row, dict) or _rounds_path_key(row.get("path"), package) not in superseded_paths]
+    rounds.extend(row["rounds_summary"] for row in batch_rows
+                  if row.get("status") != "superseded" and isinstance(row.get("rounds_summary"), dict))
+    return [round_ for round_ in rounds if isinstance(round_, dict)
+            and _current_attempt_round(round_, state, package)]
+
+
 def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
                     package: str | Path | None = None) -> list[dict]:
     state = facts.get("state")
@@ -110,15 +124,7 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
                                and gate.get("error") is None)
     returns = facts.get("uncovered_returns", facts.get("pending_returns", []))
     batch_rows = batch_rows or []
-    superseded_paths = {_batch_rounds_path(row, package) for row in batch_rows
-                        if row.get("status") == "superseded"}
-    superseded_paths.discard(None)
-    rounds = [row for row in facts.get("rounds", [])
-              if not isinstance(row, dict) or _rounds_path_key(row.get("path"), package) not in superseded_paths]
-    rounds.extend(row["rounds_summary"] for row in batch_rows
-                  if row.get("status") != "superseded" and isinstance(row.get("rounds_summary"), dict))
-    rounds = [round_ for round_ in rounds if isinstance(round_, dict)
-              and _current_attempt_round(round_, state, package)]
+    rounds = current_rounds(facts, batch_rows, package)
     final_rounds = [round_ for round_ in rounds
                     if round_.get("terminal") or round_.get("phase") == "terminal-final"]
     final_paths = {_rounds_path_key(row.get("path"), package) for row in final_rounds}
@@ -568,6 +574,14 @@ def status_view(package: str | Path) -> dict:
                                      "先 amendment add 登记并告知 Owner，再派依赖它的实现。"})
     state = facts.get("state")
     ticket_rows = state.get("tickets", {}) if isinstance(state, dict) else {}
+    review_stage = next((stage for stage in stages if stage["id"] == "final-review"), None)
+    preflight = None
+    if review_stage and review_stage["status"] != "pending":
+        preflight = closeout.preflight_summary(package)
+        actions[:0] = closeout.final_pass_actions(current_rounds(facts, batch_view["items"], package))
+    freeze = closeout.freeze_alert(package) if state is not None else None
+    if freeze:
+        actions.insert(0, freeze)
     counts = {name: sum(1 for row in ticket_rows.values()
                         if isinstance(row, dict) and row.get("state") == name)
               for name in ("PENDING", "BLOCKED", "NEEDS-REVALIDATION", "SATISFIED", "RETIRED")}
@@ -596,7 +610,7 @@ def status_view(package: str | Path) -> dict:
             "in_flight_dispatches": in_flight, "in_flight_timeout_minutes": timeout_minutes,
             "routing": profile["routing"], "routing_hint": routing_hint,
             "projection_status": facts["projection_status"], "state_status": facts["state_status"],
-            "actions": actions, "warnings": warnings,
+            "preflight": preflight, "actions": actions, "warnings": warnings,
             "next_step": _next_step(facts, stages, batch_view, situation, actions)}
 
 

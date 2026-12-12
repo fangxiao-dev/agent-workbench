@@ -56,6 +56,8 @@ def status_text(snapshot: dict) -> str:
         f"- {stage['label']} ({stage['id']}): {stage['status']} — {stage['reason']}"
         for stage in snapshot["pipeline"]
     )
+    if snapshot.get("preflight"):
+        lines.append(snapshot["preflight"]["line"])
     counts = ", ".join(f"{name}={count}" for name, count in snapshot["tickets"]["counts"].items())
     lines.append(f"Tickets: {counts}")
     queues = snapshot.get("situation", {})

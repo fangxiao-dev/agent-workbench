@@ -240,10 +240,11 @@ def gate_preflight(
             impact = evidence_impact(package, resolved)
             fixes = {u["key"]: impact["carryCommand"] for u in impact["carry"]}
             fixes.update({u["key"]: u["command"] for u in impact["rerun"]})
+            fixes.update({u["key"]: "evidence impact 列出的待逐步判断步骤：按改动文件判定后再沿用或重走" for u in impact["undecided"]})
             for item in stale:
                 key = item["message"].split(" ", 2)[1]
                 unit = f"run:{key.split(':')[1]}" if key.startswith(("journey:", "run-setup:")) else key
-                item["fix"] = fixes.get(unit, item["fix"])
+                item["fix"] = fixes.get(key) or fixes.get(unit, item["fix"])
     except StateError as exc:
         items.append({"category": "state", "message": str(exc), "fix": ""})
     return _preflight_result(resolved, items)

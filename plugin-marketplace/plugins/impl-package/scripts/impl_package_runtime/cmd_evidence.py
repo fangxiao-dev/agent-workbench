@@ -211,49 +211,23 @@ def _validate_journey_step_order(state: dict[str, Any], spec: dict[str, Any], re
             )
 
 
-def command_evidence_add(package: Path, payload_text: str, dry_run: bool = False) -> dict[str, Any]:
+def command_evidence_add(
+    package: Path, payload_text: str, dry_run: bool = False, freeze_reason: str | None = None,
+) -> dict[str, Any]:
     from impl_package_runtime import evidence_batch
 
-    return evidence_batch.evidence_add(package, payload_text, dry_run)
+    return evidence_batch.evidence_add(package, payload_text, dry_run, freeze_reason)
 
 
 def command_evidence_collect_qa(package: Path, run_id: str) -> dict[str, Any]:
     """Move this worktree's output/qa/<runId>/ to the main worktree, where `evidence add` resolves output/qa/ paths."""
-    if not isinstance(run_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", run_id):
-        raise StateError(f"--run must be a plain runId, got {run_id!r}")
+    from impl_package_runtime import qa_collect
+
     worktree = _repo_root(package)
-    main = Path(_run_git(package, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve().parent
+    main = qa_collect.main_worktree(package)
     if worktree == main:
         raise StateError("already in the main worktree; output/qa/ needs no collecting")
-    source = worktree / "output" / "qa" / run_id
-    if not source.is_dir():
-        raise StateError(f"nothing to collect: {source} does not exist")
-    target = main / "output" / "qa" / run_id
-    entries = [Path(root) / name for root, dirs, names in os.walk(source) for name in (*dirs, *names)]
-    # symlinks/junctions would be skipped by the walk but deleted with the source dir
-    links = [str(p.relative_to(source)) for p in entries if p.resolve() != p.parent.resolve() / p.name]
-    if links:
-        raise StateError(f"output/qa/{run_id} contains links, replace them with real files first: {', '.join(links)}")
-    files = sorted(p for p in entries if p.is_file())
-    digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()  # noqa: E731
-    conflicts = [str(path.relative_to(source)) for path in files
-                 if (target / path.relative_to(source)).exists()
-                 and digest(target / path.relative_to(source)) != digest(path)]
-    if conflicts:  # check everything before moving anything
-        raise StateError(f"main worktree already has different files under output/qa/{run_id}: {', '.join(conflicts)}")
-    for path in files:
-        destination = target / path.relative_to(source)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if not destination.exists():  # an identical file from an earlier interrupted run is kept
-            partial = destination.with_name(destination.name + ".part")  # rename last, so a failed copy never leaves a half file
-            shutil.copy2(path, partial)
-            if digest(partial) != digest(path):
-                partial.unlink()
-                raise StateError(f"copy verification failed for {destination}")
-            os.replace(partial, destination)
-        path.unlink()
-    shutil.rmtree(source)
-    return {"runId": run_id, "moved": [str(path.relative_to(source)) for path in files], "target": target.as_posix()}
+    return qa_collect.collect_run(worktree, main, run_id)
 
 
 def command_evidence_invalidate(package: Path, key: str, invalidated_by: str) -> dict[str, Any]:
@@ -284,12 +258,12 @@ def command_evidence_invalidate(package: Path, key: str, invalidated_by: str) ->
 
 def command_evidence_carry_forward(
     package: Path, key: str | None, to: str, reason: str | list[str] | None, judged_by: str,
-    selects: list[str] | None = None, dry_run: bool = False,
+    selects: list[str] | None = None, dry_run: bool = False, freeze_reason: str | None = None,
 ) -> dict[str, Any]:
     """Record the agent's judgment that supporting evidence still covers runtime changes up to `to` (batched in evidence_batch)."""
     from impl_package_runtime import evidence_batch
 
-    return evidence_batch.evidence_carry_forward(package, key, to, reason, judged_by, selects, dry_run)
+    return evidence_batch.evidence_carry_forward(package, key, to, reason, judged_by, selects, dry_run, freeze_reason)
 
 
 def command_set_state(
