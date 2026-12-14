@@ -7,7 +7,7 @@
 | 组 | 解决什么 | 入口 |
 |----|----------|------|
 | **开发主链** | 设计骨架 + 执行骨架，串起 impl-package 的 skill | [kickoff](skills/kickoff/SKILL.md) · [dev-loop](skills/dev-loop/SKILL.md) · [impl-package](plugin-marketplace/plugins/impl-package/skills/impl-package/SKILL.md) |
-| **Session 看板** | 同时看多个本机会话，知道谁在跑、谁卡住 | [session-board](skills/session-board/SKILL.md) |
+| **Session 看板** | 同时看多个本机会话，知道谁在跑、谁卡住 | [运行说明](docs/workbench-design/session-sidecar-board-usage.md) |
 | **独立能力 Skills** | 单点问题：调研、设计、审查、验证、专项域 | [能力介绍](docs/capabilities.md) |
 
 安装不是重点：把仓库路径交给 agent，让它按 [安装规范](docs/workbench-design/04-install-spec.md) 执行即可。
@@ -40,11 +40,7 @@ dev-loop 对普通任务还提供一条轻量闭环：写方案 → 审 → 实�
 
 Session 看板把本机的 Claude / Desktop 会话收进一个四栏看板（进行中 / 最近 / 已完成 / 暂不关注），支持标签、分组、AI 摘要和 token 用量，方便快速判断哪些会话还在跑、哪些需要处理。数据只留在本机。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File skills\session-board\scripts\board.ps1 -Action start
-```
-
-启动、重启、远程访问和摘要配置见 [session-board](skills/session-board/SKILL.md) 与 [运行说明](docs/workbench-design/session-sidecar-board-usage.md)。
+启动、重启、远程访问和摘要配置见 [运行说明](docs/workbench-design/session-sidecar-board-usage.md)。
 
 ## 独立能力 Skills
 
