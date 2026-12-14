@@ -14,7 +14,6 @@ EXPECTED_SKILLS = {
     "backfill-stable-docs",
     "dev-with-track",
     "impl-planning",
-    "grill-me-smartly",
     "plan-review",
     "do-review",
     "review-code",
@@ -162,24 +161,14 @@ def test_plugin_exposes_the_slimmed_flat_skill_set() -> None:
 
 def test_grilling_is_the_standalone_question_protocol() -> None:
     grilling = (ROOT / "skills" / "grilling" / "SKILL.md").read_text(encoding="utf-8")
-    smart = (PLUGIN / "skills" / "grill-me-smartly" / "SKILL.md").read_text(encoding="utf-8")
     spec_gate = (PLUGIN / "skills" / "req-align" / "references" / "spec-gate.md").read_text(
         encoding="utf-8"
     )
-    evals = load_json(PLUGIN / "skills" / "grill-me-smartly" / "evals" / "evals.json")
 
     assert "name: grilling" in grilling
     assert "grill-me-smartly" not in grilling
-    assert "`/grilling`" in smart
-    assert "needs_user" in smart
-    assert "ledger.json" not in smart
-    assert not (PLUGIN / "skills" / "grill-me-smartly" / "scripts").exists()
-    assert "简化降级" in smart
-    assert "/impl-package:grill-me-smartly" in spec_gate
+    assert "$grilling" in spec_gate
     assert "/impl-package:grilling" not in spec_gate
-    assert evals["skill_name"] == "grill-me-smartly"
-    assert {case["id"] for case in evals["evals"]} == {1, 2, 3, 4}
-
 
 
 def test_legacy_migration_artifacts_are_removed() -> None:

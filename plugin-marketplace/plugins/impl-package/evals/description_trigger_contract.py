@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 IMPL_ROOT = Path(__file__).resolve().parents[1]
-VENDORED_ENGLISH_ALLOWLIST = {Path("reviews/code-review/SKILL.md")}
+VENDORED_ENGLISH_ALLOWLIST: set[Path] = set()
 
 
 def is_eval_workspace(path: Path) -> bool:

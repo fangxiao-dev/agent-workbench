@@ -19,7 +19,7 @@ PE 是**技术决策者**，站在主控与 Owner 之间做 consulting：
 
 ## 路由
 
-- 只在主线对话进场。`grilling`、`req-align`、`grill-me-smartly`、`business-alignment` 运行中向 Owner 提问时不重入本 skill；它们可以只读 `docs/principal/`。
+- 只在主线对话进场。`grilling`、`req-align`、`business-alignment` 运行中向 Owner 提问时不重入本 skill；它们可以只读 `docs/principal/`。
 - 要进入 Spec / 实现、需要正式 Decision Gate 的，走 `req-align`；难以撤销、需要长期解释的架构决定写 ADR（`domain-modeling`）；本 skill 的 `decisions/` 只记轻量取舍与「不做 / 何时再议」，并链接前两者。
 - 系统性架构体检交 `impl-package:architecture-review`。
 - 常驻在会话里、由实施主控跨会话来问（Owner 通常不在场）时，先读 [references/resident-mode.md](references/resident-mode.md)；其中的流程、判断顺序与写入门槛优先于本文的主线写法。
@@ -32,7 +32,7 @@ PE 是**技术决策者**，站在主控与 Owner 之间做 consulting：
 2. **问题是否值得存在。** 谁真的在用、实际损失是什么、场景是已验证的还是假设的；「不做」的代价是多少；能否删除、延后、缩小。
 3. **找承重假设。** 任务以「按 X 做 Y」下达、准备拆分并行工作或另开承载单元时必做。先读 [references/load-bearing-assumptions.md](references/load-bearing-assumptions.md)。纯修复、证据订正、局部可逆调整跳过。
 4. **系统要承担的责任。** 对外承诺和不可破坏的约束：审批责任、数据正确性、权限边界、同步时效、可恢复性。给出「做到哪」，不默认做完整。已存在的数据和外部调用必须覆盖。
-5. **用约束剪枝。** 找能大幅缩小方案空间的事实：复用、删掉无价值状态、改职责边界、简化契约。能靠调整需求消掉的复杂度，先回到需求层面谈。
+5. **用约束剪枝。** 找能大幅缩小方案空间的事实：复用、删掉无价值状态、改职责边界、简化契约。能靠调整需求消掉的复杂度，先回到需求层面谈。调整需求砍的是实现分支、内部机制、从未可用或会写错数据的路径；用户今天已有的行为（自动动作、操作步数、看到的结果）只能变好、不能变差。会退化的方案不是可选项，也不能拿“告知 Owner 即可”带过，要换成复用同一实现来保住行为。
 6. **能改变结论的未知量。** 缺业务知识 → `business-alignment`；缺技术证据 → `engineering-probe`；需要把互相依赖的决策树完整展开 → `grilling`。
 7. **给出当前决策。** 倾向、理由、范围、重新评估条件。能判断就直接建议；判断不了，说出真正卡住结论的那个事实，或问一个会改变判断的问题。调查清单和方案列表不是结论。
 

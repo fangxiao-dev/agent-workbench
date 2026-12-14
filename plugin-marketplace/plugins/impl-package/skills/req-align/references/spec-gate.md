@@ -48,6 +48,6 @@ Gate 的固定动作：
 
 ## Risk-driven Grill
 
-只有用户明确要求，或存在 unresolved material ambiguity、cross-module/external interface、migration/compatibility、security/data authority、destructive external mutation、evidence-integrity false-PASS risk 等高风险信号时，运行 `/impl-package:grill-me-smartly`。它不能静默应用 clarification。
+只有用户明确要求，或存在 unresolved material ambiguity、cross-module/external interface、migration/compatibility、security/data authority、destructive external mutation、evidence-integrity false-PASS risk 等高风险信号时，运行 `$grilling`。它不能静默应用 clarification。
 
-Grill 过程材料位于 OS temp，不进入 package。向用户汇总 Grill Review 中的已解决决策与 `needs_user` 项；initial bundle 的 owner decision 是规划入口的必要输入。initial bundle 完成 owner approval；Spec PASSED 后的同一 package clarification 可直接更新 current Spec。需要追加审问时仍进入 `/impl-package:grill-me-smartly`。
+Grill 过程材料位于 OS temp，不进入 package。向用户汇总 Grill Review 中的已解决决策与 `needs_user` 项；initial bundle 的 owner decision 是规划入口的必要输入。initial bundle 完成 owner approval；Spec PASSED 后的同一 package clarification 可直接更新 current Spec。需要追加审问时仍进入 `$grilling`。

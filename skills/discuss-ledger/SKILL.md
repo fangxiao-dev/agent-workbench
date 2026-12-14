@@ -1,7 +1,7 @@
 ---
 name: discuss-ledger
-description: Use when multiple parties need either independent Blind Opening ideas, live discuss-ledger convergence, or independent ideas followed by a converging discussion. Triggers on blind opening, 独立发散, brainstorm 多方方案, discuss, 组织审核, 多轮 loop review, 继续收敛, or discuss <target>.
-user-invocable: true
+description: Use when multiple parties need either independent Blind Opening ideas, live discuss-ledger convergence, or independent ideas followed by a converging discussion. Triggers on blind opening, 独立发散, brainstorm 多方方案, discuss, 组织审核, 多轮 loop review, 继续收敛, or discuss `target`.
+disable-model-invocation: true
 ---
 
 # Discuss Ledger Router
