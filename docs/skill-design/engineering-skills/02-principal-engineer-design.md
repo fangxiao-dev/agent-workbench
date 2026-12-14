@@ -26,7 +26,7 @@ Skill 不会自己醒来，常驻由两部分组成：
 
 ## 路由与优先级
 
-- 进场规则只对主线对话生效。`grilling`、`req-align`、`grill-me-smartly`、Business Alignment 正在运行时，它们向 Owner 提问不再重入 PE；它们可以只读 `docs/principal/` 取既有判断。
+- 进场规则只对主线对话生效。`grilling`、`req-align`、Business Alignment 正在运行时，它们向 Owner 提问不再重入 PE；它们可以只读 `docs/principal/` 取既有判断。
 - 分界：要进入 Spec / 实现、需要正式 Decision Gate 的，走 `req-align` 的 Decision；难以撤销、需要长期解释的架构决定写 ADR（`domain-modeling`）；PE 的 `decisions/` 只记录轻量取舍与「不做 / 何时再议」，并链接前两者，不重复记录。
 - `docs/principal/` 是 Owner 批准的项目级落点，不是 req-align 意义上的第二 authority：它不定义行为契约，只保存判断依据和指针。
 - 架构的系统性体检归 `architecture-review`；PE 负责具体取舍点上的判断。
