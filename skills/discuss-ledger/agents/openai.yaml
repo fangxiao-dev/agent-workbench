@@ -1,0 +1,5 @@
+interface:
+  display_name: "Discuss Ledger"
+  short_description: "Run multi-party discussion and convergence"
+policy:
+  allow_implicit_invocation: false

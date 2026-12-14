@@ -1,0 +1,5 @@
+interface:
+  display_name: "UI UX Pro Max"
+  short_description: "UI/UX design intelligence for web and mobile"
+policy:
+  allow_implicit_invocation: false
