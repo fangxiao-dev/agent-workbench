@@ -20,7 +20,7 @@ kickoff 的终点是批准的 Plan 与 Ticket；dev-loop 从 `package init` 接�
 
 | 阶段 | skill（入口） | 承担 | 按需工具 |
 | --- | --- | --- | --- |
-| 需求对齐 | `/impl-package:req-align`（`impl-req-align`） | Decision / Spec | `/impl-package:grill-me-smartly`（`impl-grill-me-smartly`）、`/impl-package:architecture-review`（设计审查） |
+| 需求对齐 | `/impl-package:req-align`（`impl-req-align`） | Decision / Spec | `$grilling`、`/impl-package:architecture-review`（设计审查） |
 | 设计与计划 | `/impl-package:impl-planning`（`impl-impl-planning`）、`/impl-package:plan-review`（`impl-plan-review`） | Plan、Ticket、DAG 及其审查 | — |
 | 实施 | `/impl-package:dev-with-track`（`impl-dev-with-track`） | Ticket 状态、证据、satisfy、Gate | `$dispatcher`（`impl-dispatcher`） |
 | 审阅 | `/impl-package:do-review`（`impl-do-review`） | 正式审阅状态机 | `/impl-package:review-code`（`impl-review-code`）、`/impl-package:review-code-by-spec`（`impl-review-code-by-spec`）、`/impl-package:safety-review`（`impl-safety-review`）、`/impl-package:architecture-review`（`impl-architecture-review`，终审可选 Track B） |

@@ -205,12 +205,12 @@ Hygiene 不是第四个 Project view：GitHub filter 无法可靠表达组合基
 
 实现时保留 `name: triage`，并更新所有仍指向旧 `skills/triage/` 路径的消费者；新 skill 把说明、状态模型和副作用边界替换为本设计的 router。它只继承现有 skill 的“收集上下文 → 给出建议 → 获得确认 → 执行”交互骨架，不继承 `needs-triage`、PR 入站、自动评论、Agent Brief 或 `.out-of-scope` 职责。
 
-这是一次有意的内部破坏性语义变更，因此实现必须同步更新 `setup-matt-pocock-skills`、其 label seed/reference，以及任何仍声明 Matt 默认 triage 词汇的相邻 skill。`AGENT-BRIEF.md` 和 `OUT-OF-SCOPE.md` 不再是 `triage` 的运行时依赖；实施时应删除或明确归档它们，不能保留为看似仍有效的隐含流程。
+这是一次有意的内部破坏性语义变更，因此实现必须同步更新任何仍声明 Matt 默认 triage 词汇的相邻 skill（`setup-matt-pocock-skills` 已于 2026-12-14 从仓库删除，不再需要同步）。`AGENT-BRIEF.md` 和 `OUT-OF-SCOPE.md` 不再是 `triage` 的运行时依赖；实施时应删除或明确归档它们，不能保留为看似仍有效的隐含流程。
 
 ## Non-Goals
 
 - 本设计不立即创建或迁移 GitHub labels、Issue forms 或开放 Issue；GitHub Project views 不是 V1 的实现目标。
-- 本设计阶段不立即修改旧 `skills/triage/`、`setup-matt-pocock-skills`、`to-spec` 或 KaiSpan 的现有 issue-tracker 文档；它们只在 Unified Rollout 中同步变更。
+- 本设计阶段不立即修改旧 `skills/triage/`、`to-spec` 或 KaiSpan 的现有 issue-tracker 文档；它们只在 Unified Rollout 中同步变更。
 - 不实现自动标签修复、自动评论、自动分配 assignee、自动创建分支或自动关闭 Issue。
 - 不把 issue-triage 变成代码诊断、设计评审、agent brief 写作、PR review 或发布工具。
 
@@ -223,7 +223,7 @@ Hygiene 不是第四个 Project view：GitHub filter 无法可靠表达组合基
 | Slice | 必须同步的结果 |
 | --- | --- |
 | Skill runtime | `$triage` 变为 read-only proposal first 的 issue router，并在确认后才 publish；`$issue-reporter` 提供只读 portfolio、focused report 和 contract audit。 |
-| Skill ecosystem | `setup-matt-pocock-skills`、seed/reference 和相邻消费者不再假设 `needs-triage`、外部 PR 入站或自动 Agent Brief。 |
+| Skill ecosystem | 相邻消费者不再假设 `needs-triage`、外部 PR 入站或自动 Agent Brief（`setup-matt-pocock-skills` 已于 2026-12-14 删除，不在同步范围）。 |
 | KaiSpan tracker contract | `docs/agents/issue-tracker.md` 与 `docs/agents/triage-labels.md` 采用本设计的 label、父子关系和 PR 边界。 |
 | GitHub materialization | GitHub labels 与本设计一致；不创建或配置 GitHub Project。 |
 | Open-issue migration | reporter 先对全部开放 Issue 做 dry-run，router 再给出统一批量修正提案；确认后一次性规范化。无法从事实判断的事项使用 `needs-info`，不猜测关闭、assignee、分支、PR 或文档链接。 |
@@ -246,7 +246,7 @@ Hygiene 不是第四个 Project view：GitHub filter 无法可靠表达组合基
 
 1. 审计 `$triage` 的所有消费者和 Matt triage vocabulary 的引用，锁定需要同步替换的文件清单；不在此阶段修改 GitHub。
 2. 在同一 Working Branch 内建立共享 `skills/issue-workflow/` bundle，在其中实现 `$triage` 的 read-only router 和 proposal 输出，再增加以确认后的 proposal 为唯一输入的 publish writer；同步移除旧 `skills/triage/` 并归档不再适用的 Agent Brief 与 `.out-of-scope` 依赖。
-3. 同步更新 `setup-matt-pocock-skills`、其 label seed/reference、`write-issue` 和仍假设 `needs-triage` 或 PR 入站的相邻 skill；补齐六个 fixture：普通 leaf、parent 直接关联 PR、parent + sub-issue、investigation、`blocked` 依赖和历史不规范 Issue 的迁移。每个 fixture 都验证确认前零写入、确认后正确组合/关系、readiness handoff，以及 reporter 的分类与 PR 证据一致。
+3. 同步更新 `write-issue` 和仍假设 `needs-triage` 或 PR 入站的相邻 skill（`setup-matt-pocock-skills` 已于 2026-12-14 删除，不在同步范围）；补齐六个 fixture：普通 leaf、parent 直接关联 PR、parent + sub-issue、investigation、`blocked` 依赖和历史不规范 Issue 的迁移。每个 fixture 都验证确认前零写入、确认后正确组合/关系、readiness handoff，以及 reporter 的分类与 PR 证据一致。
 4. 经 owner 明确批准后，在 GitHub 创建/重命名目标 labels，并更新 KaiSpan 的 `docs/agents/issue-tracker.md` 与 `docs/agents/triage-labels.md`；不创建或配置 Project。
 5. reporter 对全部开放 Issue 做 dry-run，再由 router 提出统一批量迁移；用户一次确认后写入。已关闭历史 Issue 保留原 label 作为历史证据。
 6. 在所有 slices 一致后，以真实 Issue dry-run 验证 `$issue-reporter` 的全量 combination contract audit 与 PR Hygiene；两者均无遗漏后才宣布新体系启用。

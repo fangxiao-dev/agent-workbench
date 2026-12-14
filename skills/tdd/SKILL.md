@@ -46,4 +46,4 @@ See also [rubric.md](rubric.md).
 - **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.
 - **One slice at a time.** One seam, one test, one minimal implementation per cycle.
 - **Reuse the approved contract.** Do not invent a second approval round between "contract exists" and "first red test". Confirm seams only when they are missing, ambiguous, or about to change (see **Approved contract reuse** above).
-- **Refactoring is not part of the loop.** It belongs to the review stage (see the `code-review` skill), not the red → green implementation cycle.
+- **Refactoring is not part of the loop.** It belongs to the review stage (see `/impl-package:review-code`), not the red → green implementation cycle.
