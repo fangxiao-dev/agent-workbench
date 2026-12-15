@@ -11,8 +11,11 @@ from review_ledger import (
     resolve_review_home_ref,
     review_home,
     review_home_ref,
+    resolve_commit,
+    resolve_repo_root,
     validate_ledger_path,
 )
+from plan_guard import baseline, check_code_commit, check_plan_commit, plan_passed
 from review_next import command, payload
 from review_rules import CODE_ROUND_CAP, GROUP_CHAIN_WARN, PLAN_WARN_ROUND, REOPEN_ROOT_CUT
 from review_state import (
@@ -261,7 +264,7 @@ def record(args) -> int:
              "verdict": header["verdict"],
              "pending": [name for name, value in round_["tracks"].items() if value["verdict"] is None]}
     if not extra["pending"]:
-        extra["closed"] = close_round(ledger, state, round_)
+        extra["closed"] = close_round(ledger, state, round_, args.package)
     return emit(payload(ledger, **extra))
 
 
@@ -275,21 +278,30 @@ def artifact_reference_for(ledger: Path, path: Path) -> str:
     return str(resolved)
 
 
-def verify_plan_gaps(state: dict, round_: dict) -> list[str]:
+def verify_plan_gaps(package: Path | None, state: dict, round_: dict) -> list[str]:
     verified: list[str] = []
     for finding in state["findings"]:
         if (finding["group"] == round_["group"] and finding["source"] == "plan-gap"
                 and finding["status"] == "fixed"
                 and finding.get("fixedSeq", 0) < round_.get("openSeq", 0)):
-            finding["status"] = "verified"
+            if isinstance(finding.get("rootCut"), dict) and finding["rootCut"].get("decision") == "shrink":
+                if package is None or not plan_passed(package, finding, [round_]):
+                    continue
+                finding["rootCut"].update(planCommit=finding.pop("fixCommit"), fixedSeq=finding.pop("fixedSeq"),
+                                          planRound=round_["openSeq"],
+                                          acceptedHead=resolve_commit(resolve_repo_root(package), "HEAD"))
+                finding["source"], finding["status"] = "impl-drift", "open"
+            else:
+                finding["status"] = "verified"
             verified.append(finding["id"])
     return verified
 
 
-def close_round(ledger: Path, state: dict, round_: dict) -> dict:
+def close_round(ledger: Path, state: dict, round_: dict, package: Path | None = None) -> dict:
     round_["closed"] = True
     round_["closeSeq"] = next_seq(ledger)
-    verified = verify_plan_gaps(state, round_) if round_["phase"] == "plan" and overall(round_["tracks"]) == "PASS" else []
+    verified = (verify_plan_gaps(package or ledger_package(ledger), state, round_)
+                if round_["phase"] == "plan" and overall(round_["tracks"]) == "PASS" else [])
     save(state_path(ledger), state)
     result = summary(state, round_, ledger)
     if verified:
@@ -324,7 +336,7 @@ def close(args) -> int:
     missing = [label for label, track in round_["tracks"].items() if track["verdict"] is None]
     if missing:
         raise ValueError(f"round {round_['round']} cannot close; missing tracks: {', '.join(missing)}")
-    return emit(payload(ledger, **close_round(ledger, state, round_)))
+    return emit(payload(ledger, **close_round(ledger, state, round_, args.package)))
 
 
 def find_finding(ledger: Path, group: str, finding_id: str) -> tuple[Path, dict, dict]:
@@ -379,6 +391,8 @@ def triage(args) -> int:
     group = require_latest_group(ledger, args.group)
     require_own_group(ledger, group, "操作")
     action = args.action
+    if action != "reopen" and (args.root_cut or args.root_cut_reason is not None):
+        raise ValueError("--root-cut and --root-cut-reason belong to triage reopen")
     if action == "done":
         if not (args.reason and args.reason.strip()):
             raise ValueError("triage done needs --reason")
@@ -440,12 +454,30 @@ def triage(args) -> int:
     if not args.id:
         raise ValueError(f"{action} needs --id")
     path, state, finding = find_finding(ledger, group, args.id)
+    package = args.package or ledger_package(ledger)
+    cut = finding.get("rootCut")
+    shrink = isinstance(cut, dict) and cut.get("decision") == "shrink"
+    pending_shrink = shrink and finding["source"] == "plan-gap"
+    if isinstance(cut, str) and action != "reopen":
+        raise ValueError("legacy root-cut must be re-declared with triage reopen --root-cut shrink or keep")
     if action == "fixed":
-        if finding["status"] != "open":
+        if finding["status"] != "open" and not (pending_shrink and finding["status"] == "fixed"):
             raise ValueError(f"{finding['id']} is {finding['status']}; only an open finding can be marked fixed")
         if not (args.commit and args.commit.strip()):
             raise ValueError("fixed needs --commit")
-        finding["fixCommit"] = args.commit.strip()
+        commit = args.commit.strip()
+        if shrink:
+            if package is None:
+                raise ValueError("root-cut requires an active package")
+            if pending_shrink:
+                if args.self_verified:
+                    raise ValueError("root-cut plan must pass a plan round")
+                commit = check_plan_commit(package, finding, commit)
+            elif not plan_passed(package, finding, state["rounds"]):
+                raise ValueError("the root-cut plan revision no longer matches; reopen with --root-cut shrink")
+            else:
+                commit = check_code_commit(package, finding, commit)
+        finding["fixCommit"] = commit
         if args.self_verified:
             if finding["class"] != "control":
                 raise ValueError("--self-verified is only for control-type findings; design-type fixes are verified by the group")
@@ -454,6 +486,10 @@ def triage(args) -> int:
             finding["status"] = "fixed"
         finding["fixedSeq"] = next_seq(ledger)
     elif action == "verify":
+        if pending_shrink:
+            raise ValueError("root-cut plan must pass a plan round")
+        if shrink and (package is None or not plan_passed(package, finding, state["rounds"])):
+            raise ValueError("the root-cut plan revision no longer matches; reopen with --root-cut shrink")
         if finding["status"] != "fixed":
             raise ValueError(f"{finding['id']} is {finding['status']}; verify only a fixed finding")
         round_ = triage_round(ledger, group, action, args.round, finding)
@@ -461,21 +497,44 @@ def triage(args) -> int:
             raise ValueError(f"round {round_['round']} closed before {finding['id']} was fixed; verify in a later round")
         finding["status"] = "verified"
     elif action == "reopen":
-        if finding["status"] not in ("fixed", "verified"):
+        legacy_cut = isinstance(cut, str) and finding["status"] in ("open", "downgraded")
+        rearm = shrink and not pending_shrink and args.root_cut == "shrink"
+        if finding["status"] not in ("fixed", "verified") and not (legacy_cut or rearm):
             raise ValueError(f"{finding['id']} is {finding['status']}; only a fixed finding can be reopened")
-        reopens = finding["reopens"] + 1
-        if reopens >= REOPEN_ROOT_CUT and not (args.root_cut and args.root_cut.strip()):
+        if pending_shrink:
+            raise ValueError("root-cut plan must pass a plan round; use triage fixed to pin a revised plan commit")
+        reopens = finding["reopens"] + (0 if legacy_cut else 1)
+        reason = (args.root_cut_reason or "").strip()
+        if reopens >= REOPEN_ROOT_CUT and not args.root_cut:
             raise ValueError(
-                f"{finding['id']} would be reopened {reopens} times; state first whether the requirement can be cut at its root (--root-cut '<one sentence>')"
+                f"{finding['id']} requires --root-cut shrink or --root-cut keep --root-cut-reason '<contract basis>'"
             )
+        if args.root_cut == "keep":
+            if not reason:
+                raise ValueError("--root-cut keep requires a non-empty --root-cut-reason (contract basis)")
+            if shrink and (package is None or not plan_passed(package, finding, state["rounds"])):
+                raise ValueError("the previous root-cut plan revision no longer matches; reopen with --root-cut shrink")
+            finding["rootCut"] = {"decision": "keep", "reason": reason}
+        elif args.root_cut == "shrink":
+            if package is None:
+                raise ValueError("--root-cut shrink requires an active package")
+            previous_plan = cut.get("planCommit") if rearm else None
+            finding["rootCut"] = {"decision": "shrink", "reason": reason, **baseline(package)}
+            if previous_plan:
+                finding["rootCut"]["baseline"] = previous_plan
+            finding["source"], finding["class"] = "plan-gap", "design"
+            for field in ("fixCommit", "fixedSeq", "selfVerified"):
+                finding.pop(field, None)
+        elif args.root_cut_reason is not None:
+            raise ValueError("--root-cut-reason requires --root-cut shrink or keep")
         finding["reopens"], finding["status"] = reopens, "open"
-        if args.root_cut and args.root_cut.strip():
-            finding["rootCut"] = args.root_cut.strip()
     elif action == "reclassify":
         changes = {k: v for k, v in (("source", args.source), ("class", args.klass),
                                      ("severity", args.severity), ("track", args.track)) if v}
         if args.ticket is not None:
             changes["tickets"] = args.ticket
+        if shrink and ({"source", "class", "tickets"} & changes.keys()):
+            raise ValueError("cannot change the source, class or ticket scope of a declared root-cut finding")
         if not changes:
             raise ValueError("reclassify needs at least one of --source, --class, --severity, --track, --ticket")
         if finding["status"] == "verified" and finding.get("selfVerified") and changes.get("class") == "design":
@@ -483,6 +542,8 @@ def triage(args) -> int:
         finding.setdefault("reclassified", []).append({k: finding.get(k) for k in changes})
         finding.update(changes)
     elif action == "downgrade":
+        if pending_shrink:
+            raise ValueError("root-cut plan must pass a plan round before downgrade")
         if finding["status"] == "downgraded":
             raise ValueError(f"{finding['id']} is already downgraded")
         if not (args.reason and args.reason.strip()):

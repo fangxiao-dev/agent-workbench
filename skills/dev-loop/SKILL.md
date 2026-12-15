@@ -186,7 +186,7 @@ flowchart TD
 
 - **方案或合同改动**：先 `impl_package_state.py package amendment add` 登记，方案审阅通过后再派依赖它的实现。`status` 检测到合同文件已改未登记时会把它列为第一条 `【重要】` 动作。
 - **审阅意见**：先 `review_rounds.py triage add` 逐条登记接受或拒绝（写清业务后果和有无人工兜底），再派修复。
-- **派活**：每次派发前先读 `status` 的下一步；偏离时在对应命令上带 `--reason`，或用 `escape` 记录。
+- **派活**：每次派发前先读 `status` 的下一步；偏离时在对应命令上带 `--reason`，或用 `escape` 记录。已绑定实施包的 Claude 原生 Agent 按 `dev-with-track` 的 Runtime Protocol 预登记；`escape` 记录取舍，不替代派发准入。
 
 ### 调度与验证节奏
 

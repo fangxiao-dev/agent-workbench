@@ -11,7 +11,7 @@
 - `.codex-plugin/plugin.json`：skills + hooks（`./hooks/codex-hooks.json`，apply_patch 守卫与 SessionStart capsule）
 - `.claude-plugin/plugin.json`：skills + agents（4 个 review-track review agents）
 
-Claude manifest 声明 `./hooks/claude-hooks.json`（Edit/Write/MultiEdit 守卫与 SessionStart capsule，`activate` 经 `CLAUDE_CODE_SESSION_ID` 按 session 绑定）。配置文件使用独立文件名而非自动发现的 `hooks/hooks.json`。
+Claude manifest 声明 `./hooks/claude-hooks.json`（Edit/Write/MultiEdit 状态守卫、已绑定实施包的 Agent/Task 派发预登记，以及 SessionStart capsule；`activate` 经 `CLAUDE_CODE_SESSION_ID` 按 session 绑定）。配置文件使用独立文件名而非自动发现的 `hooks/hooks.json`。
 
 ```powershell
 codex plugin marketplace add D:\path\to\agent-workbench\plugin-marketplace

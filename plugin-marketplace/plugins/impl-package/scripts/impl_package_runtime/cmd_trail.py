@@ -259,7 +259,7 @@ def _merge_trail_named_fields(event: dict[str, Any], named_fields: dict[str, Any
     return event
 
 
-def _validate_trail_event(event: dict[str, Any]) -> dict[str, Any]:
+def _validate_trail_event(event: dict[str, Any], *, dispatch_preflight: bool = False) -> dict[str, Any]:
     supplied_common = sorted(TRAIL_COMMON_FIELDS & event.keys())
     if supplied_common:
         fields = ", ".join(supplied_common)
@@ -294,9 +294,13 @@ def _validate_trail_event(event: dict[str, Any]) -> dict[str, Any]:
         _validate_resource_keys(event.get("resource_keys"), "dispatch resource_keys")
         if "lease_id" in event:
             _trail_text_field(event, "lease_id", kind)
-        validate_dispatch_receipt(event.get("receipt"))
-        if event.get("outcome") != "RUNNING" or event.get("returned") is not False:
-            raise StateError("trail dispatch requires outcome=RUNNING and returned=false")
+        if dispatch_preflight:
+            if {"receipt", "outcome", "returned"} & event.keys():
+                raise StateError("dispatch intent has no receipt, outcome or returned fields before the host accepts it")
+        else:
+            validate_dispatch_receipt(event.get("receipt"))
+            if event.get("outcome") != "RUNNING" or event.get("returned") is not False:
+                raise StateError("trail dispatch requires outcome=RUNNING and returned=false")
         _validate_review_dispatch_fields(event)
     else:
         _trail_text_field(event, "outcome", kind)
@@ -358,6 +362,19 @@ def _validate_actual_dispatch(
     if blockers:
         raise StateError("trail dispatch is withheld: " + "; ".join(blocker["reason"] for blocker in blockers))
 
+    if event.get("mode") in ("fix", "implement"):
+        import sys
+
+        review_scripts = str(Path(__file__).resolve().parents[2] / "skills" / "do-review" / "scripts")
+        if review_scripts not in sys.path:
+            sys.path.insert(0, review_scripts)
+        from plan_guard import validate_dispatch
+
+        try:
+            validate_dispatch(package, event)
+        except (OSError, ValueError) as error:
+            raise StateError(f"trail dispatch is withheld: {error}") from error
+
     if "reviews" in event:
         _trail_text_field(event, "reviews", "dispatch")
         _trail_text_field(event, "consumption_id", "dispatch")
@@ -417,6 +434,8 @@ def command_trail_append(
     package: Path,
     input_text: str,
     named_fields: dict[str, Any] | None = None,
+    *,
+    admitted_attempt: str | None = None,
 ) -> dict[str, Any]:
     try:
         event = json.loads(input_text)
@@ -431,6 +450,8 @@ def command_trail_append(
     # Dispatch reports non-repairable projection drift as a global blocking slug (rejected before any write).
     summary = _validate_state(package, state, projections=event["kind"] != "dispatch", repair_progress=True)
     _assert_mutable(summary)
+    if admitted_attempt is not None and (event["kind"] != "dispatch" or admitted_attempt != summary["attempt"]):
+        raise StateError("host receipt does not belong to this current Attempt")
     rows = _active_trail_rows(package, summary["attempt"])
     if event["kind"] == "dispatch":
         reused = [
@@ -451,7 +472,7 @@ def command_trail_append(
             }
     if event["kind"] == "fact" and event.get("key") == "review.dispatch_pending":
         _validate_review_pending_against_return(event, rows)
-    elif event["kind"] == "dispatch":
+    elif event["kind"] == "dispatch" and admitted_attempt is None:
         _validate_dispatch_lease(package, summary["attempt"], event)
         _validate_actual_dispatch(package, event, rows, _current_validation_result(package, state, summary))
     elif event["kind"] == "worker-return":
