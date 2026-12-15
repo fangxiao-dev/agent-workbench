@@ -25,6 +25,7 @@ Only read this reference when `review-code` selects **Full behavior review**. Ap
 - **简约性与减法基线（常规必查）**：不等待手动启用深挖，在常规 diff 审阅中直接检查四类膨胀信号——平行视图或近拷贝合并机会（为单权限或新入口复制的平行页面、列表接口或重复面板）、单实现薄抽象（仅有一个实现或调用方且无近期可变性依据的包装层）、分散式并发或校验约定（靠多处写入口自觉遵守导致的漏锁或漂移风险），以及**可删减代码/文件清单**（本次改动后可删除或合并的冗余文件与死代码；无则不强造）。单包 diff 审阅仍以本 checklist 为唯一规范；跨包或模块级存量瘦身体检另由可选模块体检工具承担。
 - **业务规则层**：项目声明业务规则层时，按 [业务规则层](../../../references/business-rule-layer.md) 核对：违反项目规则文件或 Spec 规则层落点的写法（例如交付层另写已由规则层产出的判断、阈值、日期推算或权限分支）是 hard violation，引用对应规则或落点；项目没有点名的其他散落逻辑按 judgement call 报告。与函数实际行为对不上、为过检查硬套的 `@rule` 标注同样是 finding；项目登记的确定性检查须已通过。
 - **codebase-design 词汇**：active skill catalog 有 `codebase-design` 时优先读其 deep module 词汇，否则用此基线——interface 以小表面承载足够行为（depth/leverage）；知识与验证留在合适 seam（locality）；新增 adapter 要有真实可变性依据；interface 包含调用方必须知道的 invariant、错误模式和顺序约束，而不只是类型签名。
+- **TypeScript 类型与边界**：`.ts` / `.tsx` 的变更涉及公开类型、业务状态、运行时校验、schema 或生成类型时，追踪权威定义、解析入口和真实调用方。核对静态类型有没有掩盖无效输入或非法状态。若调用方已提供 `typescript-best-practices` 的可读路径，或能在当前宿主的已安装技能目录定位其 `SKILL.md`，直接按需阅读相关方法。依据仓库规则和可达失败判定 finding，不把通用建议当作门禁。
 - **深挖选择**：普通局部 diff 做完基线即可。Owner 明确要求严格可维护性审查，或 reviewer 凭证据判断结构需要复核（shared path 出现 feature-specific 分支、同一概念的条件/flag/mode 跨 hunk 增长、adapter/wrapper/松散类型边界增加、知识离开 canonical layer、模块明显膨胀、存在可删除整层间接的机会）时，读 [strict-maintainability.md](strict-maintainability.md)。这些信号是非穷尽启发式，不自动成为 finding；不因“还能更优雅”、单一文件行数或个人偏好产生 finding。
 - **证据**：structural finding 说明 changed hunk 中新增或放大的复杂度、可解释的维护风险、可行的简化或集中方向，以及它是 hard violation 还是 judgement call。
 
