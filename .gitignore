@@ -40,3 +40,8 @@ skills-local/
 # private skills (personal data)
 /skills/chat-with-liv/
 /skills/search-pyq/
+
+# browser snapshots and session-derived research data
+/.playwright-mcp/
+/docs/research/skill-usage-2026-12-13.md
+/docs/research/skill-usage-2026-12-13-data/
