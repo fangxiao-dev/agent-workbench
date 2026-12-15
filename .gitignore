@@ -40,3 +40,7 @@ skills-local/
 # private skills (personal data)
 /skills/chat-with-liv/
 /skills/search-pyq/
+
+# session-derived outputs of scripts/skill_usage (session titles, typed args): keep out of the public repo
+/.playwright-mcp/
+/docs/research/skill-usage-*
