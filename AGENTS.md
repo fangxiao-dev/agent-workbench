@@ -35,6 +35,8 @@ This repository is an agent-workbench for `codex` and `claude`.
 
 ## Implementation Expectations
 
+- When a statistics task is expected to recur, add to or reuse a script that can be run again. Document its inputs, counting rules, and invocation. Keep the counting logic independent of the agent host, model, and operating system.
+  - Statistics scripts: `scripts/skill_usage/` (`claude_code_adapter.py` captures host data; `count_usage.py` counts it host-neutrally). Inputs, counting rules and invocation are in its `README.md`.
 - When adding a host for skill linking, update:
   - `scripts/link_skill.py` (`HOST_NAMES` / path mapping)
   - `tests/test_link_skill.py`
