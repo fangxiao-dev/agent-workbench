@@ -1,6 +1,6 @@
 ---
-name: teach
-description: Teach the user a new skill or concept, within this workspace.
+name: lets-study
+description: Learn a skill or concept across sessions with lessons, exercises, and learning records in this workspace.
 disable-model-invocation: true
 argument-hint: "What would you like to learn about?"
 ---
@@ -133,7 +133,7 @@ Some learning topics lend themselves to reference:
 - Exercises and routines for fitness
 - Glossaries for any topic with its own nomenclature
 
-Glossaries, in particular, are an essential reference. Once one is created, it should be adhered to in every lesson.
+Glossaries, in particular, are an essential reference. When you need to create or update the workspace glossary, use [GLOSSARY-FORMAT.md](./GLOSSARY-FORMAT.md). Once a glossary is created, it should be adhered to in every lesson.
 
 ## `NOTES.md`
 

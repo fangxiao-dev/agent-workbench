@@ -1,0 +1,5 @@
+interface:
+  display_name: "In Your Own Words"
+  short_description: "复述你理解的目标和要解决的问题"
+policy:
+  allow_implicit_invocation: false
