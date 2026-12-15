@@ -20,10 +20,11 @@ kickoff 的终点是批准的 Plan 与 Ticket；dev-loop 从 `package init` 接�
 
 | 阶段 | skill（入口） | 承担 | 按需工具 |
 | --- | --- | --- | --- |
-| 需求对齐 | `/impl-package:req-align`（`impl-req-align`） | Decision / Spec | `$grilling`、`/impl-package:architecture-review`（设计审查） |
+| 需求对齐 | `/impl-package:req-align`（`impl-req-align`） | 判断合同影响、路由阶段、维护包生命周期和规划交接 | `$grilling` |
+| 方向与行为合同 | `/impl-package:decision`（`impl-decision`）、`/impl-package:spec`（`impl-spec`） | 分别确定方向与业务承诺、行为与验收合同 | `/impl-package:architecture design`（方案设计）、`/impl-package:architecture review`（设计审查） |
 | 设计与计划 | `/impl-package:impl-planning`（`impl-impl-planning`）、`/impl-package:plan-review`（`impl-plan-review`） | Plan、Ticket、DAG 及其审查 | — |
 | 实施 | `/impl-package:dev-with-track`（`impl-dev-with-track`） | Ticket 状态、证据、satisfy、Gate | `$dispatcher`（`impl-dispatcher`） |
-| 审阅 | `/impl-package:do-review`（`impl-do-review`） | 正式审阅状态机 | `/impl-package:review-code`（`impl-review-code`）、`/impl-package:review-code-by-spec`（`impl-review-code-by-spec`）、`/impl-package:safety-review`（`impl-safety-review`）、`/impl-package:architecture-review`（`impl-architecture-review`，终审可选 Track B） |
+| 审阅 | `/impl-package:do-review`（`impl-do-review`） | 正式审阅状态机 | `/impl-package:review-code`（`impl-review-code`）、`/impl-package:review-code-by-spec`（`impl-review-code-by-spec`）、`/impl-package:safety-review`（`impl-safety-review`）、`/impl-package:architecture review`（`impl-architecture`，终审可选 Track B） |
 | 验证 | `$run-acceptance` | Journey 走查与证据 | `$validation-harness` |
 | 沉淀 | `$knowledge-manager` | 一键吸收经验与长期知识 | `/impl-package:backfill-stable-docs`（`impl-backfill-stable-docs`）、`$learn-lessons` |
 

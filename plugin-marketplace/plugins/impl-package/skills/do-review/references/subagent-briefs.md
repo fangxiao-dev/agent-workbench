@@ -77,7 +77,7 @@ For UNCERTAIN:
 
 ## Track B Architecture Brief
 
-可选的 `terminal-final` 附加轨（`--track "Track B"`）。Track B 在新包里是 architecture checkpoint；旧 trail 中已退役的 standards Track B 仍只读、不必需。leaf（`review-track-architecture`）用 reviewer registry 里的 `architecture-review`，走 Package checkpoint 模式（`references/package-checkpoint.md`），按 terminal checkpoint 只答 Q1–Q3。报告沿用四行头：`verdict:` 取 checkpoint 的 PASS/FAIL，`review-track: Track B`；每个 fail 的问题在 `## Findings` 写一行 `- <slug> | <file>:<line> | <severity> | <sentence>`，severity 由审阅者按影响给，没有 fail 写 `findings: none`。
+可选的 `terminal-final` 附加轨（`--track "Track B"`）。Track B 在新包里是 architecture checkpoint；旧 trail 中已退役的 standards Track B 仍只读、不必需。独立 leaf（`review-track-architecture`）读取 reviewer registry 指定的 `architecture`，选择 `review` mode 的 Package checkpoint，按 terminal checkpoint 只答 Q1–Q3。报告沿用四行头：`verdict:` 取 checkpoint 的 PASS/FAIL（证据不足时按通用 leaf 合同报告 UNCERTAIN），`review-track: Track B`；每个 fail 的问题在 `## Findings` 写一行 `- <slug> | <file>:<line> | <severity> | <sentence>`，severity 由审阅者按影响给，没有 fail 写 `findings: none`。
 
 ## Accepted Track C Source Recheck Brief
 
@@ -97,7 +97,7 @@ Do not inspect the implementation broadly, discover unrelated findings, propose 
 
 ## Caller-Assigned Leaf
 
-When the caller names a model or `subagent_type` for a track (registered through `review_rounds.py open --track "Track A=<subagent_type>"`), that subagent replaces only the leaf. Its definition does not load the reviewer skill, so the parent adds to the common block: the verified reviewer `SKILL.md` path with "read and use exactly this skill", and the Generic Leaf Reviewer Brief above. Everything else (one leaf per required track, fixed ReviewRun, report artifact, wait for every track, canonical ledger) is unchanged.
+When the caller names a model or `subagent_type` for a track (registered through `review_rounds.py open --track "Track A=<subagent_type>"`), that subagent replaces only the leaf. Its definition does not load the reviewer skill, so the parent adds to the common block: the verified reviewer `SKILL.md` path with "read and use exactly this skill", and the Generic Leaf Reviewer Brief above. For Track B, also include the Track B Architecture Brief so the replacement leaf uses the terminal checkpoint. Everything else (one leaf per required track, fixed ReviewRun, report artifact, wait for every track, canonical ledger) is unchanged.
 
 ## Finding Triage Principles (for the parent and for sessions it briefs)
 

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Reflect"
+  short_description: "复盘协作遗漏并识别有证据的长期偏好"
+policy:
+  allow_implicit_invocation: false

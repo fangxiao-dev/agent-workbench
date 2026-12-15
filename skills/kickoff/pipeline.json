@@ -62,7 +62,7 @@
         "/impl-package:req-align"
       ],
       "principles": [
-        "Decision 与 Spec 作为一份整体送同一个 reviewer 同轮审阅，不分两次过门；先写 Decision，再写严格对齐它的 Spec，两者都定稿后再送审。",
+        "Decision 与 Spec 作为一份整体送同一个 reviewer 同轮审阅，不分两次过门；由 req-align 先调用 /impl-package:decision，再调用 /impl-package:spec，两者都定稿后再送审。",
         "有原型时先按主题写“原型基线”，再逐条写差异与理由。",
         "角色=权限集合，不把“某角色能否操作”当独立业务分支。",
         "交 Owner 裁定的事项必须已有 PE 判定。",

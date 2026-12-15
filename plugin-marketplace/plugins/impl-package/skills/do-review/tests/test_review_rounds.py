@@ -378,7 +378,7 @@ class ReviewRoundsTests(unittest.TestCase):
         self.run_round("g1", "finding-closure", track="Closure")
         self.assertEqual(self.run_cli("triage", "verify", "--group", "g1", "--id", "F1")[1]["status"], "verified")
 
-    def test_second_reopen_needs_a_root_cut_sentence(self) -> None:
+    def test_second_reopen_needs_a_root_cut_decision(self) -> None:
         self.run_round("g1", "initial", "FAIL")
         self.add("g1")
         self.run_cli("triage", "fixed", "--group", "g1", "--id", "F1", "--commit", "a")
@@ -388,8 +388,113 @@ class ReviewRoundsTests(unittest.TestCase):
         code, _, err = self.run_cli("triage", "reopen", "--group", "g1", "--id", "F1")
         self.assertEqual(code, 2)
         self.assertIn("root", err)
-        result = self.run_cli("triage", "reopen", "--group", "g1", "--id", "F1", "--root-cut", "cut here")[1]
-        self.assertEqual((result["reopens"], result["rootCut"]), (2, "cut here"))
+        self.assertEqual(self.run_cli("triage", "reopen", "--id", "F1", "--root-cut", "keep")[0], 2)
+        result = self.run_cli("triage", "reopen", "--group", "g1", "--id", "F1", "--root-cut", "keep",
+                              "--root-cut-reason", "contract requires it")[1]
+        self.assertEqual((result["reopens"], result["rootCut"]),
+                         (2, {"decision": "keep", "reason": "contract requires it"}))
+
+    def test_root_cut_requires_review_of_the_committed_plan_before_fix_dispatch(self) -> None:
+        import plan_guard
+
+        def git(*args: str) -> str:
+            return subprocess.run(["git", "-C", str(self.repo), *args], check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.invalid")
+        plan = self.package / "plan.md"
+        plan.write_text("original\n", encoding="utf-8")
+        state = self.package / ".impl-package" / "state.json"
+        state.write_text(json.dumps({"attempt": {"id": "initial", "plan": "package/plan.md"},
+                                     "tickets": {"T01": {}, "T02": {}}}), encoding="utf-8")
+        git("add", "package/plan.md")
+        git("commit", "-qm", "original plan")
+        self.run_round("g1", "initial", "FAIL")
+        self.add("g1")
+        self.run_cli("triage", "fixed", "--id", "F1", "--commit", "a")
+        self.run_cli("triage", "reopen", "--id", "F1")
+        self.run_cli("triage", "fixed", "--id", "F1", "--commit", "b")
+        code, result, err = self.run_cli("triage", "reopen", "--id", "F1", "--root-cut", "shrink")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((result["source"], result["status"]), ("plan-gap", "open"))
+        event = {"mode": "fix", "subject": "ticket:T01"}
+        with self.assertRaisesRegex(ValueError, "requires a matching plan"):
+            plan_guard.validate_dispatch(self.package, event)
+        runtime_scripts = SCRIPTS.parents[2] / "scripts"
+        with mock.patch.object(sys, "path", [str(runtime_scripts), *sys.path]):
+            from impl_package_runtime import cmd_trail
+            with mock.patch.object(cmd_trail, "dispatch_admission", return_value=[]):
+                with self.assertRaisesRegex(cmd_trail.StateError, "requires a matching plan"):
+                    cmd_trail._validate_actual_dispatch(self.package, event, [])
+        plan_guard.validate_dispatch(self.package, {"mode": "fix", "subject": "ticket:T02"})
+        ledger_text = self.ledger.read_text(encoding="utf-8")
+        self.ledger.write_text(ledger_text.replace("`T01`", "`TYPO`"), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "requires a matching plan"):
+            plan_guard.validate_dispatch(self.package, {"mode": "fix", "subject": "ticket:T02"})
+        self.ledger.write_text(ledger_text, encoding="utf-8")
+        self.assertEqual(self.run_cli("triage", "fixed", "--id", "F1", "--commit", "HEAD")[0], 2)
+        self.assertEqual(self.run_cli("triage", "reclassify", "--id", "F1", "--source", "impl-drift")[0], 2)
+        self.assertEqual(self.run_cli("triage", "downgrade", "--id", "F1", "--reason", "x")[0], 2)
+        plan.write_text("narrowed\n", encoding="utf-8")
+        git("add", "package/plan.md")
+        git("commit", "-qm", "narrow plan")
+        revision = git("rev-parse", "HEAD")
+        self.assertEqual(self.run_cli("triage", "fixed", "--id", "F1", "--commit", revision)[0], 0)
+        self.assertEqual(self.run_cli("triage", "verify", "--id", "F1")[0], 2)
+        self.open("g1", "Track C", phase="plan")
+        self.record("Track C", "PASS", head="a" * 40)
+        with self.assertRaisesRegex(ValueError, "requires a matching plan"):
+            plan_guard.validate_dispatch(self.package, event)
+        self.open("g1", "Track C", "Track S", phase="plan")
+        self.record("Track C", "PASS", head=revision)
+        self.record("Track S", "FAIL", head=revision)
+        with self.assertRaisesRegex(ValueError, "requires a matching plan"):
+            plan_guard.validate_dispatch(self.package, event)
+        self.open("g1", "Track C", phase="plan")
+        plan.write_text("unreviewed\n", encoding="utf-8")
+        self.record("Track C", "PASS", head=revision)
+        with self.assertRaisesRegex(ValueError, "requires a matching plan"):
+            plan_guard.validate_dispatch(self.package, event)
+        plan.write_text("narrowed\n", encoding="utf-8")
+        early_fix = self.repo / "early-fix.txt"
+        early_fix.write_text("already committed", encoding="utf-8")
+        git("add", "early-fix.txt")
+        git("commit", "-qm", "premature code fix")
+        self.open("g1", "Track C", phase="plan")
+        self.record("Track C", "PASS", head=revision)
+        plan_guard.validate_dispatch(self.package, event)
+        self.assertEqual(self.run_cli("triage", "fixed", "--id", "F1", "--commit", "HEAD")[0], 2)
+        self.assertEqual(self.run_cli("triage", "fixed", "--id", "F1", "--commit", revision)[0], 2)
+        plan.write_text("drifted\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "triage reopen"):
+            plan_guard.validate_dispatch(self.package, event)
+        plan_guard.validate_dispatch(self.package, {"mode": "fix", "subject": "ticket:T02"})
+        git("add", "package/plan.md")
+        plan.write_text("narrowed\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "triage reopen"):
+            plan_guard.validate_dispatch(self.package, event)
+        plan.write_text("drifted\n", encoding="utf-8")
+        git("commit", "-qm", "revise plan again")
+        with self.assertRaisesRegex(ValueError, "triage reopen"):
+            plan_guard.validate_dispatch(self.package, event)
+        self.assertEqual(self.run_cli("triage", "reopen", "--id", "F1", "--root-cut", "shrink")[0], 0)
+        new_revision = git("rev-parse", "HEAD")
+        self.assertEqual(self.run_cli("triage", "fixed", "--id", "F1", "--commit", new_revision)[0], 0)
+        self.open("g1", "Track C", phase="plan")
+        self.record("Track C", "PASS", head=new_revision)
+        plan_guard.validate_dispatch(self.package, event)
+        code_file = self.repo / "fix.txt"
+        code_file.write_text("fix", encoding="utf-8")
+        git("add", "fix.txt")
+        git("commit", "-qm", "fix")
+        self.assertEqual(self.run_cli("triage", "fixed", "--id", "F1", "--commit", "HEAD")[0], 0)
+
+    def test_dispatch_rejects_malformed_ledger(self) -> None:
+        import plan_guard
+        self.ledger.with_suffix(".rounds.json").write_text("{broken", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "invalid or blocking review ledger"):
+            plan_guard.validate_dispatch(self.package, {"mode": "fix", "subject": "ticket:T01"})
 
     def test_downgrade_needs_a_reason_and_control_can_self_verify(self) -> None:
         self.run_round("g1", "initial", "FAIL")

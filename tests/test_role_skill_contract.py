@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+import yaml
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLE = "reviewer"
@@ -16,6 +19,36 @@ def test_role_skills_have_model_visible_frontmatter() -> None:
     assert skill.startswith(f"---\nname: {ROLE}\n")
     assert "description:" in skill.split("---", 2)[1]
     assert "disable-model-invocation" not in skill.split("---", 2)[1]
+
+
+@pytest.mark.parametrize(
+    "name",
+    (
+        "attack-the-premise",
+        "deterministic-it",
+        "how",
+        "in-your-own-words",
+        "lets-study",
+        "reflect",
+        "reframe",
+        "sharpen",
+        "typescript-best-practices",
+        "why-this",
+        "write-technical-for-human",
+    ),
+)
+def test_pstack_entries_require_explicit_invocation_on_both_hosts(name: str) -> None:
+    frontmatter = yaml.safe_load(read_skill(name).split("---", 2)[1])
+    assert frontmatter["name"] == name
+    assert frontmatter.get("disable-model-invocation") is True, (
+        f"{name}: Claude must require explicit invocation"
+    )
+
+    codex_metadata = ROOT / "skills" / name / "agents" / "openai.yaml"
+    codex_policy = yaml.safe_load(codex_metadata.read_text(encoding="utf-8"))["policy"]
+    assert codex_policy.get("allow_implicit_invocation") is False, (
+        f"{name}: Codex must require explicit invocation"
+    )
 
 
 def test_dispatcher_selects_reviewer_and_leaf_executes_finding_closure() -> None:

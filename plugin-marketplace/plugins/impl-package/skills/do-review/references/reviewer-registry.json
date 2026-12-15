@@ -29,8 +29,8 @@
     "safety-review": {
       "canonical_skill_path": "skills/safety-review/SKILL.md"
     },
-    "architecture-review": {
-      "canonical_skill_path": "skills/architecture-review/SKILL.md"
+    "architecture": {
+      "canonical_skill_path": "skills/architecture/SKILL.md"
     }
   }
 }

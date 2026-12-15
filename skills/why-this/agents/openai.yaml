@@ -1,0 +1,5 @@
+interface:
+  display_name: "Why This"
+  short_description: "解释代码改动的运行机制和有据可查的设计理由"
+policy:
+  allow_implicit_invocation: false

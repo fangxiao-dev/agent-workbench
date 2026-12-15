@@ -585,6 +585,11 @@ def _with_cut(ctx: dict) -> bool:
     return _covered_nonpass(ctx) and _covered_reopen_needs_cut(ctx)
 
 
+def _plan_gap_can_downgrade(ctx: dict) -> bool:
+    cut = ctx['open_gaps'][0].get('rootCut')
+    return not isinstance(cut, dict) or cut.get('decision') != 'shrink'
+
+
 CONDITIONS = {function.__name__: function for function in (
     _always, _no_group, _round_is_open, _needs_triage, _needs_verify, _has_open_plan_gap,
     _needs_plan_recheck, _is_capped, _has_open_finding, _has_fixed_finding,
@@ -593,5 +598,5 @@ CONDITIONS = {function.__name__: function for function in (
     _covered_reopen_needs_cut, _has_uncovered_finding, _control_finding,
     _control, _export_gate_blocked, _export_gate_candidate, _export_gate_manual,
     _normal_triage, _pending, _manual, _covered, _uncovered, _covered_pass,
-    _covered_nonpass, _no_cut, _with_cut,
+    _covered_nonpass, _no_cut, _with_cut, _plan_gap_can_downgrade,
 )}

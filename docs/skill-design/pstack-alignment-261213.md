@@ -1,7 +1,7 @@
 # pstack 借鉴与现有 Skill 设计对齐
 
 日期：2026-12-13  
-状态：对齐中。本文件记录 Owner 已确认的方向和待讨论方案；不是实施批准，也不是已完成的 skill 清单。
+状态：原对齐方案及主控使用理由。当前实现入口见文末；本机宿主是否已更新以安装态为准。
 
 ## 目标与边界
 
@@ -24,6 +24,10 @@
 | `reflect` | 保留独立入口，用于反思对话中的纠正、遗漏和工作方式，并研究如何改进 skill 或协作。吸收 `automate-me` 中从多次工作识别稳定偏好的能力。 |
 | `attack-the-premise` | 保留独立入口，也作为 `principal-engineer` 可按需使用的工具；关注共同前提、实际证据以及更靠近根部的替代方案。 |
 
+**主控使用理由**。同一条规则的修复反复卡在同一个审阅判断时，优先调用 `attack-the-premise`。把历次改法共同依赖的前提写成一句话，再找一组能推翻它的对照场景。银行对账里，取消草稿时「只恢复原部分付款组」和「恢复原组并释放新增成员」曾分别出现误提示和漏提示。并列检查两条路径，就能把注意力提前放到操作完成后有没有新增可匹配来源。已有业务决定仍是判断提示是否正确的依据。 [上游 `attack-the-premise`](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/principle-attack-the-premise/SKILL.md)
+
+`sharpen` 适合在问题还只描述界面现象时按需调用。比如讨论「纯退款组汇总取绝对值」，先用原型、代表性金额和差额结果说明需要解决的阅读问题，再写清可验证的展示行为与需要 Owner 选择的部分。 [上游 `sharpen`](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/sharpen/SKILL.md)
+
 现有 `plain-language` 和 `wait-what` 继续承担通俗表达；不为 `bro` 另设入口。`unslop` 的自然表达方法可作为写作参考，不机械搬运英语禁词和标点规则。
 
 ### 两种教学分别命名
@@ -31,6 +35,8 @@
 - 现有 `teach` 改名为 `lets-study`，继续承担跨会话的学习目标、课程、练习和学习记录。
 - pstack `teach` 另设入口并命名为 `why-this`，面向解释一次代码改动或子系统，按需讲清“是什么、怎么运作、为什么”。它组合运行机制与设计原因的调查，区分事实和推测；解释运行机制时按需复用独立的 `how`。
 - 新旧教学能力用途不同，不用上游内容覆盖原有学习工作区。实现时处理注册、元数据、链接、调用和上游 `why`、`unslop` 等依赖；具体复用方式待定。
+
+**主控使用理由**。交接匹配队列时，可以用 `how` 顺着代码讲清「确认流水单、排队、读取快照、更新提示」，需要解释为什么账单入池只提示时，再用 `why-this` 带上当时的决策依据。接手的人据此区分运行机制和产品取舍。 [上游 `how`](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/how/SKILL.md) · [上游 `teach`](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/teach/SKILL.md)
 
 ### 一个架构 Skill，两种用途
 
@@ -56,6 +62,8 @@ Owner 已确认：让 agent 搭建验收环境时**优先发现、复用和维�
 
 具体落点应先检查现有 `validation-harness` 与项目 QA 入口，优先把发现、复用、维护做成原有流程中的步骤或可靠入口，不额外制造门槛或平行记录。
 
+**主控使用理由**。银行对账走查曾遇到账套检查认错字段和上轮清理残留，两次都要重新准备验收环境。借鉴 pstack 的 `Doctor`，优先在已有预检入口确认受验版本、端口归属和本次场景前置条件。环境发生异常后，先复查异常涉及的条件，再判断是说明过期、验证工具缺口还是产品缺陷。改动这个入口时，选一条代表旅程验证准备、操作和清理，并确认清理后仍能找到证据。 [上游验收入口设计](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/create-verification-skill/SKILL.md) · [上游维护方法](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/maintain-verification-skill/SKILL.md)
+
 ### `reflect` 吸收 `automate-me`
 
 反思本次工作与识别长期习惯共用一个入口，但对象和写入位置分开：
@@ -64,15 +72,19 @@ Owner 已确认：让 agent 搭建验收环境时**优先发现、复用和维�
 - **长期偏好**：对多次出现的协作模式做归纳；一次性的任务要求不自动升级为长期规则。对话材料的访问范围、用户确认与落点遵循当前宿主和仓库规则。
 - **改进落点**：实践经验交现有经验维护 owner；skill 改动交 skill 维护流程；可机械验证的要求优先考虑落到已有工具或验收入口。避免由 reflect 新建一份与现有记忆、skill 或项目文档竞争的权威副本。
 
+**主控使用理由**。先回读当时已用的 skill，区分指导缺失和执行遗漏。银行对账走查已经有「走完立即登记」的要求，证据晚登仍让影响分析一度无法判断哪些旅程可以沿用。复盘应定位遗漏发生在哪个动作，并把能自动检查的部分交给既有工具。当次的协作纠正当次就执行，归纳成长期默认时再核对多次工作的证据。 [上游 `reflect`](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/reflect/SKILL.md) · [上游 `automate-me`](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/automate-me/SKILL.md)
+
 ### `deterministic-it`：轻量化指令治理
 
 Owner 确认以 `deterministic-it` 命名，作为可独立调用的入口，借鉴 pstack `no-prose` 的轻量审查思路。这是对 agent 指令和工作机制的精简与治理，不是文字润色或技术写作：检查 AGENTS.md、skill 等指令中的重复事实、可机械检查的要求与必须保留的判断指导。优先复用现有检查；若增加机械检查，先证明它能识别违例，再决定是否删除重复说明。
 
 不默认要求多轮消融、跨模型盲测、全仓扫描或按文本长度裁决。安全、运行和用户偏好等仍需人或 agent 判断的指导应保留；删减以实际可靠性与上下文成本为依据。其他指令维护流程也可以按需调用这一入口。
 
-## Decision 与 Spec 拆分（对齐中）
+**主控使用理由**。包收口后新增的 `evidence from-walkthrough` 降低逐步登记的成本，冻结记录和 Gate preflight 分别让版本漂移与证据缺口可见。以后遇到同类遗漏，先找已有工具能否接住。新增检查至少拿一个实际违例验证拒绝结果，再决定哪些重复提醒可以删。影响范围和沿用理由仍由主控判断。 [上游 `no-prose`](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/no-prose/SKILL.md) · [收口工具改动](https://github.com/fangxiao-dev/agent-workbench/pull/52)
 
-Owner 提出将现有 `req-align` 拆成独立的 Decision 和 Spec，把需求对齐作为 Decision 写作的参考，并确认保留薄入口负责阶段路由与衔接。目标是让方向判断和行为合同成为可分别调用的工作节点；具体技能命名和迁移方式尚待对齐。
+## Decision 与 Spec 拆分
+
+Owner 提出将现有 `req-align` 拆成独立的 Decision 和 Spec，把需求对齐作为 Decision 写作的参考，并确认保留薄入口负责阶段路由与衔接。两个独立入口命名为 `/impl-package:decision` 和 `/impl-package:spec`；原 `req-align` 继续承接 `kickoff`。
 
 | 节点 | 主要职责 | 交付与边界 |
 | --- | --- | --- |
@@ -108,6 +120,8 @@ Owner 确认将这一方法放进架构原则工具箱，作为可按需读取�
 
 现有 `req-align` 的 Spec Design Preflight 已对共享写入、终态重入、重试、恢复等情况要求动作模型。新方法补在此前的**业务对象发现和建模判断**，不重复发明状态机检查或新增全局 Gate。
 
+**主控使用理由**。银行对账的「每门店每归属月一个草稿」适合在 Spec 阶段把组的状态、成员的去向、匹配提示分开写清。用一张动作表推演取消草稿、恢复原组和成员重新可匹配的结果，再核对哪个模块掌握每份事实。这样在实现前就能发现只凭组状态或动作名称推断提示会漏掉的分支。 [上游 `architect`](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/architect/SKILL.md) · [上游 `model-the-domain`](https://github.com/cursor/plugins/blob/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack/skills/principle-model-the-domain/SKILL.md)
+
 ### `minimize-reader-load` 的业务视角（lite）
 
 从用户和业务人员能否理解系统出发，检查同一件事是否分散在多个入口、多个名字、多套状态或隐含规则中；还要考虑调用方和未来维护者理解所需的跳转与记忆负担。能通过统一职责、复用规则或消除重复状态解决时，优先评估更简单的形状。
@@ -116,7 +130,7 @@ Owner 确认将这一方法放进架构原则工具箱，作为可按需读取�
 
 ## 架构原则工具箱
 
-Owner 希望建立类似 `architecture-disciplines` 的单个工具箱 skill，把不常独立使用的原则做成按需读取的 sub-skill；既不占用多个独立 skill 入口，也能按用户请求做专项检查。名称和目录形状待定。
+工具箱 [`architecture-disciplines`](../../plugin-marketplace/plugins/impl-package/skills/architecture/sub-skills/architecture-disciplines/SUB-SKILL.md) 放在 `architecture` 内部。原则按需读取，也可通过 `architecture` 点名做专项检查。
 
 初始候选涵盖：
 
@@ -131,8 +145,8 @@ Owner 希望建立类似 `architecture-disciplines` 的单个工具箱 skill，�
 
 工具箱为设计和审阅按需提供方法，也允许用户明确指定某一项进行专项检查。每项应有适用信号、关键问题、典型风险及例外；不把整套工具箱强制加载到所有任务。`attack-the-premise` 因 Owner 明确要求独立使用，保留独立入口，不因工具箱而收回。
 
-## 待继续对齐的选择
+## 实现落点
 
-1. **引入与维护方式**：用户已选定上游技能，仍须完成正式引入前的仓库治理流程；`teach` 重命名、第三方登记、旧链接与宿主适配需一起规划。不要在设计阶段修改用户级宿主状态。
-
-本次只记录已确认方向和待决问题。验证应在实施方案形成后，围绕原有功能不回退、模式选择、按需加载、状态发现、验证入口可运行及第三方来源与链接进行聚焦设计。
+- 独立能力位于 [`skills/`](../../skills/)；两个教学入口分别为 [`lets-study`](../../skills/lets-study/SKILL.md) 和 [`why-this`](../../skills/why-this/SKILL.md)，`validation-harness` 在原处维护。上游固定版本、改编和许可见[第三方清单](../../registry/third-party-skills.md)。
+- [插件入口地图](../../plugin-marketplace/plugins/impl-package/skills/impl-package/SKILL.md) 列出 `decision`、`spec`、`req-align` 与 `architecture`。架构原则随 `architecture` 按需读取，Track B 仍由原独立审阅轨执行。
+- 本次交付仓库源码。已有宿主中的 `teach` 链接及缓存中的 `architecture-review` 属于原安装态，按[安装规范](../workbench-design/04-install-spec.md)管理。

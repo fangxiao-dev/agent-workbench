@@ -1,0 +1,5 @@
+interface:
+  display_name: "Deterministic It"
+  short_description: "用已验证的检查精简重复的 agent 指令"
+policy:
+  allow_implicit_invocation: false

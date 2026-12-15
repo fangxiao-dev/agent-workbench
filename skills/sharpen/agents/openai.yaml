@@ -1,0 +1,5 @@
+interface:
+  display_name: "Sharpen"
+  short_description: "深化任务并重写提示，明确如何验证"
+policy:
+  allow_implicit_invocation: false

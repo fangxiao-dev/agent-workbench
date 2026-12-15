@@ -5,30 +5,40 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugin-marketplace/plugins/impl-package"
-REQ_ALIGN = PLUGIN / "skills/req-align"
+SPEC = PLUGIN / "skills/spec"
 
 
 def read(relative: str) -> str:
     return (PLUGIN / relative).read_text(encoding="utf-8")
 
 
-def test_req_align_is_public_router_with_internal_decision_and_spec_subskills() -> None:
+def test_req_align_routes_to_independent_decision_and_spec_entries() -> None:
     router = read("skills/req-align/SKILL.md")
-    assert all(route in router for route in ("full", "decision-only", "spec-only"))
-    assert "sub-skills/decision/SUB-SKILL.md" in router
-    assert "sub-skills/spec/SUB-SKILL.md" in router
+    for route in ("no-contract fast path", "full", "decision-only", "spec-only", "follow-up"):
+        assert route in router
+    for name in ("decision", "spec"):
+        assert f"../{name}/SKILL.md" in router
+        entry = read(f"skills/{name}/SKILL.md")
+        assert entry.startswith(f"---\nname: {name}\n")
+        assert "../req-align/references/package-lifecycle.md" in entry
+        assert "独立调用" in entry
+    assert "两个 Gate 均通过且 lifecycle registration 有效时" in router
+    assert "/impl-package:impl-planning" in router
 
-    decision = REQ_ALIGN / "sub-skills/decision/SUB-SKILL.md"
-    spec = REQ_ALIGN / "sub-skills/spec/SUB-SKILL.md"
-    assert decision.is_file()
-    assert spec.is_file()
-    assert "Decision Gate" in decision.read_text(encoding="utf-8")
-    assert "Spec Design Preflight" in spec.read_text(encoding="utf-8")
+
+def test_spec_accepts_lightweight_direction_but_returns_direction_changes() -> None:
+    spec = read("skills/spec/SKILL.md")
+    assert "当前已通过的 `decision.md`" in spec
+    assert "Passed Decision Gate Record" in spec
+    assert "同 session 已确认" in spec
+    assert "不强制新建 Decision 文件" in spec
+    assert "不重跑初始 Gate，但仍须核对方向适用" in spec
+    assert "暂停受影响合同" in spec and "../decision/SKILL.md" in spec
 
 
 def test_spec_template_has_current_design_scope_and_required_subordinate_contract() -> None:
-    spec = read("skills/req-align/assets/templates/spec.md")
-    detail = read("skills/req-align/assets/templates/contract-design.md")
+    spec = read("skills/spec/assets/templates/spec.md")
+    detail = read("skills/spec/assets/templates/contract-design.md")
 
     assert "## Spec 设计范围" in spec
     assert all(
@@ -51,7 +61,7 @@ def test_spec_template_has_current_design_scope_and_required_subordinate_contrac
 
 
 def test_spec_gate_and_planning_backstop_enforce_contract_completion() -> None:
-    gate = read("skills/req-align/references/spec-gate.md")
+    gate = read("skills/spec/references/spec-gate.md")
     planning = read("skills/impl-planning/SKILL.md")
 
     assert "Spec Design Preflight" in gate
@@ -84,16 +94,12 @@ def test_contract_design_is_subordinate_to_one_spec_lifecycle() -> None:
 
 
 def test_touched_spec_requires_contract_design_but_untouched_legacy_is_not_migrated() -> None:
-    router = read("skills/req-align/SKILL.md")
     lifecycle = read("skills/req-align/references/package-lifecycle.md")
-    subskill = read("skills/req-align/sub-skills/spec/SUB-SKILL.md")
+    spec = read("skills/spec/SKILL.md")
 
-    for text in (lifecycle, subskill):
+    for text in (lifecycle, spec):
         assert "未触及的既有 Spec" in text
-    # router 用等价表述承载同一二分：新建/修订当场补齐，legacy 留到下次。
-    assert "每个新建或修订的 Spec 都有从属 contract-design" in router
-    assert "既有 Spec 在下次 req-align 时补齐" in router
-    assert "本次创建或修订 Spec 时补齐从属文件" in subskill
+    assert "本次创建或修订 Spec 时补齐从属文件" in spec
 
 
 def test_scenario_risk_and_variant_links_resolve() -> None:
@@ -101,8 +107,8 @@ def test_scenario_risk_and_variant_links_resolve() -> None:
 
     files = [
         PLUGIN / "references/scenario-risk-patterns.md",
-        REQ_ALIGN / "references/acceptance-contract.md",
-        REQ_ALIGN / "sub-skills/spec/SUB-SKILL.md",
+        SPEC / "references/acceptance-contract.md",
+        SPEC / "SKILL.md",
         PLUGIN / "skills/review-code-by-spec/SKILL.md",
         ROOT / "skills/learn-lessons/SKILL.md",
         ROOT / "skills/run-acceptance/SKILL.md",
@@ -114,4 +120,4 @@ def test_scenario_risk_and_variant_links_resolve() -> None:
         targets = [t for t in link.findall(path.read_text(encoding="utf-8")) if "://" not in t]
         for target in targets:
             assert (path.parent / target).exists(), f"{path.relative_to(ROOT)} -> {target}"
-    assert "scenario-risk-patterns.md" in (REQ_ALIGN / "references/acceptance-contract.md").read_text(encoding="utf-8")
+    assert "scenario-risk-patterns.md" in (SPEC / "references/acceptance-contract.md").read_text(encoding="utf-8")

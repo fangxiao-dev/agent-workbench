@@ -305,7 +305,8 @@ class Driver:
             "<design|control>": "design",
             "<summary>": "manual review finding",
             "<原因>": "candidate does not hold",
-            "<一句话>": "cut the requirement at its root",
+            "<shrink|keep>": "keep",
+            "<说明或合同依据>": "contract requires the current behavior",
         }.get(part, part)
 
     def write_report(self) -> Path:

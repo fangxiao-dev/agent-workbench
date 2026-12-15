@@ -2,7 +2,7 @@
 
 ## 1. 权威边界
 
-- Decision 与 Spec contract ensemble 定义要交付的行为、跨模块数据/API 合同与验收语义。每个新建或被修订的 Spec ensemble 同时包含 `spec.md` 与从属 `contract-design.md`；未触及的既有 Spec 可在下次 req-align 时补齐。
+- Decision 与 Spec contract ensemble 定义要交付的行为、跨模块数据/API 合同与验收语义。每个新建或被修订的 Spec ensemble 同时包含 `spec.md` 与从属 `contract-design.md`；未触及的既有 Spec 在下次修订该 Spec 时补齐。
 - Plan 定义一个 attempt 的执行策略、验证、Composition 和显式 Predecessors 声明。
 - Ticket 定义纵向验收切片，是 package 唯一持久实施与验收单元。
 - `.impl-package/state.json` 只保存当前执行状态与恢复入口。
@@ -33,7 +33,7 @@ Ticket 与 Task 引用 Decision/Spec/contract-design/Plan 中的合同或验收�
 
 ## 4. 生命周期
 
-1. req-align 产出并批准 Decision/Spec contract ensemble。
+1. Decision 和 Spec 阶段分别起草并取得适用的批准；`req-align` 负责合同影响判断、包生命周期与规划交接。
 2. impl-planning 创建 plan 并选择 Composition。
 3. Plan 冻结后只创建 Draft Ticket；联合检查 coverage、typed dependency、证据可行性与集成顺序后取得一次 bundle approval。
 4. `init` 发布当前 Attempt 的 Ticket，初始化 state 和完整 Progress 层，进入执行。
@@ -76,7 +76,7 @@ plan 必须写 `Acceptance: journey`（缺失即拒绝），生成 `formatVersio
 | `### Rule Matrix` | `Rule \| Source \| Suite \| Oracle` | 每条规则有 oracle，并指向一个已登记套件；Source 是 spec.md 内的章节引用（`§N`、`§N.M` 或标题原文，逗号分隔） |
 | `### Required Suites` | `Suite \| Kind \| Scope \| Entry \| Environment` | Kind 为 `rule \| safety`，Scope 为 `ticket \| package`；Environment 写明确字符串，记录按字符串精确匹配 |
 
-§7 可另有与 `### Journeys` 同级的 `### Journey 变体` 小节（语义见 req-align 的 acceptance-contract），runtime 不解析；放进 `### Journeys` 内会被当作 Journey 解析并报错。
+§7 可另有与 `### Journeys` 同级的 `### Journey 变体` 小节（语义见 Spec 阶段的[验收合同](../skills/spec/references/acceptance-contract.md)），runtime 不解析；放进 `### Journeys` 内会被当作 Journey 解析并报错。
 
 表后固定一行 `- 无需验收的章节：<章节引用 | none>`。除 §7 外，spec.md 每个二、三级标题都要被某条 Source 引用（引用父章节覆盖子章节；只含子节的父标题在其全部子节都已分类时自动视为已分类）或列在该行，否则 `package validate`/`package init`/`package check-spec` 失败并列出章节。
 

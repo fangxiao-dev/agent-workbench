@@ -16,7 +16,7 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 `dev-loop status` 给出候选动作；主控选定动作时，本 Skill 回答其中需要判断的部分：
 
 - **依赖与重点**：`implementation` edge 阻止绑定未稳定语义的实现；`acceptance` edge 只阻止正式验收与状态宣称；`release` edge 在 Gate 前复核。Decision/Spec 能唯一裁决时按 implementation defect 处理；存在多个合理业务结果时请求 Owner。
-- **派发**：交给 `$dispatcher` 时提供业务目标、事实、授权、候选 subject、dependency、acceptance 与禁改范围；主控直接实现时遵守相同 write ownership、自证与独立 delta review。Progress/checkpoint 不授权 dispatch。
+- **派发**：交给 `$dispatcher` 时提供业务目标、事实、授权、候选 subject、dependency、acceptance 与禁改范围；主控直接实现时遵守相同 write ownership、自证与独立 delta review。Progress/checkpoint 不授权 dispatch。已绑定包的 Claude 原生 `Agent` / `Task` 启动前按 [派发预登记](references/runtime-protocol.md#claude-原生派发预登记) 取得单次 permit，启动后再登记宿主回执。
 - **消费返回**：核对可归因 diff、evidence、residue、cleanup 与 review 状态；局部 `DONE`、`PASSED` 或 checkpoint PASS 只释放对应候选，不等于 Ticket/package 完成。finding 的等级、disposition、影响范围与期限由本 Skill 判断，结果用 package CLI 写入。
 
 完成标准：每个状态变化有直接 evidence；局部结果没有被误报为 Ticket/package 完成；Gate 只由 current Attempt 的 canonical facts 决定。
