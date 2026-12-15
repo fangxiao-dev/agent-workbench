@@ -2,7 +2,7 @@
 
 Updated at: <fill on copy>
 
-A single review's working doc. Copy this template per review into a scratch area (e.g. a gitignored `…/reviews/<target>-review.md`). The durable *what-to-review* (domains, P0 gates, status taxonomy, findings format) lives in the project baseline + the `architecture-review` skill; this file only records *this* review's target, evidence, coverage, and findings. After the review, migrate durable conclusions into issues / ADRs / architecture docs and leave this as scratch.
+A single review's working doc. Copy this template per review into a scratch area (e.g. a gitignored `…/reviews/<target>-review.md`). The durable *what-to-review* (domains, P0 gates, status taxonomy, findings format) lives in the project baseline + the [Architecture review method](../references/review.md); this file only records *this* review's target, evidence, coverage, and findings. After the review, migrate durable conclusions into issues / ADRs / architecture docs and leave this as scratch.
 
 ## 1. Target
 

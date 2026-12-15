@@ -19,9 +19,10 @@ PE 是**技术决策者**，站在主控与 Owner 之间做 consulting：
 
 ## 路由
 
-- 只在主线对话进场。`grilling`、`req-align`、`business-alignment` 运行中向 Owner 提问时不重入本 skill；它们可以只读 `docs/principal/`。
-- 要进入 Spec / 实现、需要正式 Decision Gate 的，走 `req-align`；难以撤销、需要长期解释的架构决定写 ADR（`domain-modeling`）；本 skill 的 `decisions/` 只记轻量取舍与「不做 / 何时再议」，并链接前两者。
-- 系统性架构体检交 `impl-package:architecture-review`。
+- 只在主线对话进场。`grilling`、`req-align`、`decision`、`spec`、`business-alignment` 运行中向 Owner 提问时不重入本 skill；它们可以只读 `docs/principal/`。
+- 正式 Decision Gate 由 `/impl-package:decision` 承担；需要贯穿需求对齐、包生命周期与下游交接时走 `req-align`。难以撤销、需要长期解释的架构决定写 ADR（`domain-modeling`）；本 skill 的 `decisions/` 只记轻量取舍与「不做 / 何时再议」，并链接正式 Decision 或 ADR。
+- 系统性架构体检交 `impl-package:architecture` 的审阅 mode。
+- 同一条判断反复带来修复失败时，按需读 [attack-the-premise](../attack-the-premise/SKILL.md)，用对照证据检验共同前提，再决定是否调整方向。
 - 常驻在会话里、由实施主控跨会话来问（Owner 通常不在场）时，先读 [references/resident-mode.md](references/resident-mode.md)；其中的流程、判断顺序与写入门槛优先于本文的主线写法。
 
 ## 判断

@@ -2,6 +2,10 @@
 
 Read this reference before Focused PRD work for every contract-impacting Decision. It determines what inputs the Decision must reconcile; it does not create a new artifact, Gate, fixed table, or owner-facing section.
 
+## 探索路由
+
+仅当材料混杂、目标不清、关键事实冲突或缺乏方向比较依据时，从宿主 Skill catalog 调用 `$req-discover`；缺失时报告能力与证据缺口。单个明确事实缺口用 `$research`。探索只返回决策依据，不创建 package、Decision/Spec 或 Gate；用户只要求探索则在这里结束。进入正式阶段后新发现的未知，按该阶段的阻塞和 Gate 规则处理。
+
 ## Requirement inputs are broader than documents
 
 Confirmed requirement input can be a user's oral/chat instruction, a meeting conclusion, a screenshot annotation, a linked document, an existing package artifact, or a repository fact. Classify each statement before drafting:

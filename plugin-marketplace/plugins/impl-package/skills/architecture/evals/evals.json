@@ -1,5 +1,5 @@
 {
-  "skill_name": "architecture-review",
+  "skill_name": "architecture",
   "notes": "Fixtures carry deliberate, realistic defects. The skill's value is catching claimed-but-unverified capabilities and cross-cutting boundary bugs, and grading honestly instead of rubber-stamping. Baseline (no skill) tends to do a generic code review and often accepts the PR's own 'done' claims.",
   "evals": [
     {

@@ -1,24 +1,23 @@
 ---
-name: req-align-spec
-description: req-align 内部的 Spec 阶段；先做 Spec Design Preflight，再冻结行为与 canonical contracts，并执行 implementation-ready Spec Gate。
+name: spec
+description: 需要根据已确认方向起草、审查或修订 implementation package 的 Spec 时使用；定义业务对象、行为与验收，并冻结可供实施的精确合同。
 ---
 
 # Specification Design
 
-只在 `req-align` 路由到 full 或 spec-only 且 Decision 前置有效时执行。本 SUB-SKILL 拥有 Spec 内容、从属 contract-design 与 initial bundle Spec Gate；package lifecycle 与 Plan 由各自 owning skill 管理，同一 package 的 follow-up 只更新 current Spec contract ensemble。
+本 Skill 拥有 `spec.md`、从属 `contract-design.md` 与初始 Spec Gate。可独立调用，或由 [req-align](../req-align/SKILL.md) 进入。沿用调用方提供的 package 和 route；缺少绑定或需判断写入授权时，读 [Package Lifecycle](../req-align/references/package-lifecycle.md#定位-package)。
 
 ## 前置输入
 
-- current Passed Decision evidence 与 selected direction；canonical package、current Spec/contract-design（未触及的既有 Spec 允许暂缺从属文件）；
-- current requirement delta、repository authority、相关 code/tests 与安全边界。
-
-initial spec-only 必须验证 Decision evidence 对当前 delta 适用；同一 package 的 follow-up 沿用 initial bundle approval，直接更新 current Spec。
+读取当前需求 delta、repository authority、相关 code/tests 与安全边界。确认方向覆盖本次 scope：initial 可使用当前已通过的 `decision.md`、现有 `spec.md` 的 Passed Decision Gate Record，或同 session 已确认且满足 [轻量 Decision Gate](../decision/references/decision-gate.md) 的完整方向；不强制新建 Decision 文件。已有 package 的 follow-up 沿用 initial bundle approval，不重跑初始 Gate，但仍须核对方向适用。缺少有效方向、或设计中发现会改变客户目标、范围或业务承诺的选择时，暂停受影响合同，明确缺口，交 [Decision](../decision/SKILL.md) 或 Owner；不代做方向取舍。
 
 ## Spec Design Preflight
 
+先按客户目标列出相关业务对象、身份及其可见操作和结果，再做 Preflight。若同一对象随场景改变允许的动作或结果，读 [隐藏状态](../architecture/sub-skills/architecture-disciplines/SUB-SKILL.md#hidden-state) 区分状态、外部条件和展示标签；同一件事散在多入口或多套规则时读 [阅读负担](../architecture/sub-skills/architecture-disciplines/SUB-SKILL.md#reader-load) 检查可否收口。把适用结论写进既有行为合同，不另设状态设计产物或 Gate。
+
 在创建或更新 formal artifact 前完成以下判断：
 
-1. 读取 current `spec.md`、存在时的 `contract-design.md`、repository facts 与 [Spec Gate](../../references/spec-gate.md)；本次创建或修订 Spec 时补齐从属文件。
+1. 读取 current `spec.md`、存在时的 `contract-design.md` 与 repository facts；初始 bundle 读取 [Spec Gate](references/spec-gate.md)。未触及的既有 Spec 可暂缺从属文件；本次创建或修订 Spec 时补齐从属文件。
    - 常见误判：只读本轮 delta 或漏读从属文件，会把旧的 current truth 当成完整 Spec。
 2. 重建当前完整的 Spec 设计范围，逐项列出 API operations、persistence models、cross-module seams 与 public read models，有副作用的 operation（含后台任务、seam consumer、回调等非 API 写入者）写明写入的状态/字段与允许执行的状态；结果是 current truth，不是本轮 delta 日志。修改 schema、引用、lineage 或公开接口时，沿受影响的既有消费者追踪到可观察终态，并在现有 Spec/contract-design 中分别写清修改范围与兼容性验收范围；下游实现不在修改范围，不等于免除兼容性验收。仅跟进实际受影响路径，不穷举下游。
    - 常见误判：把 delta 日志当设计范围，会让未变化但仍被实现消费的 surface 从 Gate 覆盖中消失。
@@ -35,28 +34,28 @@ initial spec-only 必须验证 Decision evidence 对当前 delta 适用；同一
 5. 选择 `contract-design.md` disposition：默认 `detailed`；只有所有精确语义都已由 `spec.md` 完整承担时才使用 `not-required` 并写明理由；结构会遮蔽行为/验收主线，或同一 canonical model 被多个 operation/module 消费时保持 `detailed`。
    - 常见误判：为了少一个文件而选择 `not-required`，会把多个 operation 共享的精确 shape 藏进行为散文，实施者仍需猜测。
 
-6. 项目声明了业务规则层时，读 [业务规则层](../../../../references/business-rule-layer.md)，为本次每个业务值确定规则层落点：规则编号、产出模块、读取它的交付层，涉及时再定时钟入口与可见性判定。说不出规则来源的逻辑先补规则或挪进规则层，不为通过检查编造编号。
+6. 项目声明了业务规则层时，读 [业务规则层](../../references/business-rule-layer.md)，为本次每个业务值确定规则层落点：规则编号、产出模块、读取它的交付层，涉及时再定时钟入口与可见性判定。说不出规则来源的逻辑先补规则或挪进规则层，不为通过检查编造编号。
    - 常见误判：只把“加 `@rule` 标注”当要求，会让标注合规而逻辑仍散落在交付层；标注只是追溯手段，目标是收束。
 
 完成标准：正式写入前，每个 current contract surface、所需规范设计与唯一承载位置都已确定，交互输入、operation 语义与字段 authority/producer 已闭合。
 
 ## 设计与写入
 
-本 sub-skill 拥有 Spec contract ensemble 的语义、Status 与 Gate 条件；主 thread 直接写入 canonical artifact 并运行 focused validation。运行状态由主 thread 直接通过语义 CLI 更新。
+主 thread 直接写入 canonical Spec contract ensemble 并运行 focused validation；只读审查返回缺口与依据，不改 artifact。运行状态仍按 req-align 的生命周期通过语义 CLI 更新。
 
-1. 使用 [Spec Template](../../assets/templates/spec.md)，首先写回完整的“Spec 设计范围”，再更新其他章节。
+1. 使用 [Spec Template](assets/templates/spec.md)，首先写回完整的“Spec 设计范围”，再更新其他章节。
    - 常见误判：先改行为章节再补范围，会漏记新 surface，后面的 contract coherence 检查也失去全集。
-2. 任一 contract surface 非空时读取 [Contract Surface Design](../../references/contract-surface-design.md)，把适用的 implementation-ready 下限冻结在唯一 owner 中。
+2. 任一 contract surface 非空时读取 [Contract Surface Design](references/contract-surface-design.md)，把适用的 implementation-ready 下限冻结在唯一 owner 中。
    - 常见误判：跳过 surface design reference，会把 implementation-ready 下限分散到多个 owner 或留给 Plan 临时决定。
-3. 使用 [Contract Design Template](../../assets/templates/contract-design.md)：`detailed` 时，`spec.md` 拥有行为、状态、权限、不变量、恢复与 Acceptance Semantics，`contract-design.md` 只拥有精确 API/DTO、canonical persistence、seam payload 与 read-model shape；`not-required` 时只保留从属关系、disposition 与理由，不制造空合同章节。
+3. 使用 [Contract Design Template](assets/templates/contract-design.md)：`detailed` 时，`spec.md` 拥有行为、状态、权限、不变量、恢复与 Acceptance Semantics，`contract-design.md` 只拥有精确 API/DTO、canonical persistence、seam payload 与 read-model shape；`not-required` 时只保留从属关系、disposition 与理由，不制造空合同章节。
    - 常见误判：让两个 artifact 同时拥有同一 DTO/状态语义，或为 `not-required` 制造空章节，会形成平行 authority 和伪合同。
 4. 设计中发现新 surface 时立即返回 Preflight，先更新设计范围与承载判断，再继续，不等最终 Gate 才补分类。
    - 常见误判：把新 surface 留到最终 Gate 才分类，后续步骤会在错误的 owner 或遗漏的 coherence 检查上继续。
 5. detailed contract 不再需要时，把仍有效的精确合同吸收回 `spec.md`，更新引用并把 disposition 改为 `not-required`；保留从属文件，Git 保存历史。
    - 常见误判：只改 disposition、不吸收有效精确合同，会留下引用看似完整但实际无 owner 的 shape。
-6. 仅当信号适用时评估 evidence-integrity contract 与 risk-driven Grill；它们不成为普通变化的固定流程。风险审问时拿 [场景风险清单](../../../../references/scenario-risk-patterns.md) 逐条提问。
+6. 仅当信号适用时评估 evidence-integrity contract 与 risk-driven Grill；它们不成为普通变化的固定流程。风险审问时拿 [场景风险清单](../../references/scenario-risk-patterns.md) 逐条提问。
    - 常见误判：把高成本检查固定到所有普通变化，会稀释真正 risk signal；完全跳过适用信号，又会让高风险 surface 没有额外审问。
-7. 新 package 的 §7 按模板写 Journeys、Journey 变体、Rule Matrix 与 Required Suites，细则读 [验收合同](../../references/acceptance-contract.md)。
+7. 新 package 的 §7 按模板写 Journeys、Journey 变体、Rule Matrix 与 Required Suites，细则读 [验收合同](references/acceptance-contract.md)。
    - 常见误判：起草验收合同时发现行为缺口只改 Journey，不回到行为合同同步，Gate 会对着自相矛盾的合同通过。
 
 Formal artifact 的内容、Status 与 Gate result 反映当前已记录事实；initial bundle 完成 owner approval，follow-up 由主 thread 写入 current truth 并沿用该 approval。
@@ -86,6 +85,6 @@ follow-up 更新直接沿用 initial approval。
 若两个独立实施者仍可能因 Spec 留白而产生不同 API、data identity、permission、concurrency、recovery 或 public shape，Gate 必须 `BLOCKED`；Gate 可以发现明显漏分类，但不在此首次设计 DTO、CAS 或 persistence boundary。
    - 常见误判：把明显留白当成“实现时再决定”，会让两个 worker 各自选择不同的 API、identity 或 recovery 语义。
 
-## 返回 router
+## 输出
 
-返回 initial Spec Gate result，或 follow-up 更新后的 `spec.md`、`contract-design.md` disposition、Acceptance evidence 与 planning readiness；主 thread 完成文档写入与 focused validation。initial PASSED 授权 contract ensemble 进入 planning；implementation、verification、merge 与 release 由后续阶段处理。
+返回初始 Spec Gate 结果（阻塞时给出准确缺口与恢复动作），或 follow-up 更新后的 `spec.md`、`contract-design.md` disposition、Acceptance evidence 与 planning readiness。汇报读 [Handoff](../req-align/references/handoff.md)。独立调用停在 Spec 结果；经 req-align 调用则返回原入口，由它检查生命周期和 planning 交接。

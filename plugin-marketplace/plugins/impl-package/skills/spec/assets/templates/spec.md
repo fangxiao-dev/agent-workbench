@@ -105,7 +105,7 @@
 
 ### Journey 变体
 
-<!-- 与 `### Journeys` 同级，runtime 不解析；写法见 req-align 的 references/acceptance-contract.md。涉及权限或数据范围的每个步骤写变体或“不适用”行；`J1-S?` 等占位换成真实 step id 或删除。 -->
+<!-- 与 `### Journeys` 同级，runtime 不解析；写法见 `/impl-package:spec` 的 `references/acceptance-contract.md`。涉及权限或数据范围的每个步骤写变体或“不适用”行；`J1-S?` 等占位换成真实 step id 或删除。 -->
 
 #### J1-S? <步骤简述>
 

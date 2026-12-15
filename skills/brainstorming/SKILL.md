@@ -116,7 +116,7 @@ digraph brainstorming {
 
 **Documentation:**
 
-- Persist the validated decision through the repository's canonical decision/spec owner and path. When `req-align` invoked brainstorming, return the converged decisions so `req-align` can update its owned `decision.md` / `spec.md` artifacts.
+- Persist the validated decision through the repository's canonical decision/spec owner and path. When called during requirement alignment, return the converged decisions to the calling stage: `/impl-package:decision` owns `decision.md`, and `/impl-package:spec` owns `spec.md`.
 - Use elements-of-style:writing-clearly-and-concisely skill if available
 - Do not commit or publish the design unless the user or repository workflow authorizes that action.
 

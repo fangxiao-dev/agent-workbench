@@ -19,8 +19,10 @@ EXPECTED_SKILLS = {
     "review-code",
     "review-code-by-spec",
     "safety-review",
-    "architecture-review",
+    "architecture",
     "req-align",
+    "decision",
+    "spec",
 }
 
 # Merged/renamed skill directories (slim refactor): the flat skill set above
@@ -34,6 +36,7 @@ LEGACY_SKILL_DIRS = {
     "create-task-dag",
     "execution-boundaries",
     "review-code-by-standards",
+    "architecture-review",
 }
 
 
@@ -161,7 +164,7 @@ def test_plugin_exposes_the_slimmed_flat_skill_set() -> None:
 
 def test_grilling_is_the_standalone_question_protocol() -> None:
     grilling = (ROOT / "skills" / "grilling" / "SKILL.md").read_text(encoding="utf-8")
-    spec_gate = (PLUGIN / "skills" / "req-align" / "references" / "spec-gate.md").read_text(
+    spec_gate = (PLUGIN / "skills" / "spec" / "references" / "spec-gate.md").read_text(
         encoding="utf-8"
     )
 

@@ -31,7 +31,12 @@
 | improve-codebase-architecture | `mattpocock/skills` | `npx skills add mattpocock/skills@improve-codebase-architecture -g -y` | 已放入 `skills/improve-codebase-architecture/`；已同步上游（YAGNI 范围 + harness-neutral subagent） |
 | grilling | `mattpocock/skills` | `npx skills add mattpocock/skills@grilling -g -y` | 已放入 `skills/grilling/`；上游 frontier-rounds 基线 + 本地成熟度自适应聚焦、穷尽式分批、Decision 内容深度与延后 writeback；曾作为普通 Skill 被 `grill-me-smartly` 复用（该 skill 已于 2026-12-14 删除），历史 `grilling-waves` 已完全吸收，不保留 active entry |
 | handoff | `mattpocock/skills` | `npx skills add mattpocock/skills@handoff -g -y` | 已放入 `skills/handoff/` |
-| teach | `mattpocock/skills` | `npx skills add mattpocock/skills@teach -g -y` | 已放入 `skills/teach/`；`agents/openai.yaml` 禁止隐式调用 |
+| lets-study | `mattpocock/skills` 的 `teach` | 迁移已有本地副本 | 已重命名为 `skills/lets-study/`；沿用课程和学习记录，保留显式调用 |
+| in-your-own-words、sharpen | [Cursor pstack](https://github.com/cursor/plugins/tree/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack) | 固定版本源码引入 | `skills/in-your-own-words/`、`skills/sharpen/` 保留 MIT LICENSE，补充 Codex 显式调用元数据；`sharpen` 改写提示时保留原任务授权 |
+| reframe、how、why-this | Cursor pstack 的 `reframe`、`how`、`teach` / `why` | 本地改编 | 位于 `skills/` 下的同名目录；使用工作台已有的只读调查能力 |
+| typescript-best-practices、write-technical-for-human | Cursor pstack 的 `typescript-best-practices`、`technical-writing` | 本地改编 | 位于 `skills/` 下的同名目录；分别调整类型示例与技术写作规则 |
+| reflect、attack-the-premise、deterministic-it | Cursor pstack 的 `reflect` / `automate-me`、`principle-attack-the-premise`、`no-prose` | 本地改编 | 位于 `skills/` 下的同名目录；`attack-the-premise` 也供 `principal-engineer` 按需读取 |
+| architecture、validation-harness | Cursor pstack 的 `architect`、架构原则、`create-verification-skill` / `maintain-verification-skill` | 方法吸收 | 并入现有 `impl-package` 架构入口和 `skills/validation-harness/` |
 | writing-for-agents | `mattpocock/skills` | `npx skills add mattpocock/skills@writing-for-agents -g -y` | 上游自 `writing-great-skills` 重命名；已放入 `skills/writing-for-agents/`；`write-skill-smartly` 已改引用 |
 | resolving-merge-conflicts | `mattpocock/skills` | `npx skills add mattpocock/skills@resolving-merge-conflicts -g -y` | 已放入 `skills/resolving-merge-conflicts/` |
 | wait-what | `mattpocock/skills` | `npx skills add mattpocock/skills@wait-what -g -y` | 已放入 `skills/wait-what/` |
@@ -50,6 +55,7 @@
 
 ## 说明
 
-- 只登记第三方 skills，不登记本仓库自建 skills。
+- pstack 条目基于固定提交 `67f6abcbeaa4b549c30f7fd7074424b3f747dcab`，上游许可见 [MIT LICENSE](licenses/pstack-MIT.txt)。
+- 只登记第三方 skills 及其本地改编，不登记完全由本仓库自建的 skills。
 - 独立第三方 skill 放在 `skills/<name>/`；plugin-owned skill 放在 `plugin-marketplace/plugins/<plugin>/skills/<name>/`。
 - 如需修改第三方 skill，直接修改正式副本；更新上游时先拉到临时位置，再人工对比合并。

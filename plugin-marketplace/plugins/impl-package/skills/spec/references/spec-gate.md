@@ -4,7 +4,7 @@
 
 ## Gate inputs
 
-Gate 读取当前 `spec.md`、其“Spec 设计范围”、从属 `contract-design.md`、Decision outcomes、repository facts 与 Acceptance Semantics。`contract-design.md` 与 `spec.md` 共用 Status、approval 和 Gate，不形成第二套 behavior contract；`not-required` 必须说明 `spec.md` 如何完整承担精确语义。未触及的既有 Spec 只在下次 req-align 时补齐。
+Gate 读取当前 `spec.md`、其“Spec 设计范围”、从属 `contract-design.md`、Decision outcomes、repository facts 与 Acceptance Semantics。`contract-design.md` 与 `spec.md` 共用 Status、approval 和 Gate，不形成第二套 behavior contract；`not-required` 必须说明 `spec.md` 如何完整承担精确语义。未触及的既有 Spec 只在下次修订时补齐。
 
 ## Pass criteria
 

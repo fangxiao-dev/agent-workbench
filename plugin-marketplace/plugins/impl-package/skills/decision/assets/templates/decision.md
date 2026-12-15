@@ -11,7 +11,7 @@
 
 ## 1. 需求定义（Focused PRD）
 
-<!-- 聚焦表达本次变化的产品需求，不复制 spec 的字段级合同、状态机、错误处理或逐条 Acceptance Criteria。写作和 Gate 判断须遵循 `req-align/references/requirement-inputs.md` 与 `req-align/references/focused-prd.md`：第一版承接已确认的口头/文档输入；后续版本先读取当前 D/S，再合并本次 delta。存在条件式产品信号时，在相关小节内补充回答；不要为未出现的信号制造空章节。 -->
+<!-- 聚焦表达本次变化的产品需求，不复制 spec 的字段级合同、状态机、错误处理或逐条 Acceptance Criteria。写作和 Gate 判断须遵循 `decision/references/requirement-inputs.md` 与 `decision/references/focused-prd.md`：第一版承接已确认的口头/文档输入；后续版本先读取当前 D/S，再合并本次 delta。存在条件式产品信号时，在相关小节内补充回答；不要为未出现的信号制造空章节。 -->
 
 ### 1.1 目标受益者与使用 / 调用情境
 

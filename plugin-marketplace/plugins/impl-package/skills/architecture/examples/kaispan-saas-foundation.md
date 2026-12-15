@@ -1,6 +1,6 @@
 # Worked Example — KaiSpan SaaS Foundation Review
 
-A concrete instantiation of the `architecture-review` methodology for a multi-tenant B2B SaaS platform (KaiSpan: German/EU B2B, Supabase Auth as identity provider, own DB as source of truth for orgs/membership/RBAC/billing). Use it as a model for adapting the generic domain catalog to a real system — not as a checklist to copy verbatim.
+A concrete instantiation of the [Architecture review method](../references/review.md) for a multi-tenant B2B SaaS platform (KaiSpan: German/EU B2B, Supabase Auth as identity provider, own DB as source of truth for orgs/membership/RBAC/billing). Use it as a model for adapting the generic domain catalog to a real system — not as a checklist to copy verbatim.
 
 This example is intentionally SaaS-heavy. Do not import its tenant, billing, supplier, or file gates into unrelated systems unless the reviewed system actually has those concerns. For an internal single-tenant job runner, for example, tenant isolation may be `not-applicable` while idempotency, audit, and worker leasing become the real foundation gates.
 

@@ -19,7 +19,7 @@
 
 ## State schema
 
-`package check-spec [--spec <repo-relative spec.md>]`（缺省为 `<package>/spec.md`）不需要 state，执行与 `package validate`/`package init` 相同的 §7 解析和章节覆盖检查，有遗漏时非零退出并列出章节；req-align 在 init 前用它做 Spec Gate。
+`package check-spec [--spec <repo-relative spec.md>]`（缺省为 `<package>/spec.md`）不需要 state，执行与 `package validate`/`package init` 相同的 §7 解析和章节覆盖检查，有遗漏时非零退出并列出章节；`/impl-package:spec` 在 init 前用它做 Spec Gate。
 
 ```json
 {

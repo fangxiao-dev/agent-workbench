@@ -6,7 +6,7 @@ Derive one exact status from recorded Markdown gate facts and downstream closure
 
 - `Decision blocked: investigation pending`: Decision is `BLOCKED` and the blocker is an unfinished permitted or authorization-pending investigation.
 - `Decision blocked: owner decision pending`: Decision is `BLOCKED` and the blocker is an owner choice rather than investigation.
-- `Decision passed / ready for Spec`: Decision is `PASSED` and Spec has not yet been created or evaluated.
+- `Decision passed / ready for Spec`: Decision is `PASSED` and Spec has not yet been created or checked against the selected direction. After a decision-only change in direction, a prior Spec PASS that covers the old direction does not make the current change ready for planning.
 - `Spec blocked: contract or owner decision pending`: Spec is `BLOCKED`; name the exact missing contract, evidence, or owner decision and do not hand off to planning.
 - `ready for implementation planning`: Decision and Spec are `PASSED`, with no recorded downstream package-closure evidence gap.
 - `implementation may proceed, package closure evidence pending`: Decision and Spec are `PASSED`, and downstream records explicitly name implementation, verification, backfill, or merge evidence that remains open.

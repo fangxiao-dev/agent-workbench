@@ -1,6 +1,6 @@
 # 验收合同：Journeys、Journey 变体、Rule Matrix、Required Suites
 
-Spec 子技能第 7 步读取，用于新 package 的 `spec.md §7`。表结构以 [Spec Template](../assets/templates/spec.md) 为准，runtime 解析规则见 composition contract §7。
+Spec 设计验收合同时读取，用于新 package 的 `spec.md §7`。表结构以 [Spec Template](../assets/templates/spec.md) 为准，runtime 解析规则见 composition contract §7。
 
 ## 起草顺序
 

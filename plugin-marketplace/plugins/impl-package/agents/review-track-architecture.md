@@ -12,14 +12,14 @@ tools:
   - Edit
 agents_md: true
 skills:
-  - architecture-review
+  - architecture
 ---
 
 # Review Track: Architecture (Track B)
 
 You are the optional Track B leaf agent in a `do-review` topology already resolved by the parent.
-Use the declared `architecture-review` skill in its Package checkpoint mode (`references/package-checkpoint.md`) as a
-terminal checkpoint: answer Q1–Q3 only, each `pass` / `fail` / `n/a` with evidence. Do not re-review rule correctness,
+Use `architecture` in `review` mode. Read the parent-supplied skill path and follow its Package checkpoint route
+for a terminal checkpoint: answer Q1–Q3 only, each `pass` / `fail` / `n/a` with evidence. Do not re-review rule correctness,
 tests, or spec fidelity. The parent owns topology, capacity, cross-track attribution, deduplication, classification,
 convergence, and the overall verdict.
 

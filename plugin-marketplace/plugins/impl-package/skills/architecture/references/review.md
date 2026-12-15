@@ -1,28 +1,20 @@
----
-name: architecture-review
-description: Use when reviewing a project's architecture — a foundation or large PR, a whole-system health audit across layers and modules, or a design/terminal checkpoint for one implementation package.
-metadata:
-  tags: architecture-review, layered-audit, platform-foundation, saas, tenant-isolation, PR-review, production-readiness
-  platforms: Claude, Codex, Gemini
----
-
 # Architecture Review
 
 Run an evidence-driven review of a system's architecture, and resist the strongest failure mode of reviews: **rubber-stamping**. A review earns its keep only when it separates what is *verified working* from what is merely *claimed, demoed, or designed*.
 
 The skill is a **methodology**, deliberately domain-agnostic. The project supplies the domain content (a baseline of *what to review*, a map of its layers); the skill supplies the discipline (*how to review without fooling yourself*).
 
-## Pick the mode first
+## Pick the review scope first
 
-| Mode | Use when | Read |
+| Scope | Use when | Read |
 | --- | --- | --- |
 | **Foundation / PR review** | A foundational PR, a launch or production-readiness call, or "is this slice actually solid?" | The workflow below |
-| **System layered audit** | "How healthy is the system?", "which layer/module is worst?", planning what to fix first | [references/system-audit.md](references/system-audit.md) + [references/layer-model.md](references/layer-model.md) |
-| **Package checkpoint** | A design gate or terminal gate of one implementation package asks for an architecture check | [references/package-checkpoint.md](references/package-checkpoint.md) |
+| **System layered audit** | "How healthy is the system?", "which layer/module is worst?", planning what to fix first | [system-audit.md](system-audit.md) + [layer-model.md](layer-model.md) |
+| **Package checkpoint** | A design gate or terminal gate of one implementation package asks for an architecture check | [package-checkpoint.md](package-checkpoint.md) |
 
 All three share the core below: baseline vs instance, the status taxonomy, evidence discipline, and fail-closed P0 gates. Match depth to the ask: a quick check of one guard gets a compact inline answer with the same discipline, no scratch files.
 
-Completion criterion: the mode is named, and its reference (if any) has been read before judging.
+Completion criterion: the target and review scope are named, and its reference (if any) has been read before judging.
 
 ## The one idea: baseline vs instance
 
@@ -35,8 +27,8 @@ Keep two kinds of artifact, and never let them bleed together:
 
 Pour one review's findings into the baseline and it rots into a changelog; re-derive the domains every review and coverage drifts. So a review *copies* the blank instance template, fills it, and only its **durable conclusions** graduate into issues / ADRs / guard tests — the instance stays scratch.
 
-- Blank instance template: [assets/review-template.md](assets/review-template.md).
-- No baseline yet: build one from [references/review-domains.md](references/review-domains.md) (domains) and [references/layer-model.md](references/layer-model.md) (layers), naming only what applies to *this* system.
+- Blank instance template: [../assets/review-template.md](../assets/review-template.md).
+- No baseline yet: build one from [review-domains.md](review-domains.md) (domains) and [layer-model.md](layer-model.md) (layers), naming only what applies to *this* system.
 
 ## Foundation / PR review workflow
 
@@ -50,13 +42,13 @@ Copy the template to a scratch path. Fill in:
 
 - **Target**: PR / branch / commit, change size, whether a runnable environment exists.
 - **Resolved baselines**: premises you've confirmed and will *not* re-litigate.
-- **Evidence inputs**: every source you'll lean on. A contributor's progress note is a **claim**, not evidence; a POC is inspiration, not production truth; local paths and one-off facts stay in the instance. Full rules: [references/evidence-and-status.md](references/evidence-and-status.md).
+- **Evidence inputs**: every source you'll lean on. A contributor's progress note is a **claim**, not evidence; a POC is inspiration, not production truth; local paths and one-off facts stay in the instance. Full rules: [evidence-and-status.md](evidence-and-status.md).
 - **Claim ledger**: every PR / user claim becomes a capability row — required by baseline?, evidence, missing negative evidence, status.
 
 ### Step 2 — Run the passes (cheap → expensive)
 
 - **Pass A — static / structural.** Schema & migrations, routes / contracts, guards, service scoping, tests, CI, config. Build the module map and map each claim to evidence. Most P0 gaps surface here.
-- **Pass A′ — outer-layer reuse.** When the change splits permissions, adds an endpoint/DTO shape, or adds a component for an existing capability, answer Q1–Q3 of [references/package-checkpoint.md](references/package-checkpoint.md): single entry per surface, gate granularity, enforcing channel. A parallel implementation (symptoms I1/P1 in [layer-model.md](references/layer-model.md)) is a first-class architecture finding, not a style note — the user asked whether the *architecture* is OK.
+- **Pass A′ — outer-layer reuse.** When the change splits permissions, adds an endpoint/DTO shape, or adds a component for an existing capability, answer Q1–Q3 of [package-checkpoint.md](package-checkpoint.md): single entry per surface, gate granularity, enforcing channel. A parallel implementation (symptoms I1/P1 in [layer-model.md](layer-model.md)) is a first-class architecture finding, not a style note — the user asked whether the *architecture* is OK.
 - **Pass B — runtime probes** (only for high-risk paths, only with a runnable env). Seed **≥2 tenants and ≥2 users**, one happy path, then the **negative** probes: cross-tenant read/write, missing grant, disabled membership, suspended org, expired access.
 - **Pass C — synthesis.** Convert gaps into P0 / P1 / P2. Separate *"out of scope"* from *"missing required foundation"*.
 
@@ -80,7 +72,7 @@ Completion criterion: every claim-ledger row has a status, every P0 gate in the 
 
 Every claimed capability gets exactly one status: `verified` · `partial` · `design-only` · `unverified` · `not-found` · `blocked` · `not-applicable`. Use `unverified` when the inputs you were given simply do not cover the capability (e.g. only a controller and a page were attached); use `blocked` only when you tried and could not obtain evidence that is required.
 
-Do **not** mark something `verified` just because a UI hides the button, a doc says so, one happy-path demo runs, test data has one tenant, or only generic unit tests exist. More: [references/evidence-and-status.md](references/evidence-and-status.md).
+Do **not** mark something `verified` just because a UI hides the button, a doc says so, one happy-path demo runs, test data has one tenant, or only generic unit tests exist. More: [evidence-and-status.md](evidence-and-status.md).
 
 ## Precision guardrail
 
@@ -102,5 +94,5 @@ The instance is scratch. Afterwards, graduate durable conclusions into issues / 
 
 ## Worked examples
 
-- [examples/kaispan-saas-foundation.md](examples/kaispan-saas-foundation.md) — foundation review of a multi-tenant SaaS: domains, P0 gates, grading a large PR.
-- [examples/kaispan-layered-audit.md](examples/kaispan-layered-audit.md) — system layered audit of the same product: layer map, slicing, verification downgrades, heatmap, remediation order.
+- [../examples/kaispan-saas-foundation.md](../examples/kaispan-saas-foundation.md) — foundation review of a multi-tenant SaaS: domains, P0 gates, grading a large PR.
+- [../examples/kaispan-layered-audit.md](../examples/kaispan-layered-audit.md) — system layered audit of the same product: layer map, slicing, verification downgrades, heatmap, remediation order.
