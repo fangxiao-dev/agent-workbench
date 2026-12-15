@@ -1,0 +1,5 @@
+interface:
+  display_name: "Attack the Premise"
+  short_description: "用对照证据检验反复失败的方案所依赖的前提"
+policy:
+  allow_implicit_invocation: false

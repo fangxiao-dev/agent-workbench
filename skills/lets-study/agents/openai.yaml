@@ -1,0 +1,5 @@
+interface:
+  display_name: "Let's Study"
+  short_description: "Learn across sessions in a guided workspace"
+policy:
+  allow_implicit_invocation: false

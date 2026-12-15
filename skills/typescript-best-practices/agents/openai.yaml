@@ -1,0 +1,5 @@
+interface:
+  display_name: "TypeScript Best Practices"
+  short_description: "设计或审阅 TypeScript 类型、状态与数据边界"
+policy:
+  allow_implicit_invocation: false

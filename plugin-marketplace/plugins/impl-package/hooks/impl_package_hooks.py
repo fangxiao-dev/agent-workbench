@@ -1,8 +1,7 @@
 """Host lifecycle hooks for Impl-Package (Codex and Claude Code).
 
-This module only protects machine-owned state and supplies a read-only resume
-capsule. Business state, acceptance, and Gate decisions remain owned by the
-Impl-Package skills and semantic CLI.
+Protect machine-owned state, admit pre-registered Claude Agent calls, and
+supply a read-only resume capsule. The semantic CLI owns workflow facts.
 """
 
 from __future__ import annotations
@@ -205,6 +204,8 @@ def _pre_tool_use() -> int:
             return 0
         tool_name = event.get("tool_name")
         tool_input = event.get("tool_input")
+        if tool_name in {"Agent", "Task"}:
+            return _agent_pre_tool_use(event)
         if tool_name == "apply_patch":
             if not isinstance(tool_input, dict) or not isinstance(tool_input.get("command"), str):
                 raise HookError("PreToolUse apply_patch event is missing tool_input.command")
@@ -249,9 +250,9 @@ def _pre_tool_use() -> int:
         return 0
 
 
-def _load_binding(repo_root: Path, session_id: str) -> tuple[dict[str, Any] | None, str | None]:
+def _load_binding(repo_root: Path, session_id: str, *, allow_default: bool = True) -> tuple[dict[str, Any] | None, str | None]:
     binding_path_ = _binding_path(repo_root, session_id)
-    if not binding_path_.is_file() and session_id != DEFAULT_SESSION_ID:
+    if allow_default and not binding_path_.is_file() and session_id != DEFAULT_SESSION_ID:
         # Hosts without session ids fall back to the repository-level binding.
         fallback = _binding_path(repo_root, DEFAULT_SESSION_ID)
         if fallback.is_file():
@@ -287,6 +288,91 @@ def _load_binding(repo_root: Path, session_id: str) -> tuple[dict[str, Any] | No
     ):
         return None, "the activated package no longer exists in this worktree"
     return {**payload, "package_path": package}, None
+
+
+def _dispatch_directory(repo: Path, session_id: str) -> Path:
+    directory = _binding_path(repo, session_id).with_suffix(".dispatches")
+    if directory.is_symlink():
+        raise HookError("dispatch permit directory must not be a symlink")
+    return directory
+
+
+def _deny_agent(reason: str) -> int:
+    _json_dump({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": f"Impl-Package dispatch blocked: {reason}",
+    }})
+    return 0
+
+
+def _agent_pre_tool_use(event: dict[str, Any]) -> int:
+    cwd = event.get("cwd")
+    if not isinstance(cwd, str) or not cwd:
+        return _deny_agent("host event is missing cwd")
+    try:
+        repo = _repo_root(Path(cwd))
+    except (HookError, OSError) as error:
+        if "not a git repository" in str(error).lower():
+            return 0  # No package can be bound outside a Git worktree.
+        return _deny_agent(f"cannot resolve worktree: {error}")
+    try:
+        session_id = _session_id(event.get("session_id"))
+        binding, warning = _load_binding(repo, session_id, allow_default=False)
+        if warning:
+            return _deny_agent(warning)
+        if binding is None:
+            return 0
+        if session_id == DEFAULT_SESSION_ID:
+            return _deny_agent("the host must provide a session id")
+        tool_input = event.get("tool_input")
+        if not isinstance(tool_input, dict):
+            return _deny_agent("host event is missing Agent input")
+        from dispatch_guard import admit
+
+        admit(_dispatch_directory(repo, session_id), binding["package_path"], _git(repo, "rev-parse", "HEAD"), tool_input)
+    except Exception as error:
+        # A non-denying hook error would let the host start an unchecked Agent.
+        session_hint = event.get("session_id")
+        suffix = (
+            f" (dispatch-prepare --session-id {session_hint})"
+            if isinstance(session_hint, str) and SESSION_RE.fullmatch(session_hint)
+            else ""
+        )
+        return _deny_agent(str(error)[:500] + suffix)
+    return 0  # Preserve the host's normal permission decision.
+
+
+def _dispatch_cli(args: argparse.Namespace) -> int:
+    from dispatch_guard import StateError, finish, prepare
+
+    session_id = _session_id(args.session_id)
+    if session_id == DEFAULT_SESSION_ID:
+        raise HookError("dispatch requires the host session id; pass --session-id if it is not exported")
+    repo = _repo_root(Path.cwd())
+    binding, warning = _load_binding(repo, session_id, allow_default=False)
+    if binding is None:
+        raise HookError(warning or f"activate the current package with --session-id {session_id} before preparing a dispatch")
+    package = binding["package_path"]
+    directory = _dispatch_directory(repo, session_id)
+    try:
+        if args.command == "dispatch-prepare":
+            intent = _load_dispatch_intent(args.intent)
+            result = prepare(directory, package, _git(repo, "rev-parse", "HEAD"), intent,
+                             Path(args.prompt).read_text(encoding="utf-8-sig"), args.agent_type)
+        else:
+            result = finish(directory, package, args.permit, receipt=args.receipt,
+                            failed=args.failed, owner_token=args.owner_token)
+    except (StateError, OSError, ValueError, KeyError, TypeError) as error:
+        raise HookError(str(error)) from error
+    _json_dump(result)
+    return 0
+
+
+def _load_dispatch_intent(path: str) -> dict[str, Any]:
+    intent = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    if not isinstance(intent, dict):
+        raise ValueError("dispatch intent must be a JSON object")
+    return intent
 
 
 def _render_situation(package: Path) -> dict[str, Any]:
@@ -438,7 +524,19 @@ def _build_parser() -> argparse.ArgumentParser:
     activate.add_argument("--session-id")
     deactivate = subparsers.add_parser("deactivate", help="remove the current session binding")
     deactivate.add_argument("--session-id")
-    subparsers.add_parser("pre-tool-use", help="run the PreToolUse state guard")
+    prepare = subparsers.add_parser("dispatch-prepare", help="validate and pre-register one native Claude Agent call")
+    prepare.add_argument("--session-id")
+    prepare.add_argument("--intent", required=True, help="dispatch JSON file without receipt/outcome/returned")
+    prepare.add_argument("--prompt", required=True, help="exact Agent prompt file without the permit prefix")
+    prepare.add_argument("--agent-type", required=True, help="the exact Agent subagent_type")
+    finish = subparsers.add_parser("dispatch-finish", help="record the host receipt or cancel an unsuccessful dispatch")
+    finish.add_argument("--session-id")
+    finish.add_argument("--permit", required=True)
+    completion = finish.add_mutually_exclusive_group(required=True)
+    completion.add_argument("--receipt", help="actual host dispatch receipt")
+    completion.add_argument("--failed", help="actual host failure, or reason an unused permit was cancelled")
+    finish.add_argument("--owner-token", help="lease owner token, only used when releasing a failed dispatch")
+    subparsers.add_parser("pre-tool-use", help="run the PreToolUse state and dispatch guard")
     subparsers.add_parser("session-start", help="run the SessionStart resume hook")
     return parser
 
@@ -450,6 +548,8 @@ def main(argv: list[str] | None = None) -> int:
             return _activate(args.package, args.session_id)
         if args.command == "deactivate":
             return _deactivate(args.session_id)
+        if args.command in {"dispatch-prepare", "dispatch-finish"}:
+            return _dispatch_cli(args)
         if args.command == "pre-tool-use":
             return _pre_tool_use()
         if args.command == "session-start":

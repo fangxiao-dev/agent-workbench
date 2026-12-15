@@ -1,0 +1,5 @@
+interface:
+  display_name: "Reframe"
+  short_description: "用专业术语和相邻领域的视角重述问题"
+policy:
+  allow_implicit_invocation: false

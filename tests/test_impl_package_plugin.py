@@ -19,8 +19,10 @@ EXPECTED_SKILLS = {
     "review-code",
     "review-code-by-spec",
     "safety-review",
-    "architecture-review",
+    "architecture",
     "req-align",
+    "decision",
+    "spec",
 }
 
 # Merged/renamed skill directories (slim refactor): the flat skill set above
@@ -34,6 +36,7 @@ LEGACY_SKILL_DIRS = {
     "create-task-dag",
     "execution-boundaries",
     "review-code-by-standards",
+    "architecture-review",
 }
 
 
@@ -96,7 +99,9 @@ def test_claude_hooks_use_native_schema_and_plugin_root() -> None:
                 assert hook["type"] == "command"
                 assert "${CLAUDE_PLUGIN_ROOT}/hooks/impl_package_hooks.py" in hook["command"]
                 assert isinstance(hook["timeout"], int)
-    assert hooks_config["hooks"]["PreToolUse"][0]["matcher"] == "^(Edit|Write|MultiEdit)$"
+    pre_tool = hooks_config["hooks"]["PreToolUse"]
+    assert {entry["matcher"] for entry in pre_tool} == {"^(Edit|Write|MultiEdit)$", "^(Agent|Task)$"}
+    assert all("pre-tool-use" in hook["command"] for entry in pre_tool for hook in entry["hooks"])
     assert hooks_config["hooks"]["SessionStart"][0]["matcher"] == "^(startup|resume|clear|compact)$"
     serialized = json.dumps(hooks_config)
     assert "commandWindows" not in serialized
@@ -136,13 +141,16 @@ def test_do_review_owns_the_judgment_heuristics() -> None:
 
 def test_plugin_exposes_the_slimmed_flat_skill_set() -> None:
     skill_files = sorted((PLUGIN / "skills").glob("*/SKILL.md"))
-    names = {
-        re.search(r"^name:\s*([^\s]+)\s*$", path.read_text(encoding="utf-8"), re.MULTILINE).group(1)
-        for path in skill_files
-    }
+    names = set()
+    for path in skill_files:
+        frontmatter = path.read_text(encoding="utf-8").split("---", 2)[1]
+        match = re.search(r"^name:\s*([^\s]+)\s*$", frontmatter, re.MULTILINE)
+        assert match, f"missing skill name: {path}"
+        name = match.group(1)
+        assert name == path.parent.name, f"skill name {name!r} does not match directory {path.parent.name!r}"
+        names.add(name)
 
     assert names == EXPECTED_SKILLS
-    assert len(skill_files) == len(EXPECTED_SKILLS)
     for legacy in LEGACY_SKILL_DIRS:
         assert not (PLUGIN / "skills" / legacy / "SKILL.md").exists(), f"{legacy} should be merged away"
     assert not (PLUGIN / "skills" / "investigate-before-implement").exists()
@@ -161,7 +169,7 @@ def test_plugin_exposes_the_slimmed_flat_skill_set() -> None:
 
 def test_grilling_is_the_standalone_question_protocol() -> None:
     grilling = (ROOT / "skills" / "grilling" / "SKILL.md").read_text(encoding="utf-8")
-    spec_gate = (PLUGIN / "skills" / "req-align" / "references" / "spec-gate.md").read_text(
+    spec_gate = (PLUGIN / "skills" / "spec" / "references" / "spec-gate.md").read_text(
         encoding="utf-8"
     )
 

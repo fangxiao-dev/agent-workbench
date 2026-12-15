@@ -627,7 +627,7 @@ def test_journey_variant_section_after_required_suites_still_parses(tmp_path: Pa
 
 
 def test_filled_spec_template_with_variants_passes_check_spec_and_init(tmp_path: Path) -> None:
-    template = (ROOT / "plugin-marketplace/plugins/impl-package/skills/req-align/assets/templates/spec.md").read_text(encoding="utf-8")
+    template = (ROOT / "plugin-marketplace/plugins/impl-package/skills/spec/assets/templates/spec.md").read_text(encoding="utf-8")
     fixture_journey = SPEC[SPEC.index("#### J1 "):SPEC.index("### Rule Matrix")]
     fixture_suites = SPEC[SPEC.index("| Suite | Kind |"):]
     spec = template[:template.index("#### J1 <终态>")] + fixture_journey + template[template.index("\n### Journey 变体\n") + 1:]

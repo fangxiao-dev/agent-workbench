@@ -1,0 +1,5 @@
+interface:
+  display_name: "Write Technical For Human"
+  short_description: "为人类读者撰写或审阅技术文档与 PR 描述"
+policy:
+  allow_implicit_invocation: false

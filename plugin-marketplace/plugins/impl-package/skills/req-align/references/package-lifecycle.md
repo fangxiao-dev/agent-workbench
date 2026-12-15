@@ -11,7 +11,13 @@
 
 D/S/P 只是可选的可读别名；initial Decision/Spec/Plan bundle 只保留一次最终 owner approval，普通编辑和后续 package 更新均直接沿用该 approval。Git commit 是跨 session 比较和历史审计的唯一版本锚点。
 
-`contract-design.md` 是当前 `spec.md` 的从属 artifact：与 `spec.md` 共用 Status、审批与 Spec Gate，没有独立 alias、revision、状态或生命周期。每个新建或被修订的 Spec 都生成该文件；默认 `Disposition: detailed`，精确语义已由 `spec.md` 完整承担时使用 `Disposition: not-required` 并写明理由。未触及的既有 Spec 到下次 req-align 再补齐。
+`contract-design.md` 是当前 `spec.md` 的从属 artifact：与 `spec.md` 共用 Status、审批与 Spec Gate，没有独立 alias、revision、状态或生命周期。每个新建或被修订的 Spec 都生成该文件；默认 `Disposition: detailed`，精确语义已由 `spec.md` 完整承担时使用 `Disposition: not-required` 并写明理由。未触及的既有 Spec 在下次修订时补齐。
+
+## 定位 package
+
+需要正式写入时先在 configured implementations root（默认 `docs/implementations/`）查找相关 package。没有相关 package 或不适合 patch 时按 initial；已有绑定但尚未完成初始 bundle 审批时继续 initial。已获 Owner 明确授权 patch 指定 package 时沿用该 package ID 和 current artifact 原路径。目标或 initial/patch 路由未定时询问 Owner；已有可靠路由则直接执行。
+
+独立调用 Decision 或 Spec 时，沿用调用方提供的有效绑定，缺少绑定才按上段解析；直接调用限定阶段，不是新建包或扩大写入范围的授权。只读评审使用提供的草稿或现有 artifact，返回 findings，不写入。下游只消费 canonical 路径和该 bundle 的记录。
 
 ## 影响路由
 

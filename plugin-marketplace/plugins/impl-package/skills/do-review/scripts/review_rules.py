@@ -103,7 +103,7 @@ STATE_TABLE = (
         "next_template": (
             {"pattern": "triage verify --id {finding}", "when": "_covered_pass", "when_text": "结论 PASS"},
             {"pattern": "triage reopen --id {finding}", "when": "_no_cut", "when_text": "结论 FAIL/UNCERTAIN"},
-            {"pattern": "triage reopen --id {finding} --root-cut <一句话>",
+            {"pattern": "triage reopen --id {finding} --root-cut <shrink|keep> --root-cut-reason <说明或合同依据>",
              "when": "_with_cut", "when_text": "第二次 reopen"},
             {"pattern": None, "when": "_uncovered", "when_text": "缺逐条结论"},
         ),
@@ -124,7 +124,8 @@ STATE_TABLE = (
         "row": 5, "name": "plan-fixing", "label": "方案修订中", "condition": "_has_open_plan_gap",
         "condition_text": "存在 open 的 plan-gap", "reason": "a plan gap is still open", "prepare": "open-plan-gap",
         "next_template": ({"pattern": "triage fixed --id {finding} --commit <修复提交>"},),
-        "alternatives_template": ({"pattern": "triage downgrade --id {finding} --reason <原因>"},),
+        "alternatives_template": ({"pattern": "triage downgrade --id {finding} --reason <原因>",
+                                   "when": "_plan_gap_can_downgrade"},),
         "edges": ({"target": "plan-recheck", "label": "triage fixed --commit"},
                   {"target": "plan-pass", "label": "triage downgrade（plan-gap 全部降级）",
                    "channel": "return-left"}),

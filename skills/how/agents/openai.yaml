@@ -1,0 +1,5 @@
+interface:
+  display_name: "How"
+  short_description: "顺着源码和运行路径解释系统如何运作"
+policy:
+  allow_implicit_invocation: false

@@ -23,7 +23,7 @@ flowchart LR
 
 讨论可以通过追问暴露隐藏取舍，也可以先质疑方案的前提、让多个参与方独立提出意见，或用一个可操作的原型帮助你判断。项目中的术语和重要设计理由可以同步澄清，让后续沟通不必反复解释同一件事。
 
-方向成熟后，正式需求对齐形成两类结果：Decision 说明为什么做、选什么方向；Spec 明确系统应该如何表现，以及权限、数据、失败恢复等共享约定。已有清晰需求时，可以直接进入对应阶段。
+方向成熟后，正式需求对齐形成两类结果：[Decision](../plugin-marketplace/plugins/impl-package/skills/decision/SKILL.md) 说明为什么做、选什么方向；[Spec](../plugin-marketplace/plugins/impl-package/skills/spec/SKILL.md) 明确系统应该如何表现，以及权限、数据、失败恢复等共享约定。需要判定合同影响、创建或接续包、衔接实施计划时，走 `req-align`。
 
 例如：“这些调研材料都放在 investigations 里，先帮我判断有哪些现实可行的方向。”可以从 [req-discover](../skills/req-discover/SKILL.md) 开始；需要正式方案时，由 [req-align](../plugin-marketplace/plugins/impl-package/skills/req-align/SKILL.md) 承接。
 
@@ -77,7 +77,7 @@ flowchart LR
 - **Lark International 办公协作与集成**：围绕文档、知识库、表格、多维表格、消息、日历、任务、审批和会议资料开展操作，也支持 SDK、事件和工作流集成。[Lark 入口](../skills/lark-skills/using-lark/SKILL.md) 区分一次性操作与应用代码集成；其服务范围是国际版 Lark。
 - **德国 DATEV 会计与税务知识**：查询科目、税码和导出规则，区分专业依据、具体客户配置与软件实际能力。[DATEV 入口](../skills/datev-tax-accounting/SKILL.md) 帮助明确适用条件和证据缺口，不用通用知识替代客户已批准的会计政策。
 - **Git、Issue 与任务协作**：管理分支、提交和冲突，起草与整理 Issue，核对 Issue/PR 关系和状态，也能把任务与讨论记录到本地任务管理库。涉及远程发布的动作遵循各入口的授权约定。
-- **把技术工作讲清楚**：将复杂结果改写成决策摘要、交接说明或进度页面，也可通过持续教学帮助用户理解概念和技能。
+- **解释技术工作与持续学习**：[how](../skills/how/SKILL.md) 追踪系统怎么运行；[why-this](../skills/why-this/SKILL.md) 解释一次改动或子系统及其设计原因；[lets-study](../skills/lets-study/SKILL.md) 延续跨会话的课程、练习和学习记录。
 
 这些专项能力提供工作方法、参考资料和部分工具，访问外部服务仍需要实际账号、连接和权限。仓库里的支持范围不等同于任何目标项目已经完成相应集成。
 

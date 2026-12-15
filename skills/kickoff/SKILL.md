@@ -10,7 +10,7 @@ description: 新需求从探索到可开工的一键编排：先复述理解等 
 ## 职责分工
 
 - **kickoff（Pipeline）**：编排主链、校验输入契约、维护角色池（PE / 设计审阅者 / 计划审阅者）、记录分诊轮次、阶段门禁、按阶段提示对应 Skill、硬原则与可选工具菜单（`optional_tools`，不卡门禁），为主设计师降载。
-- **下游 Skill**：管单阶段怎么做与包内产物关系（`discover -> req-discover`，`align（Decision + Spec）-> /impl-package:req-align`，`plan -> /impl-package:impl-planning + /impl-package:plan-review`）。
+- **下游 Skill**：管单阶段怎么做与包内产物关系（`discover -> req-discover`，`align -> /impl-package:req-align`，由它调用 `/impl-package:decision` 与 `/impl-package:spec`，`plan -> /impl-package:impl-planning + /impl-package:plan-review`）。
 - **审阅者**：独立只读，负责挑全漏洞，不替 Owner 做业务取舍；`align`（Decision 与 Spec 合并为一次审阅）续用同一 `reviewer`，`plan` 按 `plan-review` 登记独立 `plan-reviewer`（支持多轨标签，便于后续推翻或复审时复用）。
 - **主控 + PE**：负责四类分诊（往下钻 / 根部裁剪+人工兜底 / 交 PE / 驳回）与根部裁剪，PE 贯穿 `discover` 至 `plan`。
 

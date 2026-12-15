@@ -101,7 +101,10 @@ class KickoffTest(unittest.TestCase):
 
         self.run_cli("advance", "discover", "--pkg", pkg)
         self.run_cli("register", "--pkg", pkg, "--role", "pe", "--agent-id", "pe-1")
-        self.run_cli("advance", "align", "--pkg", pkg)
+        align = self.run_cli("advance", "align", "--pkg", pkg).stdout
+        self.assertIn("/impl-package:req-align", align)
+        self.assertIn("/impl-package:decision", align)
+        self.assertIn("/impl-package:spec", align)
 
         self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv-1")
         self.run_cli("round", "--pkg", pkg, "--stage", "align", "--verdict", "clean", "--summary", "首轮分诊")
