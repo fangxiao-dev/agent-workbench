@@ -611,3 +611,297 @@ def test_activate_falls_back_to_repository_default_binding_without_session_env(t
     assert deactivated == {"status": "deactivated", "session_id": "default"}
     assert not default_path.exists()
     assert binding_path(repo, "explicit-session").is_file()
+
+
+def agent_pre_event(
+    repo: Path,
+    session_id: str,
+    prompt: str,
+    *,
+    tool_name: str = "Agent",
+    tool_use_id: str = "toolu-1",
+    subagent_type: str = "general-purpose",
+) -> dict[str, object]:
+    return {
+        "session_id": session_id,
+        "cwd": str(repo.resolve()),
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool_name,
+        "tool_use_id": tool_use_id,
+        "tool_input": {"prompt": prompt, "subagent_type": subagent_type},
+        "permission_mode": "default",
+    }
+
+
+def agent_post_event(
+    repo: Path,
+    session_id: str,
+    prompt: str,
+    *,
+    tool_name: str = "Agent",
+    tool_use_id: str = "toolu-1",
+    tool_response: object | None = None,
+) -> dict[str, object]:
+    return {
+        "session_id": session_id,
+        "cwd": str(repo.resolve()),
+        "hook_event_name": "PostToolUse",
+        "tool_name": tool_name,
+        "tool_use_id": tool_use_id,
+        "tool_input": {"prompt": prompt, "subagent_type": "general-purpose"},
+        "tool_response": tool_response,
+        "permission_mode": "default",
+    }
+
+
+def agent_decision(result: subprocess.CompletedProcess[str]) -> dict[str, object]:
+    hook_output = assert_json_success(result)["hookSpecificOutput"]
+    assert isinstance(hook_output, dict)
+    assert hook_output["hookEventName"] == "PreToolUse"
+    return hook_output
+
+
+def trail_rows(package: Path) -> list[dict[str, object]]:
+    path = package / "execution" / "initial" / "trail.jsonl"
+    if not path.is_file():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def lease_files(package: Path) -> list[Path]:
+    directory = package / "execution" / "initial" / "leases"
+    return sorted(directory.glob("*.json")) if directory.is_dir() else []
+
+
+def test_agent_declared_dispatch_is_admitted_and_recorded_after_post(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    assert_json_success(activate(repo, package, "dispatch-session"))
+    prompt = "impl-dispatch: candidate=c-1 subject=ticket:aci-01 mode=investigate\nRead the requirements."
+
+    pre = run_hook(repo, "pre-tool-use", payload=agent_pre_event(repo, "dispatch-session", prompt))
+    assert pre.returncode == 0
+    assert pre.stdout == ""
+    assert pre.stderr == ""
+    assert trail_rows(package) == []
+
+    post = run_hook(
+        repo,
+        "post-tool-use",
+        payload=agent_post_event(repo, "dispatch-session", prompt, tool_response={"agentId": "agent-123"}),
+    )
+    assert post.returncode == 0
+    assert post.stdout == ""
+    assert post.stderr == ""
+
+    dispatch = next(row for row in trail_rows(package) if row.get("kind") == "dispatch")
+    assert dispatch["subject"] == "ticket:aci-01"
+    assert dispatch["candidate_id"] == "c-1"
+    assert dispatch["mode"] == "investigate"
+    assert dispatch["chosen"] == "investigate"
+    assert dispatch["worker"] == "general-purpose"
+    assert dispatch["receipt"] == "agent-123"
+    assert dispatch["outcome"] == "RUNNING"
+    assert dispatch["returned"] is False
+    assert str(dispatch["dispatch_id"]).startswith("claude-")
+    pending_dir = binding_path(repo, "dispatch-session").with_suffix(".dispatches")
+    assert list(pending_dir.glob("*.json")) == []
+
+
+def test_agent_dispatch_without_declaration_is_denied_with_format_hint(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    assert_json_success(activate(repo, package, "dispatch-session"))
+
+    result = run_hook(
+        repo,
+        "pre-tool-use",
+        payload=agent_pre_event(repo, "dispatch-session", "Read the requirements."),
+    )
+    hook_output = agent_decision(result)
+    assert hook_output["permissionDecision"] == "deny"
+    reason = hook_output["permissionDecisionReason"]
+    assert isinstance(reason, str)
+    assert "impl-dispatch:" in reason
+    assert "candidate=" in reason
+    assert trail_rows(package) == []
+
+
+def test_agent_dispatch_denies_mode_and_subject_mismatch(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    assert_json_success(activate(repo, package, "dispatch-session"))
+
+    wrong_subject = run_hook(
+        repo,
+        "pre-tool-use",
+        payload=agent_pre_event(
+            repo, "dispatch-session",
+            "impl-dispatch: candidate=c-1 subject=attempt mode=implement\nDo the work.",
+        ),
+    )
+    hook_output = agent_decision(wrong_subject)
+    assert hook_output["permissionDecision"] == "deny"
+    assert "implementation/fix subject must identify its owning ticket" in str(hook_output["permissionDecisionReason"])
+
+    wrong_mode = run_hook(
+        repo,
+        "pre-tool-use",
+        payload=agent_pre_event(
+            repo, "dispatch-session",
+            "impl-dispatch: candidate=c-1 subject=ticket:aci-01 mode=review\nReview the work.",
+        ),
+    )
+    hook_output = agent_decision(wrong_mode)
+    assert hook_output["permissionDecision"] == "deny"
+    assert "investigate|implement|fix|verify" in str(hook_output["permissionDecisionReason"])
+    assert trail_rows(package) == []
+
+
+def test_agent_dispatch_denies_draft_ticket(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    assert_json_success(activate(repo, package, "dispatch-session"))
+    ticket = package / "tickets/01-dismissal-and-rows.yaml"
+    ticket.write_text(
+        ticket.read_text(encoding="utf-8").replace("publicationStatus: approved", "publicationStatus: draft", 1),
+        encoding="utf-8",
+    )
+
+    result = run_hook(
+        repo,
+        "pre-tool-use",
+        payload=agent_pre_event(
+            repo, "dispatch-session",
+            "impl-dispatch: candidate=c-1 subject=ticket:aci-01 mode=investigate\nRead the requirements.",
+        ),
+    )
+    hook_output = agent_decision(result)
+    assert hook_output["permissionDecision"] == "deny"
+    reason = str(hook_output["permissionDecisionReason"])
+    assert "requires approved Tickets" in reason
+    assert "aci-01" in reason
+    assert trail_rows(package) == []
+
+
+def test_agent_dispatch_denies_global_blocking(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    assert_json_success(activate(repo, package, "dispatch-session"))
+    state_path = package / ".impl-package" / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["attemptHistory"][0]["gate"] = {
+        "verdict": "pass",
+        "comparisonCommit": git(repo, "rev-parse", "HEAD"),
+        "reason": "fixture",
+        "evidence": [],
+        "durableDeltas": [],
+        "noDurableDeltaReason": "fixture",
+    }
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    result = run_hook(
+        repo,
+        "pre-tool-use",
+        payload=agent_pre_event(
+            repo, "dispatch-session",
+            "impl-dispatch: candidate=c-1 subject=ticket:aci-02 mode=investigate\nRead the requirements.",
+        ),
+    )
+    hook_output = agent_decision(result)
+    assert hook_output["permissionDecision"] == "deny"
+    reason = str(hook_output["permissionDecisionReason"])
+    assert "frozen" in reason or "terminal" in reason
+    assert trail_rows(package) == []
+
+
+def test_agent_dispatch_denies_corrupt_trail(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    assert_json_success(activate(repo, package, "dispatch-session"))
+    execution = package / "execution" / "initial"
+    execution.mkdir(parents=True, exist_ok=True)
+    (execution / "trail.jsonl").write_text(
+        '{"kind":"checkpoint","subject":"attempt","seq":1}\n{"kind":"dispatch"\n',
+        encoding="utf-8",
+    )
+
+    result = run_hook(
+        repo,
+        "pre-tool-use",
+        payload=agent_pre_event(
+            repo, "dispatch-session",
+            "impl-dispatch: candidate=c-1 subject=ticket:aci-01 mode=investigate\nRead the requirements.",
+        ),
+    )
+    hook_output = agent_decision(result)
+    assert hook_output["permissionDecision"] == "deny"
+    reason = str(hook_output["permissionDecisionReason"])
+    assert "trail.jsonl" in reason
+    assert "第 2 行" in reason
+    assert "修复" in reason
+
+
+def test_agent_dispatch_acquires_declared_lease_and_records_it(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    assert_json_success(activate(repo, package, "dispatch-session"))
+    prompt = (
+        "impl-dispatch: candidate=c-1 subject=ticket:aci-01 mode=investigate resources=worktree:alpha\n"
+        "Read the requirements."
+    )
+
+    pre = run_hook(repo, "pre-tool-use", payload=agent_pre_event(repo, "dispatch-session", prompt, tool_use_id="toolu-lease"))
+    assert pre.returncode == 0
+    assert pre.stdout == ""
+    assert len(lease_files(package)) == 1
+
+    post = run_hook(
+        repo,
+        "post-tool-use",
+        payload=agent_post_event(
+            repo, "dispatch-session", prompt, tool_use_id="toolu-lease",
+            tool_response={"agent_id": "agent-lease"},
+        ),
+    )
+    assert post.returncode == 0
+    assert post.stdout == ""
+    dispatch = next(row for row in trail_rows(package) if row.get("kind") == "dispatch")
+    assert dispatch["resource_keys"] == ["worktree:alpha"]
+    assert dispatch["lease_id"]
+    assert dispatch["receipt"] == "agent-lease"
+    assert len(lease_files(package)) == 1
+
+
+def test_agent_dispatch_releases_declared_lease_when_post_fails(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    assert_json_success(activate(repo, package, "dispatch-session"))
+    prompt = (
+        "impl-dispatch: candidate=c-1 subject=ticket:aci-01 mode=investigate resources=worktree:alpha\n"
+        "Read the requirements."
+    )
+
+    pre = run_hook(repo, "pre-tool-use", payload=agent_pre_event(repo, "dispatch-session", prompt, tool_use_id="toolu-failed"))
+    assert pre.returncode == 0
+    assert pre.stdout == ""
+    assert len(lease_files(package)) == 1
+
+    post = run_hook(
+        repo,
+        "post-tool-use",
+        payload=agent_post_event(
+            repo, "dispatch-session", prompt, tool_use_id="toolu-failed",
+            tool_response={"error": "agent launch failed"},
+        ),
+    )
+    assert post.returncode == 0
+    warning = json.loads(post.stdout)
+    assert "systemMessage" in warning
+    assert "lease was released" in warning["systemMessage"]
+    assert lease_files(package) == []
+    assert trail_rows(package) == []
+
+
+def test_agent_dispatch_unbound_session_passes_through(tmp_path: Path) -> None:
+    repo, _ = make_repo(tmp_path)
+    result = run_hook(
+        repo,
+        "pre-tool-use",
+        payload=agent_pre_event(repo, "unbound-session", "No declaration and no binding."),
+    )
+    assert result.returncode == 0
+    assert result.stdout == ""
+    assert result.stderr == ""

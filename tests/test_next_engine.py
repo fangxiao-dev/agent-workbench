@@ -101,7 +101,7 @@ def _make_package(tmp_path: Path, *, tickets: dict | None = None, trail: list[di
 
 
 def _snapshot(package: Path):
-    return _build_snapshot(PackageReader(package, None))
+    return _build_snapshot(PackageReader(package))
 
 
 def _dispatch_event(**overrides) -> dict:
@@ -584,24 +584,25 @@ def test_hook_dispatch_preflight_rejects_corrupt_trail(tmp_path: Path) -> None:
         cwd=repo, text=True, capture_output=True, encoding="utf-8", check=False,
     )
     assert activation.returncode == 0, activation.stderr or activation.stdout
-    intent = {
-        "kind": "dispatch", "subject": "ticket:aci-01", "dispatch_id": "d-hook-corrupt",
-        "candidate_id": "c-hook-corrupt", "resource_keys": [], "mode": "implement",
-        "chosen": "implement", "worker": "worker-hook-corrupt",
+    event = {
+        "session_id": "corrupt-trail-session", "cwd": str(repo.resolve()),
+        "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": "toolu-corrupt",
+        "tool_input": {
+            "subagent_type": "general-purpose",
+            "prompt": "impl-dispatch: candidate=c-hook-corrupt subject=ticket:aci-01 mode=investigate\nRead the requirements.",
+        },
+        "permission_mode": "default",
     }
-    intent_path = tmp_path / "intent.json"
-    intent_path.write_text(json.dumps(intent, ensure_ascii=False), encoding="utf-8")
-    prompt_path = tmp_path / "prompt.md"
-    prompt_path.write_text("Read the requirements.", encoding="utf-8")
-
     result = subprocess.run(
-        [sys.executable, str(HOOK), "dispatch-prepare", "--session-id", "corrupt-trail-session",
-         "--intent", str(intent_path), "--prompt", str(prompt_path), "--agent-type", "general-purpose"],
-        cwd=repo, text=True, capture_output=True, encoding="utf-8", check=False,
+        [sys.executable, str(HOOK), "pre-tool-use"],
+        cwd=repo, input=json.dumps(event, ensure_ascii=False), text=True,
+        capture_output=True, encoding="utf-8", check=False,
     )
 
-    assert result.returncode != 0
-    output = result.stderr + result.stdout
-    assert "trail.jsonl" in output
-    assert "第 2 行" in output
-    assert "修复" in output
+    assert result.returncode == 0
+    output = json.loads(result.stdout)["hookSpecificOutput"]
+    assert output["permissionDecision"] == "deny"
+    reason = output["permissionDecisionReason"]
+    assert "trail.jsonl" in reason
+    assert "第 2 行" in reason
+    assert "修复" in reason

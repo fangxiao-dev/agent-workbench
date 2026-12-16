@@ -50,7 +50,7 @@ formal review 的 reviewer selection、topology 与 `finding-closure` 范围由 
 
 investigate/review 结果交给后续 worker 消费时，主控先核对并传递必要结论；简短 finding 可直接随消息转交。材料较长或需要共同修订时使用用户 temp 目录的临时 handoff，消费后清理；不写入仓库、Git revision、业务状态或 durable docs。
 
-实施包的 `candidate_id` 标识实际派发工作及其可信续接。已绑定包的 Claude 原生 Agent 先按 `dev-with-track` 的 Runtime Protocol 预登记并取得单次 permit；登记意图不等于宿主接单。独占资源在启动 worker 前 acquire lease，dispatch 记录 `dispatch_id/candidate_id/subject/mode/chosen/lease_id/resource_keys/receipt`；worker return 用 `of` 指回 dispatch，并带唯一 `return_id`。含代码增量时，return 与 review 使用同一个 `code_delta` 和 `consumption_id`。旧轨迹只读兼容；字段缺失不得静默归到同 Ticket 的其他 dispatch。lease 生命周期见 [Resource Isolation](references/resource-isolation.md)。
+实施包的 `candidate_id` 标识实际派发工作及其可信续接。已绑定包的 Claude 原生 Agent 在 prompt 首行写 `impl-dispatch: candidate=<id> subject=<...> mode=<...>` 声明（可带 `resources=<key,key>`），由 PreToolUse 当场准入并自动 acquire lease、PostToolUse 用宿主 agent id 自动写 dispatch；声明不等于宿主接单。独占资源在启动 worker 前 acquire lease，dispatch 记录 `dispatch_id/candidate_id/subject/mode/chosen/lease_id/resource_keys/receipt`；worker return 用 `of` 指回 dispatch，并带唯一 `return_id`。含代码增量时，return 与 review 使用同一个 `code_delta` 和 `consumption_id`。旧轨迹只读兼容；字段缺失不得静默归到同 Ticket 的其他 dispatch。lease 生命周期见 [Resource Isolation](references/resource-isolation.md)。
 
 ## 并行、复用与恢复
 

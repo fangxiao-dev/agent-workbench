@@ -725,48 +725,29 @@ class Runtime37Tests(unittest.TestCase):
             cwd=repo, text=True, capture_output=True, encoding="utf-8",
         )
         self.assertEqual(activate.returncode, 0, activate.stderr or activate.stdout)
-        intent = {
-            "kind": "dispatch", "subject": "ticket:aci-01", "worker": "researcher",
-            "resource_keys": [], "dispatch_id": "d-hook-1", "candidate_id": "c-hook-1",
-            "mode": "investigate", "chosen": "hook-research",
-        }
-        intent_path = repo / "dispatch-intent.json"
-        intent_path.write_text(json.dumps(intent, ensure_ascii=False), encoding="utf-8")
-        prompt_path = repo / "dispatch-prompt.md"
-        prompt_text = "Read the approved requirements."
-        prompt_path.write_text(prompt_text, encoding="utf-8")
-        prepared = subprocess.run(
-            [sys.executable, str(HOOK), "dispatch-prepare", "--session-id", "dispatch-session",
-             "--intent", str(intent_path), "--prompt", str(prompt_path), "--agent-type", "general-purpose"],
-            cwd=repo, text=True, capture_output=True, encoding="utf-8",
-        )
-        self.assertNotEqual(prepared.returncode, 0)
-        self.assertIn("requires approved Tickets", prepared.stderr)
-        self.assertIn("aci-01", prepared.stderr)
-
-        # Agent PreToolUse admission (dispatch_guard.admit) rejects through the same entry.
-        if str(HOOKS) not in sys.path:
-            sys.path.insert(0, str(HOOKS))
-        import dispatch_guard
-        token = "a" * 32
-        git_path = _git(repo, "rev-parse", "--git-path", "codex/impl-package-hooks/dispatch-session.dispatches")
-        directory = Path(git_path) if Path(git_path).is_absolute() else repo / git_path
-        directory.mkdir(parents=True, exist_ok=True)
-        ready = directory / f"{token}.ready.json"
-        ready.write_text(json.dumps({
-            "package": str(pkg.resolve()), "attempt": "initial", "head": revision,
-            "intent": intent, "agent_type": "general-purpose",
-            "prompt_digest": dispatch_guard._prompt_digest(prompt_text),
-        }, ensure_ascii=False), encoding="utf-8")
-        with self.assertRaises(StateError) as ctx:
-            dispatch_guard.admit(directory, pkg.resolve(), revision, {
-                "prompt": f"Impl-Package dispatch: {token}\n{prompt_text}",
+        event = {
+            "session_id": "dispatch-session", "cwd": str(repo.resolve()),
+            "hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": "toolu-draft",
+            "tool_input": {
                 "subagent_type": "general-purpose",
-            })
-        self.assertIn("requires approved Tickets", str(ctx.exception))
-        self.assertTrue(ready.is_file())
-        self.assertFalse((directory / f"{token}.claimed.json").exists())
-
+                "prompt": "impl-dispatch: candidate=c-hook-1 subject=ticket:aci-01 mode=investigate\nRead the approved requirements.",
+            },
+            "permission_mode": "default",
+        }
+        result = subprocess.run(
+            [sys.executable, str(HOOK), "pre-tool-use"],
+            cwd=repo, input=json.dumps(event, ensure_ascii=False), text=True,
+            capture_output=True, encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        output = json.loads(result.stdout)
+        hook_output = output["hookSpecificOutput"]
+        self.assertEqual(hook_output["permissionDecision"], "deny")
+        reason = hook_output["permissionDecisionReason"]
+        self.assertIn("requires approved Tickets", reason)
+        self.assertIn("aci-01", reason)
+        trail = pkg / "execution/initial/trail.jsonl"
+        self.assertTrue(not trail.exists() or trail.read_text(encoding="utf-8") == "")
 
 if __name__ == "__main__":
     unittest.main()

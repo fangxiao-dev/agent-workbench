@@ -28,9 +28,10 @@ python <plugin-root>/hooks/impl_package_hooks.py deactivate
 
 ## Claude Code 差异
 
-Claude manifest（`.claude-plugin/plugin.json`）加载 `hooks/claude-hooks.json`，同一脚本提供等价的两项能力：
+Claude manifest（`.claude-plugin/plugin.json`）加载 `hooks/claude-hooks.json`，同一脚本提供等价的两项能力，并额外提供 Claude 原生派发审批：
 
 - State guard：`PreToolUse` matcher 为 `^(Edit|Write|MultiEdit)$`，按 `tool_input.file_path` 判定；deny 语义与 fixture 豁免与 Codex 一致。
 - Resume Capsule：`SessionStart` matcher 为 `^(startup|resume|clear|compact)$`。`activate`/`deactivate` 经 `CLAUDE_CODE_SESSION_ID` 按 session 绑定，与 hook 事件里的 `session_id` 一致。
+- Agent dispatch：已绑定 session 的 `PreToolUse`/`PostToolUse`（matcher `^(Agent|Task)$`）从 prompt 首行 `impl-dispatch: ...` 声明做准入并在宿主返回 agent id 后自动写 trail；格式见 [Runtime Protocol](../skills/dev-with-track/references/runtime-protocol.md#claude-原生派发声明)。
 - 注册形态使用 `type: "command"` 与 `${CLAUDE_PLUGIN_ROOT}`，命令写成 `python3 … || python …`（Windows Git Bash 常无 `python3`）；Claude 无 `additionalContextLimit`，超预算回退由脚本内预算逻辑保证。
 - 配置文件不使用自动发现的 `hooks/hooks.json`，避免与 manifest 声明重复加载。

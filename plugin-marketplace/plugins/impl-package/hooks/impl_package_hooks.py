@@ -1,12 +1,14 @@
 """Host lifecycle hooks for Impl-Package (Codex and Claude Code).
 
-Protect machine-owned state, admit pre-registered Claude Agent calls, and
-supply a read-only resume capsule. The semantic CLI owns workflow facts.
+Protect machine-owned state, admit declared Claude Agent calls, record their
+host receipts on the trail, and supply a read-only resume capsule. The semantic
+CLI owns workflow facts.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -329,50 +331,88 @@ def _agent_pre_tool_use(event: dict[str, Any]) -> int:
             return _deny_agent("host event is missing Agent input")
         from dispatch_guard import admit
 
-        admit(_dispatch_directory(repo, session_id), binding["package_path"], _git(repo, "rev-parse", "HEAD"), tool_input)
+        prompt = tool_input.get("prompt")
+        pending = _pending_path(
+            _dispatch_directory(repo, session_id),
+            event.get("tool_use_id"),
+            prompt if isinstance(prompt, str) else "",
+        )
+        admit(pending, binding["package_path"], tool_input)
     except Exception as error:
         # A non-denying hook error would let the host start an unchecked Agent.
-        session_hint = event.get("session_id")
-        suffix = (
-            f" (dispatch-prepare --session-id {session_hint})"
-            if isinstance(session_hint, str) and SESSION_RE.fullmatch(session_hint)
-            else ""
-        )
-        return _deny_agent(str(error)[:500] + suffix)
+        return _deny_agent(str(error)[:500])
     return 0  # Preserve the host's normal permission decision.
 
 
-def _dispatch_cli(args: argparse.Namespace) -> int:
-    from dispatch_guard import StateError, finish, prepare
+def _pending_path(directory: Path, tool_use_id: Any, prompt: str) -> Path:
+    if isinstance(tool_use_id, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", tool_use_id):
+        key = tool_use_id
+    else:
+        key = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:32]
+    return directory / f"{key}.json"
 
-    session_id = _session_id(args.session_id)
-    if session_id == DEFAULT_SESSION_ID:
-        raise HookError("dispatch requires the host session id; pass --session-id if it is not exported")
-    repo = _repo_root(Path.cwd())
-    binding, warning = _load_binding(repo, session_id, allow_default=False)
-    if binding is None:
-        raise HookError(warning or f"activate the current package with --session-id {session_id} before preparing a dispatch")
-    package = binding["package_path"]
-    directory = _dispatch_directory(repo, session_id)
+
+def _agent_receipt(event: dict[str, Any]) -> str | None:
+    response = event.get("tool_response")
+    texts: list[str] = []
+    if isinstance(response, dict):
+        for key in ("agentId", "agent_id", "id"):
+            value = response.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        for key in ("result", "content", "text", "output"):
+            value = response.get(key)
+            if isinstance(value, str):
+                texts.append(value)
+    elif isinstance(response, str):
+        texts.append(response)
+    for text in texts:
+        match = re.search(r"""agentId["']?\s*[:=]\s*["']?([A-Za-z0-9._-]+)""", text)
+        if match:
+            return match.group(1)
+    for key in ("agent_id", "agentId"):
+        value = event.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _post_tool_use() -> int:
     try:
-        if args.command == "dispatch-prepare":
-            intent = _load_dispatch_intent(args.intent)
-            result = prepare(directory, package, _git(repo, "rev-parse", "HEAD"), intent,
-                             Path(args.prompt).read_text(encoding="utf-8-sig"), args.agent_type)
-        else:
-            result = finish(directory, package, args.permit, receipt=args.receipt,
-                            failed=args.failed, owner_token=args.owner_token)
-    except (StateError, OSError, ValueError, KeyError, TypeError) as error:
-        raise HookError(str(error)) from error
-    _json_dump(result)
-    return 0
+        event = _read_event()
+        if event.get("hook_event_name") != "PostToolUse" or event.get("tool_name") not in {"Agent", "Task"}:
+            return 0
+        cwd = event.get("cwd")
+        if not isinstance(cwd, str) or not cwd:
+            raise HookError("host event is missing cwd")
+        try:
+            repo = _repo_root(Path(cwd))
+        except (HookError, OSError) as error:
+            if "not a git repository" in str(error).lower():
+                return 0
+            raise
+        session_id = _session_id(event.get("session_id"))
+        binding, warning = _load_binding(repo, session_id, allow_default=False)
+        if warning:
+            raise HookError(warning)
+        if binding is None:
+            return 0
+        if session_id == DEFAULT_SESSION_ID:
+            raise HookError("the host must provide a session id")
+        tool_input = event.get("tool_input")
+        prompt = tool_input.get("prompt") if isinstance(tool_input, dict) else ""
+        pending = _pending_path(
+            _dispatch_directory(repo, session_id),
+            event.get("tool_use_id"),
+            prompt if isinstance(prompt, str) else "",
+        )
+        from dispatch_guard import finish
 
-
-def _load_dispatch_intent(path: str) -> dict[str, Any]:
-    intent = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    if not isinstance(intent, dict):
-        raise ValueError("dispatch intent must be a JSON object")
-    return intent
+        finish(pending, binding["package_path"], _agent_receipt(event))
+        return 0
+    except Exception as error:
+        _json_dump(_warning(f"post-tool-use dispatch recording failed: {str(error)[:500]}"))
+        return 0
 
 
 def _render_status(package: Path) -> dict[str, Any]:
@@ -544,19 +584,8 @@ def _build_parser() -> argparse.ArgumentParser:
     activate.add_argument("--session-id")
     deactivate = subparsers.add_parser("deactivate", help="remove the current session binding")
     deactivate.add_argument("--session-id")
-    prepare = subparsers.add_parser("dispatch-prepare", help="validate and pre-register one native Claude Agent call")
-    prepare.add_argument("--session-id")
-    prepare.add_argument("--intent", required=True, help="dispatch JSON file without receipt/outcome/returned")
-    prepare.add_argument("--prompt", required=True, help="exact Agent prompt file without the permit prefix")
-    prepare.add_argument("--agent-type", required=True, help="the exact Agent subagent_type")
-    finish = subparsers.add_parser("dispatch-finish", help="record the host receipt or cancel an unsuccessful dispatch")
-    finish.add_argument("--session-id")
-    finish.add_argument("--permit", required=True)
-    completion = finish.add_mutually_exclusive_group(required=True)
-    completion.add_argument("--receipt", help="actual host dispatch receipt")
-    completion.add_argument("--failed", help="actual host failure, or reason an unused permit was cancelled")
-    finish.add_argument("--owner-token", help="lease owner token, only used when releasing a failed dispatch")
     subparsers.add_parser("pre-tool-use", help="run the PreToolUse state and dispatch guard")
+    subparsers.add_parser("post-tool-use", help="record a launched Claude Agent dispatch from its host receipt")
     subparsers.add_parser("session-start", help="run the SessionStart resume hook")
     return parser
 
@@ -568,10 +597,10 @@ def main(argv: list[str] | None = None) -> int:
             return _activate(args.package, args.session_id)
         if args.command == "deactivate":
             return _deactivate(args.session_id)
-        if args.command in {"dispatch-prepare", "dispatch-finish"}:
-            return _dispatch_cli(args)
         if args.command == "pre-tool-use":
             return _pre_tool_use()
+        if args.command == "post-tool-use":
+            return _post_tool_use()
         if args.command == "session-start":
             return _session_start()
     except HookError as exc:

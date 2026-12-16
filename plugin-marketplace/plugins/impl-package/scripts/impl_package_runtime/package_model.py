@@ -11,11 +11,20 @@ from __future__ import annotations
 import copy
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from .state_core import FORMAT_VERSION, StateError, _run_git_result
+from .state_core import (
+    DISPOSITIONS,
+    FORMAT_VERSION,
+    TICKET_STATES,
+    StateError,
+    _repo_relative,
+    _run_git_result,
+    _validate_commit,
+    _validate_iso_timestamp,
+)
 from .spec_journey import (
     _chapter_headings,
     _chapter_label,
@@ -394,9 +403,28 @@ class _Problems:
 # Loader
 
 
-def load(package_dir: Path, *, at: str | None = None) -> PackageModel:
-    """Load and validate a 3.7 package.  `at` reads the frozen version from Git."""
-    return _load(Path(package_dir), at=at, check_state=True)
+def load(
+    package_dir: Path,
+    *,
+    at: str | None = None,
+    state: dict[str, Any] | None = None,
+    projections: bool = False,
+    validate_live_artifacts: bool = True,
+    frozen_contract_commit: str | None = None,
+) -> PackageModel:
+    """Load and validate a 3.7 package.  `at` reads the frozen version from Git.
+
+    `state` validates an in-memory candidate state against the package instead of the file on disk.
+    """
+    return _load(
+        Path(package_dir),
+        at=at,
+        check_state=True,
+        state_override=state,
+        projections=projections,
+        validate_live_artifacts=validate_live_artifacts,
+        frozen_contract_commit=frozen_contract_commit,
+    )
 
 
 def check_spec(
@@ -563,6 +591,10 @@ def _load(
     check_state: bool = True,
     spec_override: str | None = None,
     acceptance_override: str | None = None,
+    state_override: dict[str, Any] | None = None,
+    projections: bool = False,
+    validate_live_artifacts: bool = True,
+    frozen_contract_commit: str | None = None,
 ) -> PackageModel:
     if at is None and not package_dir.is_dir():
         raise StateError(f"package directory does not exist: {package_dir}")
@@ -646,11 +678,27 @@ def _load(
     acceptance, acceptance_lines = load_yaml(acc_rel, "acceptance.schema.json", label=acc_label)
 
     # --- state.json (read early for plan path; validate when requested) ---
-    state_present = source.exists(STATE_REL) if check_state else False
+    state_present = state_override is not None or (source.exists(STATE_REL) if check_state else False)
     state_raw: Any = None
     state_lines: dict[tuple[Any, ...], int] = {}
     state_schema_ok = False
-    if state_present:
+    if state_override is not None:
+        state_raw = copy.deepcopy(state_override)
+        if not isinstance(state_raw, dict):
+            problems.add_raw(f"{STATE_REL}: state must be an object")
+            state_raw = None
+        else:
+            messages = _schema_messages(state_raw, "state.schema.json", STATE_REL)
+            if messages:
+                problems.extend(messages)
+                state_raw = None
+            else:
+                state_schema_ok = True
+    elif state_present:
+        if source.commit is None:
+            state_path = source.repo_root / Path(*PurePosixPath(source.package_repo_path(STATE_REL)).parts)
+            if state_path.is_symlink() or state_path.parent.is_symlink():
+                raise StateError(f"拒绝读取 symlink state：{state_path}")
         try:
             state_text = source.read(STATE_REL)
             try:
@@ -834,6 +882,34 @@ def _load(
 
     state_norm: dict[str, Any] | None = None
     final_tickets = _finalize_tickets(ticket_records, ticket_lines) if ticket_records else []
+    validation_acceptance = acceptance_norm
+    live = False
+    if check_state and state_override is not None and state_schema_ok and isinstance(state_raw, dict):
+        from .attempt_store import _lifecycle_from_state
+
+        attempt_row = state_raw.get("attempt")
+        attempt_guess = attempt_row.get("id") if isinstance(attempt_row, dict) else None
+        lifecycle = _lifecycle_from_state(state_raw, attempt_guess)
+        frozen_commit: str | None = None
+        if frozen_contract_commit is not None:
+            try:
+                frozen_commit = _validate_commit(source.repo_root, frozen_contract_commit)
+            except StateError as exc:
+                problems.add(STATE_REL, "acceptance", str(exc))
+        elif lifecycle.frozen and isinstance(lifecycle.gate, dict):
+            commit = lifecycle.gate.get("comparisonCommit")
+            if isinstance(commit, str):
+                try:
+                    frozen_commit = _validate_commit(source.repo_root, commit)
+                except StateError as exc:
+                    problems.add(STATE_REL, "attemptHistory.gate.comparisonCommit", str(exc))
+        if frozen_commit is not None:
+            try:
+                frozen_model = _load(source.package_dir, at=frozen_commit, check_state=True)
+                validation_acceptance = frozen_model.acceptance
+            except StateError as exc:
+                problems.add(STATE_REL, "acceptance", f"frozen contract at {frozen_commit[:7]} failed validation: {exc}")
+        live = validate_live_artifacts and not lifecycle.frozen and frozen_contract_commit is None
     if check_state and state_present and state_schema_ok and isinstance(state_raw, dict):
         state_norm = _check_state(
             problems,
@@ -841,10 +917,12 @@ def _load(
             source,
             plan,
             plan_repo_rel,
-            acceptance_norm,
+            validation_acceptance,
             final_tickets,
             contract_design,
             package,
+            projections=projections,
+            live=live,
         )
 
     # --- execution record (when state exists) -----------------------------
@@ -896,12 +974,14 @@ def _load(
         execution_findings=execution_findings,
     )
     hard_problems = _Problems()
-    for issue in validate_contract_hard(model):
+    validation_model = replace(model, acceptance=validation_acceptance) if validation_acceptance is not acceptance_norm else model
+    for issue in validate_contract_hard(validation_model):
         hard_problems.add(STATE_REL, "acceptance.contractBaseline", str(issue))
     if isinstance(state_final, dict):
+        temp_model = replace(validation_model, state=state_final)
         for key, records in state_final["evidenceIndex"].items():
             for index, record in enumerate(records):
-                for issue in validate_evidence_hard(model, record):
+                for issue in validate_evidence_hard(temp_model, record):
                     hard_problems.add(STATE_REL, f"evidenceIndex.{key}[{index}]", str(issue))
     hard_problems.raise_if_any()
     return model
@@ -1968,6 +2048,9 @@ def _check_state(
     tickets: list[dict[str, Any]],
     contract_design: dict[str, Any] | None,
     package: dict[str, Any] | None,
+    *,
+    projections: bool = False,
+    live: bool = False,
 ) -> dict[str, Any]:
     file = STATE_REL
     normalized = copy.deepcopy(state)
@@ -2052,12 +2135,17 @@ def _check_state(
                         f"attemptHistory[{index}].gate.noDurableDeltaReason",
                         "noDurableDeltaReason is required and non-empty when durableDeltas is empty",
                     )
+    if len(set(history_ids)) != len(history_ids):
+        problems.add(file, "attemptHistory", "attemptHistory ids must be unique")
     if attempt_id not in history_ids:
         problems.add(file, "attemptHistory", f"attemptHistory must include current Attempt {attempt_id!r}")
     elif history_ids[-1] != attempt_id:
         problems.add(file, f"attemptHistory[{len(history) - 1}].id", "attemptHistory must end with current Attempt")
 
     # tickets state records and exact key set
+    from .attempt_store import _valid_successor
+    from .journey_evidence import _package_relative_artifact
+
     state_tickets = normalized["tickets"]
     ticket_ids = {ticket["id"] for ticket in tickets}
     for missing in sorted(ticket_ids - set(state_tickets)):
@@ -2066,41 +2154,87 @@ def _check_state(
         problems.add(file, f"tickets.{extra}", "state Ticket does not exist in current Attempt tickets/*.yaml")
     for ticket_id, row in state_tickets.items():
         path = f"tickets.{ticket_id}"
-        status = row["state"]
+        status = row.get("state")
+        if status not in TICKET_STATES:
+            problems.add(file, path, f"invalid Ticket state record: {ticket_id}")
+            continue
         if status == "RETIRED":
-            if row.get("disposition") not in {"waived", "superseded"} or not isinstance(row.get("evidence"), str) or not row["evidence"].strip():
-                problems.add(file, path, "RETIRED Ticket requires disposition (waived|superseded) and evidence")
-            elif row["disposition"] == "superseded":
-                successor = row.get("successor")
-                if not isinstance(successor, str) or not successor.strip():
-                    problems.add(file, path, "RETIRED superseded Ticket requires a successor")
+            allowed = {"state", "disposition", "evidence"} | ({"successor"} if row.get("disposition") == "superseded" else set())
+            if set(row) != allowed or row.get("disposition") not in DISPOSITIONS or not isinstance(row.get("evidence"), str):
+                problems.add(file, path, f"RETIRED Ticket {ticket_id} requires disposition")
+                continue
+            try:
+                _repo_relative(source.repo_root, row["evidence"], f"RETIRED {ticket_id} evidence", must_exist=live)
+            except StateError as exc:
+                problems.add(file, f"{path}.evidence", str(exc))
+            if row["disposition"] == "superseded" and not _valid_successor(
+                source.package_dir, row.get("successor"), ticket_id, attempt_id, ticket_ids
+            ):
+                problems.add(
+                    file, path,
+                    f"RETIRED superseded Ticket {ticket_id} requires a valid successor (same-attempt Ticket ID or <attempt>/<ticket>)",
+                )
         elif status == "SATISFIED":
-            if not isinstance(row.get("acceptance"), dict):
-                problems.add(file, path, "SATISFIED Ticket requires acceptance")
+            acceptance_row = row.get("acceptance")
+            acceptance_fields = {"revision"} | ({"environment"} if isinstance(acceptance_row, dict) and "environment" in acceptance_row else set())
+            if set(row) != {"state", "acceptance"} or not isinstance(acceptance_row, dict) or set(acceptance_row) != acceptance_fields:
+                problems.add(file, path, f"SATISFIED Ticket {ticket_id} requires acceptance revision")
+                continue
+            try:
+                _validate_commit(source.repo_root, acceptance_row["revision"])
+            except StateError as exc:
+                problems.add(file, f"{path}.acceptance.revision", str(exc))
+            if "environment" in acceptance_row and (
+                not isinstance(acceptance_row["environment"], str) or not acceptance_row["environment"].strip()
+            ):
+                problems.add(
+                    file, f"{path}.acceptance.environment",
+                    f"SATISFIED Ticket {ticket_id} acceptance environment must be non-empty",
+                )
         elif status == "BLOCKED":
-            if not isinstance(row.get("evidence"), str) or not row["evidence"].strip():
-                problems.add(file, path, "BLOCKED Ticket requires evidence")
+            if set(row) != {"state", "evidence"} or not isinstance(row.get("evidence"), str):
+                problems.add(file, path, f"BLOCKED Ticket {ticket_id} requires evidence")
+                continue
+            try:
+                _repo_relative(source.repo_root, row["evidence"], f"BLOCKED {ticket_id} evidence", must_exist=live)
+            except StateError as exc:
+                problems.add(file, f"{path}.evidence", str(exc))
         elif status == "NEEDS-REVALIDATION":
-            if set(row) - {"state", "evidence", "revalidationPlan"}:
-                problems.add(file, path, "invalid NEEDS-REVALIDATION record fields")
-        elif status == "PENDING":
-            if set(row) != {"state"}:
-                problems.add(file, path, "PENDING Ticket record must contain only state")
-        if row.get("acceptance") and status == "SATISFIED":
-            revision = row["acceptance"].get("revision")
-            if not isinstance(revision, str) or re.fullmatch(r"[0-9a-fA-F]{7,64}", revision) is None:
-                problems.add(file, f"{path}.acceptance.revision", "acceptance revision must be a Git commit ID")
+            if set(row) not in ({"state"}, {"state", "evidence"}):
+                problems.add(file, path, f"invalid NEEDS-REVALIDATION record: {ticket_id}")
+                continue
+            if "evidence" in row:
+                try:
+                    _repo_relative(source.repo_root, row["evidence"], f"revalidation {ticket_id} evidence", must_exist=live)
+                except StateError as exc:
+                    problems.add(file, f"{path}.evidence", str(exc))
+        elif status == "PENDING" and set(row) != {"state"}:
+            problems.add(file, path, f"invalid Ticket state record: {ticket_id}")
+    for retired_ticket, row in state_tickets.items():
+        if row.get("state") != "RETIRED" or row.get("disposition") != "superseded":
+            continue
+        inbound = [
+            (ticket["id"], dependency["kind"])
+            for ticket in tickets
+            for dependency in ticket.get("blockingDependencies", [])
+            if dependency["ticketId"] == retired_ticket
+        ]
+        if inbound:
+            problems.add(
+                file, f"tickets.{retired_ticket}",
+                f"superseded Ticket {retired_ticket} still has inbound edges: {inbound}",
+            )
 
     # activeCheckpoints subjects + evidence path syntax
     checkpoints = normalized["activeCheckpoints"]
     for subject, value in checkpoints.items():
         if subject != "attempt":
-            match = re.fullmatch(r"ticket:(.+)", subject)
+            match = re.fullmatch(r"ticket:([^\s]+)", subject)
             if match is None or match.group(1) not in state_tickets:
                 problems.add(file, f"activeCheckpoints.{subject}", "invalid active checkpoint subject")
         for ei, item in enumerate(value.get("evidence", [])):
             try:
-                _clean_repo_path(item, f"activeCheckpoints.{subject}.evidence[{ei}]", allow_anchor=True)
+                _repo_relative(source.repo_root, item, f"checkpoint {subject} evidence", must_exist=live)
             except StateError as exc:
                 problems.add(file, f"activeCheckpoints.{subject}.evidence[{ei}]", str(exc))
 
@@ -2220,23 +2354,42 @@ def _check_state(
 
     # acceptance.amendments
     amendment_ids: set[str] = set()
-    for index, amendment in enumerate(acceptance_state["amendments"]):
+    amendments = acceptance_state["amendments"]
+    for index, amendment in enumerate(amendments):
         base = f"acceptance.amendments[{index}]"
         amendment_id = amendment["id"]
-        if amendment_id in amendment_ids:
-            problems.add(file, f"{base}.id", f"duplicate amendment id {amendment_id!r}")
-        amendment_ids.add(amendment_id)
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", amendment_id) is None:
+            problems.add(file, f"{base}.id", "amendment id must be unique non-empty text")
+        elif amendment_id in amendment_ids:
+            problems.add(file, f"{base}.id", f"amendment id must be unique non-empty text: {amendment_id}")
+        else:
+            amendment_ids.add(amendment_id)
+        if not isinstance(amendment.get("summary"), str) or not amendment["summary"].strip():
+            problems.add(file, f"{base}.summary", f"amendment {amendment_id} summary must be non-empty")
         affected = amendment["affected"]
-        if len(set(affected)) != len(affected):
-            problems.add(file, f"{base}.affected", "affected paths must be unique")
-        if "affectedBlobs" in amendment and set(amendment["affectedBlobs"]) != set(affected):
-            problems.add(file, f"{base}.affectedBlobs", "affectedBlobs keys must match affected paths")
+        if not isinstance(affected, list) or not affected:
+            problems.add(file, f"{base}.affected", f"amendment {amendment_id} affected must be a non-empty path list")
+        else:
+            if len(set(affected)) != len(affected):
+                problems.add(file, f"{base}.affected", "affected paths must be unique")
+            wrong = [item for item in affected if item not in CONTRACT_FILES]
+            if wrong:
+                problems.add(file, f"{base}.affected", f"amendment {amendment_id} affected paths must be contract files: {', '.join(wrong)}")
+        if "affectedBlobs" in amendment and isinstance(amendment["affectedBlobs"], dict) and isinstance(affected, list):
+            if set(amendment["affectedBlobs"]) != set(affected):
+                problems.add(file, f"{base}.affectedBlobs", "affectedBlobs keys must match affected paths")
         status = amendment["status"]
         if status == "CONFIRMED":
             if not isinstance(amendment.get("confirmedBy"), str) or not amendment["confirmedBy"].strip():
                 problems.add(file, f"{base}.confirmedBy", "CONFIRMED amendment requires non-empty confirmedBy")
-            if not isinstance(amendment.get("confirmedRevision"), str):
+            revision = amendment.get("confirmedRevision")
+            if not isinstance(revision, str):
                 problems.add(file, f"{base}.confirmedRevision", "CONFIRMED amendment requires confirmedRevision")
+            else:
+                try:
+                    _validate_commit(source.repo_root, revision)
+                except StateError as exc:
+                    problems.add(file, f"{base}.confirmedRevision", str(exc))
         elif "confirmedAt" in amendment:
             problems.add(file, f"{base}.confirmedAt", "non-CONFIRMED amendment cannot contain confirmedAt")
         if status == "WITHDRAWN":
@@ -2244,17 +2397,38 @@ def _check_state(
                 problems.add(file, f"{base}.withdrawnReason", "WITHDRAWN amendment requires non-empty withdrawnReason")
             if not isinstance(amendment.get("withdrawnAt"), str):
                 problems.add(file, f"{base}.withdrawnAt", "WITHDRAWN amendment requires withdrawnAt")
-        for ticket_id in amendment.get("tickets", []):
-            if ticket_id not in ticket_ids and ticket_id not in state_tickets:
+        for field in ("createdAt", "confirmedAt", "withdrawnAt"):
+            if field in amendment:
+                try:
+                    _validate_iso_timestamp(amendment[field], f"amendment {amendment_id} {field}")
+                except StateError as exc:
+                    problems.add(file, f"{base}.{field}", str(exc))
+        try:
+            amendment["artifact"] = _package_relative_artifact(
+                source.package_dir, amendment.get("artifact"), f"amendment {amendment_id} artifact", must_exist=live,
+            )
+        except StateError as exc:
+            problems.add(file, f"{base}.artifact", str(exc))
+        for ticket_id in amendment.get("tickets", []) if isinstance(amendment.get("tickets"), list) else []:
+            if ticket_id not in ticket_ids:
                 problems.add(file, f"{base}.tickets", f"amendment references unknown Ticket ID: {ticket_id}")
-    for index, amendment in enumerate(acceptance_state["amendments"]):
+    for index, amendment in enumerate(amendments):
         base = f"acceptance.amendments[{index}]"
-        for si, target in enumerate(amendment.get("supersedes", [])):
+        for si, target in enumerate(amendment.get("supersedes", []) if isinstance(amendment.get("supersedes"), list) else []):
             if target not in amendment_ids or target == amendment["id"]:
                 problems.add(
                     file,
                     f"{base}.supersedes[{si}]",
                     f"supersedes unknown or self amendment: {target}",
+                )
+
+    if projections:
+        for ticket in tickets:
+            if ticket.get("publicationStatus") != "approved":
+                problems.add(
+                    file,
+                    f"tickets.{ticket['id']}",
+                    f"Ticket {ticket['id']} must be Approved (publicationStatus: approved); run package init",
                 )
 
     # Derived lifecycle (never persisted).

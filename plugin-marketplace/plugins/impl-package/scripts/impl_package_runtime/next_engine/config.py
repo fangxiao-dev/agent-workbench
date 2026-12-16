@@ -4,11 +4,7 @@ from __future__ import annotations
 
 from impl_package_runtime.admission import FACT_KEYS, LEGACY_FACT_KEYS, fact_key_notice  # noqa: F401
 
-STATE_REL = ".impl-package/state.json"
-GATE_REL = STATE_REL
-FINDINGS_REL = "execution-findings.yaml"
 ACTIVE_TRAIL_NAME = "trail.jsonl"
-TICKET_STATES = {"PENDING", "BLOCKED", "NEEDS-REVALIDATION", "SATISFIED", "RETIRED"}
 TERMINAL_GATE_VERDICTS = {"pass", "fail", "defer"}
 
 

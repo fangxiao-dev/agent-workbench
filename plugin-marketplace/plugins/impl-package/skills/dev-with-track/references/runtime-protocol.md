@@ -18,14 +18,18 @@ Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘
 4. 只打开当前候选需要的 `plan.yaml`、`tickets/*.yaml`、`execution/<attempt>/execution-record.jsonl` 与 evidence。
 5. 记录派发、返回或恢复待派审增量时，读取 [Current State](../../../references/impl-package-current-state.md) 的 Trail 合同；取得真实 receipt 后记录 dispatch，消费结果后用语义 Ticket/evidence/recovery/trail 命令写权威事实。
 
-## Claude 原生派发预登记
+## Claude 原生派发声明
 
-已绑定实施包的 Claude Code 会话，`Agent`/`Task` 由插件的 PreToolUse hook 审批前置条件。先读 `dev-loop status` 选候选；每次派发都用同一候选的 intent 和实际 brief 预登记，即使多个 worker 可并行，也分别准备和确认。
+已绑定实施包的 Claude Code 会话，`Agent`/`Task` 由插件的 PreToolUse / PostToolUse hook 自动审批与记账。先读 `dev-loop status` 选候选；每次派发的 prompt 第一行写一行声明：
 
-1. 按 current-state 的 Trail 合同准备现有 dispatch JSON，省略尚未发生的 `receipt`、`outcome`、`returned`；仍按既有协议先取得所需资源租约。把 intent 和原始 brief 放到临时目录。执行 `python <plugin-root>/hooks/impl_package_hooks.py dispatch-prepare --intent <json-file> --prompt <brief-file> --agent-type <subagent_type>`。宿主未导出 session id 时传入 `--session-id <当前宿主 session>`。
-   方案复审的 intent 用 `mode: verify`；`plan` 阶段记录在 do-review ledger，不能写成执行 trail 的 `review_phase`。
-2. 调 Agent，显式传同一个 `subagent_type`，将返回的 `prompt_prefix` 放到 prompt 第一行，下一行起完整保留 brief。Hook 重新核对 Attempt、HEAD、当前准入与方案门禁，单次消费 permit；失配或失效按拒绝原因修正后重新准备。
-3. 宿主确实接单后，用 `python <plugin-root>/hooks/impl_package_hooks.py dispatch-finish --permit <id> --receipt <真实宿主回执>` 写 canonical trail。确认未启动时用 `--failed <原因>` 取消该登记，持有租约时同时提供 `--owner-token <租约 owner token>`。已启动但无法记账时保留同一回执，按恢复流程重试；不能把它记成未启动或重新启动。
+```text
+impl-dispatch: candidate=<candidate_id> subject=<ticket:<id>|finding:<id>|attempt> mode=<investigate|implement|fix|verify> [resources=<key,key>]
+```
+
+- `mode` 与 subject 遵循 Trail 合同：`implement`/`fix` 只能用于 `ticket:<id>`，`attempt` 与 `finding:<id>` 只用于 `investigate`/`verify`。方案复审用 `mode=verify`；`plan` 阶段记录在 do-review ledger，不能写成执行 trail 的 `review_phase`。
+- PreToolUse 从声明构造 dispatch intent（`dispatch_id` 由 hook 生成，`worker` 取 `subagent_type`，`chosen` 取 `mode`，`resource_keys` 取声明的 `resources`；带 `resources` 时当场 acquire lease），并当场执行现有准入检查（draft Ticket、全局阻断、trail 坏行、subject/mode、依赖与在途工作、方案门禁）。不通过即 deny 并给出原因；没有声明行也 deny 并提示格式。未绑定包的会话照旧放行。
+- PostToolUse 用宿主返回的 agent id 作为 `receipt`，把 `outcome=RUNNING`、`returned=false` 的 dispatch 自动追加到 canonical trail；宿主未返回 agent id 或记账失败时，自动释放本次预取的 lease。
+- 声明行之后的 prompt 正文照常写给 worker。`trail append` 手动路径保留给 CLI 与 Codex。
 
 这道宿主拦截覆盖安装了该 hook 且按实际 session ID 绑定实施包的 Claude 原生工具。旧的 `default` 仓库绑定只供恢复，不授权或拦截其它会话的派发。CLI、外部进程和其它宿主不经过这个宿主拦截；它们仍受语义 CLI 的登记准入约束。启动后发现新阻断，先保留已启动 worker 的真实回执并处理在途工作；新阻断只影响后续准入，不抹掉已发生的派发。
 

@@ -253,19 +253,6 @@ class MainlineTest(_PackageMixin, unittest.TestCase):
         self.assertIn("amendment add", action["command"])
         self.assertEqual(action["object"], "spec.md")
 
-    def test_root_state_json_fallback_adapter(self) -> None:
-        package = self.build({"aci-01": "PENDING", "aci-02": "PENDING"})
-        state = package / ".impl-package" / "state.json"
-        package.joinpath("state.json").write_text(state.read_text(encoding="utf-8"), encoding="utf-8")
-        state.unlink()
-        (package / ".impl-package").rmdir()
-
-        value, error, status = ne_facts.read_package_state(package)
-
-        self.assertEqual(status, "confirmed")
-        self.assertIsNone(error)
-        self.assertEqual(value["tickets"]["aci-01"]["state"], "PENDING")
-
     def test_status_is_fail_closed_when_state_is_missing(self) -> None:
         package = self.build({"aci-01": "PENDING", "aci-02": "PENDING"})
         (package / ".impl-package" / "state.json").unlink()
@@ -567,9 +554,8 @@ class DegradedStateTest(_PackageMixin, unittest.TestCase):
         package = self.build({"aci-01": "PENDING", "aci-02": "PENDING"})
 
         with mock.patch.object(Path, "is_symlink", lambda self: self.name == "state.json"):
-            value, error, status = ne_facts.read_package_state(package)
-            self.assertIsNone(value)
-            self.assertEqual(status, "undetermined")
+            model, error = ne_facts.read_package_model(package)
+            self.assertIsNone(model)
             self.assertIn("symlink state", error)
 
         rounds_path = package / "execution" / "initial" / "reviews" / "r1.rounds.json"

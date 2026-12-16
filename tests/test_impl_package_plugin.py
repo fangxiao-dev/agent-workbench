@@ -92,7 +92,7 @@ def test_host_manifests_and_marketplaces_share_plugin_identity() -> None:
 def test_claude_hooks_use_native_schema_and_plugin_root() -> None:
     hooks_config = load_json(PLUGIN / "hooks" / "claude-hooks.json")
     assert set(hooks_config) == {"description", "hooks"}
-    assert set(hooks_config["hooks"]) == {"PreToolUse", "SessionStart"}
+    assert set(hooks_config["hooks"]) == {"PreToolUse", "PostToolUse", "SessionStart"}
     for entries in hooks_config["hooks"].values():
         for entry in entries:
             for hook in entry["hooks"]:
@@ -102,6 +102,9 @@ def test_claude_hooks_use_native_schema_and_plugin_root() -> None:
     pre_tool = hooks_config["hooks"]["PreToolUse"]
     assert {entry["matcher"] for entry in pre_tool} == {"^(Edit|Write|MultiEdit)$", "^(Agent|Task)$"}
     assert all("pre-tool-use" in hook["command"] for entry in pre_tool for hook in entry["hooks"])
+    post_tool = hooks_config["hooks"]["PostToolUse"]
+    assert [entry["matcher"] for entry in post_tool] == ["^(Agent|Task)$"]
+    assert all("post-tool-use" in hook["command"] for entry in post_tool for hook in entry["hooks"])
     assert hooks_config["hooks"]["SessionStart"][0]["matcher"] == "^(startup|resume|clear|compact)$"
     serialized = json.dumps(hooks_config)
     assert "commandWindows" not in serialized

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from .evidence_facts import SituationError, _git_result, _runtime_diff, _safe_relative_path, review_home_relative
@@ -126,39 +126,39 @@ def _when_attempt_terminal_coverage_complete(context: Any) -> Any:
     return _fact_value(True)
 
 
+def terminal_coverage_fact_from_snapshot(snapshot: Any) -> Any:
+    from .next_engine.context import FactContext
+
+    context = FactContext(snapshot, "attempt", snapshot.state.attempt_id or "attempt")
+    return _when_attempt_terminal_coverage_complete(context)
+
+
 def terminal_coverage_fact(package: Path) -> Any:
     """Return attempt.terminal_coverage_complete for a worktree package (used by pass Gate)."""
-    from .next_engine.context import FactContext
     from .next_engine.models import Fact
     from .next_engine.package import PackageReader
     from .next_engine.snapshot import _build_snapshot
 
     try:
-        snapshot = _build_snapshot(PackageReader(package, None))
-        context = FactContext(snapshot, "attempt", snapshot.state.attempt_id or "attempt")
-        return _when_attempt_terminal_coverage_complete(context)
+        snapshot = _build_snapshot(PackageReader(package))
+        return terminal_coverage_fact_from_snapshot(snapshot)
     except (OSError, UnicodeError, SituationError) as exc:
         return Fact.unknown(f"无法判定 terminal coverage：{exc}")
 
 
 def _read_repo_relative(reader: Any, relative: str) -> Any:
-    """Read a repository-relative file from the worktree or --at commit."""
+    """Read a repository-relative file from the worktree."""
     from .next_engine.models import FileView
 
     if reader.repo is None:
         return FileView(relative, error="package 不在 Git 仓库内，无法读取 repository-relative 文件")
-    if reader.commit is None:
-        try:
-            path = _safe_relative_path(reader.repo, relative)
-            if not path.is_file():
-                return FileView(relative, error=f"{relative} 不存在")
-            return FileView(relative, path.read_text(encoding="utf-8-sig"))
-        except (OSError, UnicodeError, SituationError) as exc:
-            return FileView(relative, error=f"cannot read {relative}: {exc}")
-    code, output, error = _git_result(reader.repo, "show", f"{reader.commit}:{relative}")
-    if code != 0:
-        return FileView(relative, error=f"cannot read {relative} at {reader.commit}: {error or output}")
-    return FileView(relative, output)
+    try:
+        path = _safe_relative_path(reader.repo, relative)
+        if not path.is_file():
+            return FileView(relative, error=f"{relative} 不存在")
+        return FileView(relative, path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, SituationError) as exc:
+        return FileView(relative, error=f"cannot read {relative}: {exc}")
 
 
 def _live_reference_document_paths(reader: Any) -> list[str]:
@@ -171,29 +171,6 @@ def _live_reference_document_paths(reader: Any) -> list[str]:
         "plan.yaml",
         "execution-findings.yaml",
     ]
-    if reader.commit is not None:
-        assert reader.repo is not None and reader.package_rel is not None
-        prefix = (reader.package_rel / "tickets").as_posix().rstrip("/") + "/"
-        code, output, error = _git_result(
-            reader.repo,
-            "ls-tree",
-            "-r",
-            "--name-only",
-            reader.commit,
-            "--",
-            prefix,
-            (reader.package_rel / "*.patch-plan.yaml").as_posix(),
-        )
-        if code != 0:
-            raise SituationError(f"cannot list {prefix} at {reader.commit}: {error or output}")
-        for line in output.splitlines():
-            path = PurePosixPath(line.strip())
-            if path.suffix.lower() == ".yaml" and (
-                path.as_posix().startswith(prefix) or path.name.endswith(".patch-plan.yaml")
-            ):
-                paths.append(path.relative_to(reader.package_rel).as_posix())
-        return sorted(set(paths))
-
     directory = reader.package / "tickets"
     if directory.is_dir():
         try:
@@ -274,6 +251,6 @@ def live_package_reference_fact(package: Path) -> Any:
     from .next_engine.package import PackageReader
 
     try:
-        return _live_package_reference_fact(PackageReader(package, None))
+        return _live_package_reference_fact(PackageReader(package))
     except (OSError, UnicodeError, SituationError) as exc:
         return Fact.unknown(f"无法扫描活体 package 引用：{exc}")

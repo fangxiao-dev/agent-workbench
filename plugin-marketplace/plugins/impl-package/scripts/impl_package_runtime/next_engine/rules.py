@@ -77,7 +77,7 @@ def no_carrier(snapshot: Snapshot) -> list[dict[str, Any]]:
         row = context.state_ticket()
         if not isinstance(row, dict) or row.get("state") != "PENDING":
             continue
-        carrier = context._investigation_carrier_present()
+        carrier = context._has_investigate_dispatch()
         context_clear = context._investigation_context_clear()
         if not carrier.known or not context_clear.known:
             continue

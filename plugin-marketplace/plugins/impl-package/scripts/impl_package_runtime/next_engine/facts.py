@@ -8,30 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-TICKET_STATES = ("PENDING", "BLOCKED", "NEEDS-REVALIDATION", "SATISFIED", "RETIRED")
 BAD_VERDICTS = {"UNCERTAIN", "INCOMPLETE", "FAIL"}
-
-
-def read_package_state(package: str | Path) -> tuple[dict | None, str | None, str]:
-    root = Path(package).expanduser().absolute()
-    canonical = root / ".impl-package" / "state.json"
-    path = canonical if canonical.exists() or canonical.is_symlink() else root / "state.json"
-    if path.is_symlink() or (path.parent != root and path.parent.is_symlink()):
-        return None, f"拒绝读取 symlink state：{path}", "undetermined"
-    if not path.is_file():
-        return None, f"state.json 不存在：{path}", "unconfirmed"
-    try:
-        value = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        return None, f"state.json 无法读取：{error}", "undetermined"
-    if not isinstance(value, dict):
-        return None, "state.json 顶层不是 object", "undetermined"
-    attempt, tickets = value.get("attempt"), value.get("tickets")
-    if not isinstance(attempt, dict) or not attempt.get("id") or not isinstance(tickets, dict):
-        return None, "state.json 缺少有效 attempt.id/tickets", "undetermined"
-    if any(not isinstance(row, dict) or row.get("state") not in TICKET_STATES for row in tickets.values()):
-        return value, "state.json 含无法判定的 Ticket 状态", "undetermined"
-    return value, None, "confirmed"
 
 
 def _rounds_failure(path: Path, status: str, reason: str) -> dict:
@@ -201,11 +178,11 @@ def read_rounds_summary(path: str | Path) -> dict:
             "converged": converged, "reasons": reasons}
 
 
-def read_terminal_coverage(package: Path) -> dict:
-    """Latest terminal review coverage fact from state/trail; failures stay explicitly unknown."""
+def read_terminal_coverage(snapshot) -> dict:
+    """Latest terminal review coverage fact from the snapshot's trail; failures stay explicitly unknown."""
     try:
-        from impl_package_runtime.gate_facts import terminal_coverage_fact
-        fact = terminal_coverage_fact(Path(package).expanduser().absolute())
+        from ..gate_facts import terminal_coverage_fact_from_snapshot
+        fact = terminal_coverage_fact_from_snapshot(snapshot)
         if not fact.known:
             return {"known": False, "reason": fact.reason or "terminal coverage 无法判定"}
         return {"known": True, "value": bool(fact.value)}
@@ -213,20 +190,19 @@ def read_terminal_coverage(package: Path) -> dict:
         return {"known": False, "reason": f"terminal coverage 读取失败：{error}"}
 
 
-def read_acceptance_gaps(package: Path, state: dict | None, head: str | None) -> dict:
-    """Acceptance/evidence gaps derived from the 3.7 package model and Git; failures stay explicitly unknown."""
+def read_acceptance_gaps(model, package: Path, head: str | None) -> dict:
+    """Acceptance/evidence gaps derived from the loaded package model and Git; failures stay explicitly unknown."""
+    state = getattr(model, "state", None)
     if not isinstance(state, dict):
         return {"known": False, "reason": "state.json 不可用"}
     if not isinstance(head, str) or not head:
         return {"known": False, "reason": "Git HEAD 未知"}
     try:
-        runtime = _package_engine_module()
-        model, model_error = read_package_model(package)
-        if model_error or model is None or not isinstance(model.state, dict):
-            raise RuntimeError(model_error or "Package model 缺少 state")
-        status = runtime._acceptance_status(
-            package, model, model.state, head,
-            attempt_active=model.state.get("lifecycle") != "frozen",
+        from ..acceptance import _acceptance_status
+
+        status = _acceptance_status(
+            package, model, state, head,
+            attempt_active=state.get("lifecycle") != "frozen",
         )
         gaps = {
             "journey_incomplete": any(row["reach"] < row["total"] for row in status["journeys"]),
@@ -240,10 +216,10 @@ def read_acceptance_gaps(package: Path, state: dict | None, head: str | None) ->
     return {"known": True, "gaps": gaps}
 
 
-def _review_directories(package: Path) -> list[Path]:
+def _review_directories(package: Path, model) -> list[Path]:
     """Legacy package-local review dir plus the derived external dir for the current Attempt."""
     directories = []
-    state, _, _ = read_package_state(package)
+    state = getattr(model, "state", None)
     attempt = (state.get("attempt") or {}).get("id") if isinstance(state, dict) else None
     if isinstance(attempt, str) and attempt not in {"", ".", ".."} and Path(attempt).name == attempt:
         directories.append(package / "execution" / attempt / "reviews")
@@ -255,7 +231,7 @@ def _review_directories(package: Path) -> list[Path]:
     return directories
 
 
-def _round_files(package: Path) -> list[Path]:
+def _round_files(package: Path, model) -> list[Path]:
     if not package.is_dir():
         return []
     legacy = []
@@ -266,21 +242,23 @@ def _round_files(package: Path) -> list[Path]:
                 path = Path(current) / name
                 if not path.is_symlink():
                     legacy.append(path)
-    external = [path for directory in _review_directories(package) if directory.is_dir()
+    external = [path for directory in _review_directories(package, model) if directory.is_dir()
                 for path in directory.glob("*.rounds.json") if not path.is_symlink()]
     return sorted(set(legacy + external))
 
 
-def review_ledgers(package: Path) -> list[dict]:
+def review_ledgers(package: Path, model=None) -> list[dict]:
     """Ledgers in the review directories: Tickets from the header, reviewed head from the round records."""
     if not package.is_dir():
         return []
+    if model is None:
+        model, _error = read_package_model(package)
     try:
         module, _state_module, _next_module, _export_module = _review_modules(package)
     except (OSError, ValueError, RuntimeError, ImportError):
         return []
     result = []
-    for directory in _review_directories(package):
+    for directory in _review_directories(package, model):
         if not directory.is_dir():
             continue
         for ledger in sorted(directory.glob("*.md")):
@@ -300,68 +278,39 @@ def review_ledgers(package: Path) -> list[dict]:
 
 def read_package_model(package: str | Path) -> tuple[object | None, str | None]:
     """Load the validated 3.7 PackageModel once; return (model, error)."""
-    root = Path(package).expanduser().absolute()
     try:
-        module = _package_engine_module("package_model")
-        scripts = str(Path(module.__file__).resolve().parents[1])
-        inserted = scripts not in sys.path
-        if inserted:
-            sys.path.insert(0, scripts)
-        try:
-            return module.load(root), None
-        finally:
-            if inserted:
-                sys.path.remove(scripts)
+        from .. import package_model
+
+        return package_model.load(Path(package).expanduser().absolute()), None
     except Exception as error:
         return None, str(error)
 
 
-def _package_engine_module(name: str = "engine"):
-    module_name = f"impl_package_runtime.{name}"
-    module = importlib.import_module(module_name)
-    expected = Path(__file__).resolve().parents[1] / f"{name}.py"
-    if Path(module.__file__).resolve() != expected.resolve():
-        raise ImportError(f"impl-package engine 已从其他路径加载：{module.__file__}")
-    return module
-
-
-def read_ticket_dependencies(package: str | Path, state: dict | None) -> tuple[dict[str, list], str | None]:
-    """Typed `(kind, ticket)` edges from tickets/*.yaml via the 3.7 package model."""
-    root = Path(package).expanduser().absolute()
-    attempt = (state.get("attempt") or {}).get("id") if isinstance(state, dict) else None
-    if not isinstance(attempt, str) or not (root / "tickets").is_dir():
-        return {}, None
-    model, error = read_package_model(root)
-    if error or model is None:
-        return {}, f"Ticket 依赖无法读取：{error or 'Package model 不可用'}"
-    return model.dependencies, None
-
-
-def read_unregistered_amendments(package: Path) -> list[str]:
+def read_unregistered_amendments(package: Path, model=None) -> list[str]:
     """Contract files changed since contractBaseline without an Amendment; same check `gate preflight` runs."""
-    if not (package / ".impl-package" / "state.json").is_file():
+    if model is None:
+        model, _error = read_package_model(package)
+    state = getattr(model, "state", None)
+    if not isinstance(state, dict):
         return []
     # Unreadable state/repo is already reported by the next-step engine; Gate stays the hard check.
     try:
-        model, error = read_package_model(package)
-        if error or model is None or not isinstance(model.state, dict):
-            return []
-        plan = _package_engine_module("plan_tickets")
-        rows = plan._contract_amendment_findings(package, model.repo_root, model.state["acceptance"])
+        from .. import plan_tickets
+
+        rows = plan_tickets._contract_amendment_findings(package, model.repo_root, state["acceptance"])
         return [row["path"] for row in rows]
     except Exception:
         return []
 
 
-def _formal_review_facts(package: Path, state: dict | None) -> dict[str, dict]:
+def _formal_review_facts(model, state: dict | None, error: str | None = None) -> dict[str, dict]:
     tickets = state.get("tickets", {}) if isinstance(state, dict) else {}
     identifiers = [ticket for ticket, row in tickets.items() if isinstance(row, dict)]
     attempt = (state.get("attempt") or {}).get("id") if isinstance(state, dict) else None
     if not isinstance(attempt, str) or not attempt:
         reason = "当前 Attempt 未确认，无法读取 Ticket Coverage"
         return {ticket: {"required": None, "reason": reason} for ticket in identifiers}
-    model, error = read_package_model(package)
-    if error or model is None:
+    if model is None or not isinstance(getattr(model, "state", None), dict):
         reason = f"Ticket Coverage 无法读取：{error or 'Package model 不可用'}"
         return {ticket: {"required": None, "reason": reason} for ticket in identifiers}
 
@@ -474,19 +423,20 @@ def pending_review_actions(snapshot) -> list[dict]:
 
 def read_facts(package: str | Path) -> dict:
     """Read current package facts from one validated snapshot; failures degrade explicitly."""
-    from impl_package_runtime.next_engine.package import PackageReader
-    from impl_package_runtime.next_engine.snapshot import _build_snapshot
+    from .package import PackageReader
+    from .snapshot import _build_snapshot
 
     root = Path(package).expanduser().absolute()
-    snapshot = _build_snapshot(PackageReader(root, None))
+    snapshot = _build_snapshot(PackageReader(root))
     warnings = list(snapshot.warnings)
     state = snapshot.state.raw if snapshot.state.valid else None
     state_status = "confirmed" if snapshot.state.valid else "undetermined"
     if not snapshot.state.valid and snapshot.state.error:
         if snapshot.state.error not in warnings:
             warnings.append(snapshot.state.error)
+    model = snapshot.model
     try:
-        rounds = [read_rounds_summary(path) for path in _round_files(root)]
+        rounds = [read_rounds_summary(path) for path in _round_files(root, model)]
     except OSError as error:
         rounds = []
         warnings.append(f"无法发现 rounds 文件：{error}")
@@ -504,14 +454,14 @@ def read_facts(package: str | Path) -> dict:
     gate = snapshot.gate
     return {
         "snapshot": snapshot,
-        "unregistered_amendments": read_unregistered_amendments(root),
+        "unregistered_amendments": read_unregistered_amendments(root, model),
         "state": state,
         "state_status": state_status,
         "state_error": snapshot.state.error,
         "rounds": rounds,
-        "acceptance_gaps": read_acceptance_gaps(root, state, head),
-        "terminal_coverage": read_terminal_coverage(root) if all_terminal else None,
-        "formal_review": _formal_review_facts(root, state),
+        "acceptance_gaps": read_acceptance_gaps(model, root, head),
+        "terminal_coverage": read_terminal_coverage(snapshot) if all_terminal else None,
+        "formal_review": _formal_review_facts(model, state, snapshot.state.error),
         "dispatches": dispatches,
         "code_returns": code_returns,
         "trail_status": "undetermined" if snapshot.trail.error else "confirmed",

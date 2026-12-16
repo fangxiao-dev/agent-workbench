@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import agents, batches, closeout, facts, rules
-from .facts import BAD_VERDICTS, read_ticket_dependencies
+from .facts import BAD_VERDICTS
 
 IN_FLIGHT_TIMEOUT_MINUTES = 60
 STATUS_VALUES = {"done", "active", "pending", "blocked", "attention"}
@@ -125,26 +125,19 @@ def derive_pipeline(facts_: dict, batch_rows: list[dict] | None = None,
     review_failed = bool(review and any(track.get("verdict") in BAD_VERDICTS
                                         for track in review.get("tracks", [])
                                         if isinstance(track.get("verdict"), str)))
-    preflight = facts_.get("gate_preflight")
-    preflight_counts = preflight.get("counts") if isinstance(preflight, dict) else None
-    preflight_counts = preflight_counts if isinstance(preflight_counts, dict) else {}
     acceptance_unknown_reason = None
-    if "acceptance_gaps" in facts_:
-        acceptance_gaps = facts_.get("acceptance_gaps")
-        if isinstance(acceptance_gaps, dict) and "known" in acceptance_gaps:
-            if acceptance_gaps.get("known") is True and isinstance(acceptance_gaps.get("gaps"), dict):
-                acceptance_pending = any(bool(value) for value in acceptance_gaps["gaps"].values())
-            else:
-                acceptance_pending = False
-                acceptance_unknown_reason = str(acceptance_gaps.get("reason") or "acceptance 事实未知")
-        elif isinstance(acceptance_gaps, dict):
-            acceptance_pending = any(bool(value) for value in acceptance_gaps.values())
+    acceptance_gaps = facts_.get("acceptance_gaps")
+    if isinstance(acceptance_gaps, dict) and "known" in acceptance_gaps:
+        if acceptance_gaps.get("known") is True and isinstance(acceptance_gaps.get("gaps"), dict):
+            acceptance_pending = any(bool(value) for value in acceptance_gaps["gaps"].values())
         else:
             acceptance_pending = False
-            acceptance_unknown_reason = "acceptance 事实未知"
+            acceptance_unknown_reason = str(acceptance_gaps.get("reason") or "acceptance 事实未知")
+    elif isinstance(acceptance_gaps, dict):
+        acceptance_pending = any(bool(value) for value in acceptance_gaps.values())
     else:
-        acceptance_pending = any(preflight_counts.get(name, 0)
-                                 for name in ("journey", "suite", "stale", "amendment", "release"))
+        acceptance_pending = False
+        acceptance_unknown_reason = "acceptance 事实未知" if acceptance_gaps is not None else None
     coverage = facts_.get("terminal_coverage")
     coverage_unknown_reason = None
     coverage_incomplete = False
@@ -166,7 +159,7 @@ def derive_pipeline(facts_: dict, batch_rows: list[dict] | None = None,
             coverage_unknown_reason = "terminal coverage 事实缺失（未知）"
     elif coverage is not True:
         coverage_unknown_reason = "terminal coverage 事实格式无效"
-    terminal_coverage_incomplete = coverage_incomplete or bool(preflight_counts.get("review", 0))
+    terminal_coverage_incomplete = coverage_incomplete
     if not state_confirmed:
         intake = ("attention", f"Package state 未确认：{facts_.get('state_error') or 'state.json 不可读'}")
         ticket_stage = ("attention", "Ticket 状态缺失或未确认")
@@ -502,8 +495,7 @@ def _action_to_next(action: dict) -> dict:
     }
 
 
-def _pick_next(facts_: dict, stages: list[dict], batch_view: dict,
-               rule_actions: list[dict], actions: list[dict],
+def _pick_next(stages: list[dict], batch_view: dict, actions: list[dict],
                blocking: list[dict]) -> tuple[dict, list[dict], dict]:
     if blocking:
         entry = blocking[0]
@@ -603,7 +595,10 @@ def status_view(package: str | Path) -> dict:
         }],
         "actions": [], "reminders": [],
     }
-    batch_view = batches.status_view(read.get("pending_returns", []), root, read.get("code_returns", []))
+    model = getattr(snapshot, "model", None)
+    batch_view = batches.status_view(
+        read.get("pending_returns", []), root, read.get("code_returns", []), model=model,
+    )
     pipeline_facts = {**read, "uncovered_returns": batch_view["uncovered_returns"]}
     stages = derive_pipeline(pipeline_facts, batch_view["items"], root)
     actions = _review_actions(pipeline_facts, batch_view, rule_result["actions"], root)
@@ -630,7 +625,7 @@ def status_view(package: str | Path) -> dict:
     warnings = list(pipeline_facts.get("warnings", [])) + batch_view.get("warnings", [])
     agent_view = agents.status_view(pipeline_facts.get("dispatches", []))
     in_flight = _in_flight_view(pipeline_facts.get("dispatches", []))
-    declared = read_ticket_dependencies(root, state)[0]
+    declared = model.dependencies if model is not None else {}
     ticket_items = []
     for key, row in sorted(ticket_rows.items()):
         if isinstance(row, dict):
@@ -639,9 +634,7 @@ def status_view(package: str | Path) -> dict:
             item["edges"] = _ticket_edges(row, declared.get(key, []))
             ticket_items.append(item)
     blocking = rule_result["blocking"]
-    next_item, alternatives, next_step = _pick_next(
-        pipeline_facts, stages, batch_view, rule_result["actions"], actions, blocking,
-    )
+    next_item, alternatives, next_step = _pick_next(stages, batch_view, actions, blocking)
     package_rel = str(root)
     if snapshot is not None and getattr(snapshot.reader, "repo", None) is not None \
             and getattr(snapshot.reader, "package_rel", None) is not None:

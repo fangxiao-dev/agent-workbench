@@ -57,17 +57,18 @@ def _head_covered(package: Path, return_head: object, reviewed_head: object, war
         return False
 
 
-def _state_evidence(package: Path) -> tuple[dict, dict]:
-    state = (facts.read_package_state(package)[0] or {})
+def _state_evidence(model) -> tuple[dict, dict]:
+    state = getattr(model, "state", None)
+    state = state if isinstance(state, dict) else {}
     return state, state.get("evidenceIndex") if isinstance(state.get("evidenceIndex"), dict) else {}
 
 
-def _batch_exported(package: Path, row: dict) -> bool:
+def _batch_exported(model, row: dict) -> bool:
     summary = row.get("rounds_summary") or {}
     group, review_round, tickets = summary.get("group"), summary.get("review_round"), _strings(row.get("tickets"))
     if not group or not isinstance(review_round, int) or not tickets:
         return False
-    _state, index = _state_evidence(package)
+    _state, index = _state_evidence(model)
     return all(
         any(isinstance(record, dict) and record.get("kind") == "review"
             and record.get("reviewGroup") == group and record.get("reviewRound") == review_round
@@ -76,8 +77,8 @@ def _batch_exported(package: Path, row: dict) -> bool:
     )
 
 
-def _tickets_satisfied(package: Path, tickets: list[str]) -> bool:
-    state, _index = _state_evidence(package)
+def _tickets_satisfied(model, tickets: list[str]) -> bool:
+    state, _index = _state_evidence(model)
     rows = state.get("tickets") if isinstance(state.get("tickets"), dict) else {}
     return bool(tickets) and all((rows.get(ticket) or {}).get("state") == "SATISFIED" for ticket in tickets)
 
@@ -103,7 +104,8 @@ def _return_ticket(item: object) -> str | None:
 
 
 def _implicit_batches(pending: list[dict], package: Path,
-                      known_returns: list[dict] | None = None, warnings: list[str] | None = None) -> list[dict]:
+                      known_returns: list[dict] | None = None, warnings: list[str] | None = None,
+                      model=None) -> list[dict]:
     """One batch per ledger in the review directories."""
     tickets_by_return = {}
     for item in [*pending, *(known_returns or [])]:
@@ -114,7 +116,7 @@ def _implicit_batches(pending: list[dict], package: Path,
         if return_id:
             tickets_by_return[return_id] = (ticket, code_delta.get("head"))
     rows = []
-    for ledger in review_ledgers(package):
+    for ledger in review_ledgers(package, model):
         tickets = ledger["tickets"]
         returns = [
             return_id for return_id, (ticket, head) in tickets_by_return.items()
@@ -136,12 +138,14 @@ def _implicit_batches(pending: list[dict], package: Path,
 
 
 def status_view(pending_returns: list[dict], package: str | Path,
-                known_returns: list[dict] | None = None) -> dict:
+                known_returns: list[dict] | None = None, model=None) -> dict:
     """Resolve return coverage and attach per-batch rounds and snapshot warnings."""
     root = Path(package).expanduser().absolute()
+    if model is None:
+        model, _error = facts.read_package_model(root)
     pending = [item for item in pending_returns if isinstance(item, dict)]
     warnings: list[str] = []
-    raw_batches = _implicit_batches(pending, root, known_returns, warnings)
+    raw_batches = _implicit_batches(pending, root, known_returns, warnings, model)
     coverage: dict[str, str] = {}
     for row in raw_batches:
         batch_id = row.get("batch_id")
@@ -170,7 +174,7 @@ def status_view(pending_returns: list[dict], package: str | Path,
         view["head_drift"] = bool(current_head and isinstance(row.get("reviewed_head"), str)
                                   and row["reviewed_head"] and row["reviewed_head"] != current_head)
         alerts = []
-        quiet_drift = view["head_drift"] and (_batch_exported(root, view) or _tickets_satisfied(root, view["tickets"]))
+        quiet_drift = view["head_drift"] and (_batch_exported(model, view) or _tickets_satisfied(model, view["tickets"]))
         if view["head_drift"] and not quiet_drift:
             alerts.append(f"审阅 HEAD {row['reviewed_head']} 与当前 HEAD {current_head} 不同：核对影响范围、确认等价后处理；等价可用 evidence carry-forward 承接旧证据，否则按核对结果重新登记。")
         view["alerts"] = alerts

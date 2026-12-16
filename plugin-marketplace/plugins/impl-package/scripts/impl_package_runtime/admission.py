@@ -178,8 +178,7 @@ def _dispatch_blockers(snapshot: Any, item: dict[str, Any],
                and action.get("action_id") == item.get("action_id")]
     if any(action.get("mode") is not None and action["mode"] != item.get("mode") for action in matched):
         blockers.append({"type": "authorization", "subject": subject, "reason": "候选 mode 与对应处境动作不一致"})
-    error = candidate_subject_error(item, snapshot.state.ticket_ids,
-                                    [finding.identifier for finding in snapshot.findings.findings])
+    error = candidate_subject_error(item, snapshot.state.ticket_ids, snapshot.findings)
     if error:
         blockers.append({"type": "authorization", "subject": subject, "reason": error})
     elif item.get("mode") in {"implement", "fix"}:
@@ -222,7 +221,7 @@ def dispatch_admission(
     from .next_engine.package import PackageReader
     from .next_engine.snapshot import _build_snapshot
 
-    reader = PackageReader(Path(package), None)
+    reader = PackageReader(Path(package))
     snapshot = _build_snapshot(reader)
     if snapshot.trail.error:
         return [{

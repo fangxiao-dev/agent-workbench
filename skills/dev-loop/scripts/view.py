@@ -89,17 +89,31 @@ def _read_ledgers(paths: list[Path], warnings: list[str]) -> list[dict]:
     return result
 
 
+def _display_state(root: Path) -> dict:
+    """Partial state for board decoration; full validation stays in the package model."""
+    try:
+        value = json.loads((root / ".impl-package" / "state.json").read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 def collect_extra(package: str | Path) -> dict:
     """What status_view does not carry: Ticket titles, round history, journey-step evidence."""
     root = Path(package).expanduser().absolute()
-    state = facts.read_package_state(root)[0] or {}
+    model, model_error = facts.read_package_model(root)
+    state = model.state if model is not None and isinstance(model.state, dict) else None
+    if state is None:
+        state = _display_state(root)
     extra = {"titles": {}, "ledgers": [], "journey_steps": [], "warnings": []}
     attempt = (state.get("attempt") or {}).get("id")
     if isinstance(attempt, str) and attempt != ".." and Path(attempt).name == attempt:
-        try:
-            model, model_error = facts.read_package_model(root)
-            if model_error or model is None:
-                raise RuntimeError(model_error or "Package model 不可用")
+        if model is None:
+            message = model_error or "Package model 不可用"
+            extra["warnings"].append(f"Ticket 标题无法读取：{message}")
+            if (root / "tickets").is_dir():
+                extra["warnings"].append(f"Ticket 依赖无法读取：{message}")
+        else:
             for document in model.tickets:
                 title = document.get("title")
                 if isinstance(title, str) and title.strip():
@@ -107,11 +121,6 @@ def collect_extra(package: str | Path) -> dict:
                     names = "|".join(map(re.escape, (document["id"], document["id"].lstrip("T"))))
                     extra["titles"][document["id"]] = re.sub(rf"^(?:{names})\s*[—–:：·-]+\s*", "",
                                                              title.strip())
-        except Exception as error:  # titles are decoration; the board still renders
-            extra["warnings"].append(f"Ticket 标题无法读取：{error}")
-        dependency_error = facts.read_ticket_dependencies(root, state)[1]
-        if dependency_error:
-            extra["warnings"].append(dependency_error)
         reviews = root / "execution" / attempt / "reviews"
         paths = sorted(reviews.glob("*.rounds.json"))
         review_dirs = [reviews]

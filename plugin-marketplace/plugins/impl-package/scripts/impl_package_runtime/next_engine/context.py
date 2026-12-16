@@ -2,69 +2,49 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
-from impl_package_runtime.admission import _dispatch_returns, _event_kind, _result_event
-from .inputs import _canonical_fact_key, _trail_fact_sort_key
-from .models import Fact, Snapshot, TicketInfo, _fact_value
+from impl_package_runtime.admission import _event_kind, _result_event
+from .models import Fact, Snapshot, _fact_value
+
+
+def _timestamp_sort_key(value: str | None) -> tuple[int, int, float | str]:
+    if not isinstance(value, str) or not value.strip():
+        return (0, 0, 0.0)
+    raw = value.strip()
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return (1, 0, parsed.astimezone(timezone.utc).timestamp())
+    except ValueError:
+        return (1, 1, raw)
+
+
+def _sequence_sort_key(value: Any) -> tuple[int, int, float | str]:
+    if value is None or isinstance(value, bool):
+        return (0, 0, 0.0)
+    try:
+        return (1, 0, float(value))
+    except (TypeError, ValueError):
+        return (1, 1, str(value))
+
 
 class FactContext:
-    """Facts for one package/attempt/ticket/finding subject."""
+    """Facts for one attempt or ticket subject."""
 
-    def __init__(
-        self,
-        snapshot: Snapshot,
-        kind: str,
-        identifier: str,
-        dispatch_id: str | None = None,
-    ) -> None:
+    def __init__(self, snapshot: Snapshot, kind: str, identifier: str) -> None:
         self.snapshot = snapshot
         self.kind = kind
         self.identifier = identifier
-        self.dispatch_id = dispatch_id
-
-    def journey_acceptance_status(self) -> dict[str, Any] | Fact | None:
-        if hasattr(self, "_journey_status"):
-            return self._journey_status
-        state = self.state()
-        if state is None:
-            self._journey_status = None
-            return None
-        reader = self.snapshot.reader
-        model = self.snapshot.model
-        if reader.repo is None or self.snapshot.head is None or model is None:
-            result: dict[str, Any] | Fact = self.unknown("无法确定 Package model、仓库或当前 HEAD")
-        else:
-            try:
-                from impl_package_runtime import engine
-
-                result = engine._acceptance_status(
-                    self.snapshot.package,
-                    model,
-                    state,
-                    self.snapshot.head,
-                    attempt_active=state.get("lifecycle") != "frozen",
-                )
-            except Exception as exc:
-                result = self.unknown(f"无法计算 Journey acceptance facts：{exc}")
-        self._journey_status = result
-        return result
 
     @property
     def subject(self) -> str:
-        if self.kind == "ticket":
-            return f"ticket:{self.identifier}"
-        if self.kind == "finding":
-            return f"finding:{self.identifier}"
-        return self.kind
-
-    @property
-    def ticket(self) -> TicketInfo | None:
-        return self.snapshot.tickets.get(self.identifier) if self.kind == "ticket" else None
+        return f"ticket:{self.identifier}" if self.kind == "ticket" else self.kind
 
     def unknown(self, reason: str) -> Fact:
         return Fact.unknown(reason)
-
 
     def state(self) -> dict[str, Any] | None:
         if not self.snapshot.state.valid:
@@ -83,69 +63,36 @@ class FactContext:
         row = state.get("tickets", {}).get(self.identifier)
         return row if isinstance(row, dict) else None
 
-    def _subject_rows(self, *, all_attempt_rows: bool = False) -> list[dict[str, Any]] | None:
-        if not self.snapshot.trail.present or self.snapshot.trail.error:
+    def _subject_rows(self) -> list[dict[str, Any]] | None:
+        trail = self.snapshot.trail
+        if not trail.present or trail.error:
             return None
-        rows = self.snapshot.trail.rows
-        if self.kind == "ticket":
-            accepted = {self.subject, self.identifier}
-            selected = [row for row in rows if row.get("subject") in accepted]
-            return self._dispatch_rows(selected)
-        if self.kind == "finding":
-            accepted = {self.subject, self.identifier}
-            selected = [row for row in rows if row.get("subject") in accepted]
-            return self._dispatch_rows(selected)
-        if all_attempt_rows:
-            return self._dispatch_rows(rows)
-        return self._dispatch_rows(
-            [row for row in rows if row.get("subject") in {None, "", "attempt"}]
-        )
-
-    def _dispatch_rows(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        if self.dispatch_id is None:
-            return rows
-        returned = _dispatch_returns(self.snapshot).get(self.dispatch_id)
-        return [
-            row
-            for row in rows
-            if (
-                _event_kind(row) == "dispatch"
-                and str(row.get("dispatch_id")) == self.dispatch_id
-            )
-            or (
-                row is returned
-            )
-        ]
+        accepted = {self.subject, self.identifier} if self.kind == "ticket" else {None, "", "attempt"}
+        return [row for row in trail.rows if row.get("subject") in accepted]
 
     def _trail_is_empty(self) -> bool:
         trail = self.snapshot.trail
         return trail.error is None and (not trail.present or not trail.rows)
 
-
-    def _fact_subject_matches(self, subject: str | None) -> bool:
-        if self.kind == "ticket":
-            return subject in {self.subject, self.identifier}
-        if self.kind == "finding":
-            return subject in {self.subject, self.identifier}
-        return subject in {None, "", "attempt"}
-
     def _latest_fact(self, key: str) -> Fact | None:
-        canonical = _canonical_fact_key(key)
-        if canonical is None or not self.snapshot.trail.present or self.snapshot.trail.error:
+        canonical = key.strip()
+        if not canonical or not self.snapshot.trail.present or self.snapshot.trail.error:
             return None
+        subjects = {self.subject, self.identifier} if self.kind == "ticket" else {None, "", "attempt"}
         entries = [
             fact
             for fact in self.snapshot.trail.facts
-            if fact.key == canonical and self._fact_subject_matches(fact.subject)
+            if fact.key == canonical and fact.subject in subjects
         ]
         if not entries:
             return None
-        latest = max(entries, key=_trail_fact_sort_key)
+        latest = max(entries, key=lambda fact: (
+            _timestamp_sort_key(fact.ts), _sequence_sort_key(fact.seq), fact.row_index,
+        ))
         value = latest.value
         if isinstance(value, dict) and "value" in value:
             value = value["value"]
-        return _fact_value(value, ts=latest.ts, seq=latest.seq)
-
+        return _fact_value(value)
 
     def _release(self, identifier: str, visiting: set[str] | None = None) -> bool | None:
         state = self.state()
@@ -176,9 +123,10 @@ class FactContext:
     def dependency_released(self, kind: str) -> Fact:
         if self.state() is None:
             return self.state_required() or self.unknown("state.json 无法判定")
-        if self.ticket is None or not self.ticket.valid:
+        dependencies = self.snapshot.tickets.get(self.identifier)
+        if dependencies is None:
             return self.unknown("Ticket 文件缺失或无法解析 typed dependency")
-        values = [self._release(target) for edge, target in self.ticket.dependencies if edge == kind]
+        values = [self._release(target) for edge, target in dependencies if edge == kind]
         if any(value is None for value in values):
             return self.unknown(f"{kind} dependency 的 Ticket 状态无法判定")
         return _fact_value(all(values))
@@ -187,22 +135,21 @@ class FactContext:
         state = self.state()
         if state is None:
             return self.state_required() or self.unknown("state.json 无法判定")
-        if not self.snapshot.tickets or any(not ticket.valid for ticket in self.snapshot.tickets.values()):
+        if not self.snapshot.tickets:
             return self.unknown("Ticket 文件集合不完整")
         ready: list[str] = []
         for identifier, row in state.get("tickets", {}).items():
             if not isinstance(row, dict) or row.get("state") != "PENDING":
                 continue
-            ticket = self.snapshot.tickets.get(identifier)
-            if ticket is None:
+            dependencies = self.snapshot.tickets.get(identifier)
+            if dependencies is None:
                 return self.unknown(f"缺少 Ticket {identifier}")
-            values = [self._release(target) for edge, target in ticket.dependencies if edge == "implementation"]
+            values = [self._release(target) for edge, target in dependencies if edge == "implementation"]
             if any(value is None for value in values):
                 return self.unknown(f"Ticket {identifier} 的 implementation dependency 无法判定")
             if all(values):
                 ready.append(identifier)
         return _fact_value(ready)
-
 
     def _has_investigate_dispatch(self) -> Fact:
         rows = self._subject_rows()
@@ -230,9 +177,6 @@ class FactContext:
                     return _fact_value(True)
         return _fact_value(False)
 
-    def _investigation_carrier_present(self) -> Fact:
-        return self._has_investigate_dispatch()
-
     def _investigation_context_clear(self) -> Fact:
         if self._trail_is_empty() or self.snapshot.trail.error:
             return self.unknown("trail.jsonl 不存在或无法读取")
@@ -249,3 +193,23 @@ class FactContext:
         ):
             return _fact_value(False)
         return _fact_value(True)
+
+    def journey_acceptance_status(self) -> dict[str, Any] | Fact | None:
+        state = self.state()
+        if state is None:
+            return None
+        model = self.snapshot.model
+        if self.snapshot.reader.repo is None or self.snapshot.head is None or model is None:
+            return self.unknown("无法确定 Package model、仓库或当前 HEAD")
+        try:
+            from impl_package_runtime import engine
+
+            return engine._acceptance_status(
+                self.snapshot.package,
+                model,
+                state,
+                self.snapshot.head,
+                attempt_active=state.get("lifecycle") != "frozen",
+            )
+        except Exception as exc:
+            return self.unknown(f"无法计算 Journey acceptance facts：{exc}")
