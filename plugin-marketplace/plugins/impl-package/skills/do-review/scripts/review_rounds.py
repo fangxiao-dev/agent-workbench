@@ -49,6 +49,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--succeeds", help="first round of a fresh group: the group it re-reviews")
     p.add_argument("--track", action="append", help='`Track A` or `Track A=<subagent_type>`; repeat per track')
     p.add_argument("--reason", help="why this step departs from the suggested next")
+    p.add_argument("--override", help='reason to skip ordering-only refusals; recorded in decisions')
     p.set_defaults(handler=open_round)
 
     p = common(sub.add_parser("record", help="record one track's return in the open round"))
@@ -57,6 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--verdict", choices=VERDICTS, help="optional: read from the report header and, if passed, must agree")
     p.add_argument("--report", required=True, help="the track's report artifact path")
     p.add_argument("--stdin", action="store_true", help="write the UTF-8 report from stdin to --report")
+    p.add_argument("--override", help='reason to skip ordering-only refusals; recorded in decisions')
     p.set_defaults(handler=record)
 
     p = common(sub.add_parser("close", help="idempotent alias: the last record already closes the round"))
@@ -89,6 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = common(sub.add_parser("export", help="preview or apply review evidence for the converged group"))
     p.add_argument("--apply", action="store_true", help="write the records through evidence add")
     p.add_argument("--reason", help="with --apply: why this step departs from the suggested next")
+    p.add_argument("--override", help='reason to skip convergence/order refusals; recorded in decisions')
     p.add_argument("--freeze-reason", help="with --apply: passed to evidence add when runtime files changed after `gate freeze`")
     p.set_defaults(handler=export_command)
 

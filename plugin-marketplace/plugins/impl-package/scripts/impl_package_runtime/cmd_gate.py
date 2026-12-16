@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
 from .gate_facts import (
     live_package_reference_fact,
     terminal_coverage_fact,
+    terminal_delta_reviews,
 )
 
 from . import package_model
+from . import override as override_util
+from . import retro as retro_util
 from .acceptance import _acceptance_status
 from .attempt_store import (
     _best_effort_result,
@@ -294,6 +298,9 @@ def _owner_summary(
     comparison_commit: str,
     verdict: str,
     reason: str,
+    escapes: list[dict[str, Any]] | None = None,
+    delta_reviews: list[dict[str, Any]] | None = None,
+    retro: dict[str, Any] | None = None,
 ) -> list[str]:
     lines = ["## Owner Summary\n"]
     for journey in status["journeys"]:
@@ -337,10 +344,19 @@ def _owner_summary(
     ]
     if manual:
         lines.append(f"- 走查：{'、'.join(manual)}\n")
+    for row in escapes or []:
+        lines.append(f"- 跳过检查：{row.get('deviation', '')} — {row.get('reason', '')}\n")
+    for row in delta_reviews or []:
+        lines.append(
+            f"- 终审增量复核：{str(row.get('from', ''))[:7]}→{str(row.get('to', ''))[:7]}，"
+            f"{row.get('reason', '')}（{row.get('judgedBy', '')}判断）\n"
+        )
+    if retro is not None:
+        lines.extend(retro_util.render_lines(retro))
     return lines
 
 
-def command_gate(package: Path, verdict: str, commit: str, reason: str, evidence: list[str], durable: list[str], no_durable_reason: str | None, environment: str | None, commit_changes: bool = False) -> dict[str, Any]:
+def command_gate(package: Path, verdict: str, commit: str, reason: str, evidence: list[str], durable: list[str], no_durable_reason: str | None, environment: str | None, commit_changes: bool = False, override: str | None = None) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
     summary = _validate_state(package, state, projections=False)
     repo = _repo_root(package)
@@ -370,12 +386,13 @@ def command_gate(package: Path, verdict: str, commit: str, reason: str, evidence
         if verdict in TERMINAL_VERDICTS:
             raise StateError("terminal Gate requires --durable-delta or --no-durable-delta-reason")
         raise StateError("Gate requires --durable-delta or --no-durable-delta-reason")
+    status = None
     if verdict == "pass":
         contract_model = _contract_model(package, resolved, summary["_model"])
-        items, *_ = _gate_items(package, state, summary, resolved, deltas, durable_reason, contract_model=contract_model)
+        items, status, *_ = _gate_items(package, state, summary, resolved, deltas, durable_reason, contract_model=contract_model)
         gaps = [item["message"] for item in items]
-        if gaps:
-            raise StateError("pass Gate rejected: " + "; ".join(gaps))
+        if gaps and not override_util.apply_override(package, summary, override, "gate pass", gaps):
+            raise StateError("pass Gate rejected: " + "; ".join(gaps) + override_util.hint())
     normalized_evidence = [_repo_relative(repo, item, "gate evidence") for item in evidence]
     if verdict in TERMINAL_VERDICTS:
         state["activeCheckpoints"] = {}
@@ -404,6 +421,23 @@ def command_gate(package: Path, verdict: str, commit: str, reason: str, evidence
         "commit": resolved, "outcome": verdict,
     })
     result = {"formatVersion": summary["formatVersion"], "verdict": verdict, "attempt": summary["attempt"], "commit": resolved, "idempotent": False}
+    if status is not None:
+        escapes = override_util.trail_escapes(package, summary["attempt"])
+        delta_reviews = terminal_delta_reviews(package, summary["attempt"])
+        try:
+            retro_data = retro_util.collect(package, summary["attempt"])
+        except Exception:
+            retro_data = None
+        result["ownerSummary"] = "".join(
+            _owner_summary(status, resolved, verdict, reason_text, escapes, delta_reviews, retro_data)
+        )
+    if verdict in TERMINAL_VERDICTS:
+        try:
+            retro_util.write_archive(
+                package, summary["attempt"], gate_verdict=verdict, comparison_commit=resolved,
+            )
+        except Exception as exc:
+            print(f"warning: retro archive write failed: {exc}", file=sys.stderr)
     if commit_changes:
         result["packageCommit"] = _commit_package(package, repo, summary["attempt"], verdict)
     return result

@@ -4,15 +4,15 @@
 
 ## Gate inputs
 
-Gate 读取当前 `package.yaml`（`assessment.surfaces`、`assessment.riskSignals`、`assessment.decision`、`assessment.contractDesign`、`specGate`）、`spec.md`（行为合同正文）、`acceptance.yaml`、`contract-design.yaml`（`disposition = detailed` 时）、Decision outcomes 与 repository facts。`contract-design.yaml` 与 `spec.md` 共用审批和 Gate，不形成第二套 behavior contract；`not-required` 必须在 `package.yaml` 写明 `reason` 与承担精确语义的 `specSections`，其内容在 `spec.md` 完整承担。
+Gate 读取当前 `package.yaml`（`assessment.surfaces`、`assessment.riskSignals`、`assessment.decision`、`assessment.contractDesign`、`specGate`）、`spec.md`（行为合同正文）、`acceptance.yaml`、`contract-design.yaml`（`disposition = detailed` 时）、Decision outcomes 与 repository facts。`contract-design.yaml` 与 `spec.md` 共用审批和 Gate，不形成第二套 behavior contract；`not-required` 时其内容在 `spec.md` 完整承担。
 
 ## 触发条件与判据
 
-| 产物 | 触发事实 / 条件 | 机械检查（validate / check-spec 拒绝） | 审阅判断（reviewer） |
-| --- | --- | --- | --- |
-| `contract-design.yaml` | `assessment.surfaces` 任一数组非空；或全部为空 | `detailed` 缺文件、文件多余/缺失 surface ID、重复 ID、`not-required` 缺 reason/specSections、无效章节引用、全空 surfaces 仍 detailed、`not-required` 仍存在 contract-design.yaml 均拒绝 | `not-required` 是否真的全部精确语义已在 `spec.md` 完整承担；`detailed` 是否达到 implementation-ready 下限、是否把精确 shape 藏进行为散文 |
-| Package Safety 套件 | `assessment.riskSignals` 命中 `permission-tenant-privacy` 或 `idempotency-data-integrity` | 命中触发但无 `kind: safety, scope: package` 套件拒绝；无包级 safety 套件且 `safetyRationale` 缺失/空拒绝；suite `kind`/`scope` 非法、规则引用未知 suite 拒绝 | 套件入口与环境是否真正覆盖该边界；`safetyRationale` 是否成立；是否漏报 tenant/RBAC/privacy/幂等/数据完整性信号 |
-| surface 与 riskSignals 申报准确性 | `assessment.surfaces`、`assessment.riskSignals` | validate 只校验枚举与形状 | 对照当前设计范围、合同与仓库事实核对是否漏报/多报、summary 是否准确 |
+| 产物 | 触发事实 / 条件 | 审阅判断（reviewer） |
+| --- | --- | --- |
+| `contract-design.yaml` | `assessment.surfaces` 任一数组非空；或全部为空 | `not-required` 是否真的全部精确语义已在 `spec.md` 完整承担；`detailed` 是否达到 implementation-ready 下限、是否把精确 shape 藏进行为散文 |
+| Package Safety 套件 | `assessment.riskSignals` 命中 `permission-tenant-privacy` 或 `idempotency-data-integrity` | 套件入口与环境是否真正覆盖该边界；`safetyRationale` 是否成立；是否漏报 tenant/RBAC/privacy/幂等/数据完整性信号 |
+| surface 与 riskSignals 申报准确性 | `assessment.surfaces`、`assessment.riskSignals` | 对照当前设计范围、合同与仓库事实核对是否漏报/多报、summary 是否准确 |
 
 ## Pass criteria
 
@@ -40,7 +40,7 @@ Gate 可以发现设计范围与正文之间的明显漏项；发现后返回 Pr
 
 Gate 的固定动作：
 
-1. 运行 `python <plugin>/scripts/impl_package_state.py --package <package> package check-spec --spec <repo-relative spec.md>`（无需 state），逐条处理列出的章节引用与覆盖错误。
+1. 运行 `package check-spec`（无需 state），逐条处理列出的章节引用与覆盖错误。
 2. 独立双向核对：reviewer 对照 `spec.md` 各章规则与 `acceptance.yaml` 的 `rules[]`，从作者声明的 `unacceptedSections[]` 开始读，遗漏通常藏在那里；逐步骤核对 `journeys[].steps[]`，指出漏写变体的权限/数据范围步骤并挑战 `notApplicableReason`；核对 `assessment.surfaces` 是否漏报/多报、`not-required` 是否成立、包级 safety 套件是否真正覆盖边界；同时执行四项简约性与复用反查（平行视图拦截、多入口归属拦截、新增面比例审查、分散约定拦截），在审阅输出中附简短的**减法清单**（可合并或可取消的新增 surface；无则写“无”）。发现含验收相关规则的章节，回到 1。
 
 ## Blocked persistence

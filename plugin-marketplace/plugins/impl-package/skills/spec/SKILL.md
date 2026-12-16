@@ -17,7 +17,7 @@ description: 需要根据已确认方向起草、审查或修订 implementation 
 
 | 产物 | 触发事实 / 条件 | 要求 |
 | --- | --- | --- |
-| `contract-design.yaml` | `assessment.surfaces` 任一数组非空；或全部为空 | `detailed` 时提交 `contract-design.yaml`，四类对象 ID 与 surfaces 同类别逐一相等；`not-required` 时不提交该文件，且在 `package.yaml` 写非空 `reason` 与可解析到 `spec.md` 标题的非空 `specSections[]`；全部 surfaces 为空时只能 `not-required` |
+| `contract-design.yaml` | `assessment.surfaces` 任一数组非空；或全部为空 | `detailed` 时提交 `contract-design.yaml`，对象 ID 与 surfaces 对应；`not-required` 时不提交该文件，在 `package.yaml` 写 `reason` 与承担精确语义的 `specSections`；全部 surfaces 为空时只能 `not-required` |
 | Package Safety 套件 | `assessment.riskSignals` 命中 `permission-tenant-privacy` 或 `idempotency-data-integrity` | 命中时 `acceptance.yaml` 的 `suites[]` 至少有一个 `kind: safety, scope: package`；未命中且无包级 safety 套件时 `safetyRationale` 必须写明理由 |
 | surface 与 riskSignals 申报准确性 | `assessment.surfaces` 与 `assessment.riskSignals` | validate 只校验枚举与形状；Spec Gate 对照当前设计范围、合同与仓库事实复核是否漏报/多报，reviewer 判断 `not-required` 是否成立、safety 套件是否真正覆盖边界、`safetyRationale` 是否成立 |
 
@@ -36,7 +36,7 @@ description: 需要根据已确认方向起草、审查或修订 implementation 
    - 可恢复性：从任一可达状态（含失败、作废、上游合同改写之后）都有一串前提成立的动作走到完成，或走到 §3/§5 已定义结果的恢复终点；执行清理或恢复的动作不能被它要清理的状态阻断。
    - 改一个前提时，重查所有不变量与可恢复性，不只查本次要修的那一条。
 4. 关闭会影响 authority、identity、permission、delivery、nullability、CAS、recovery 或 public shape 的选择；能在当前对话解决的 blocker 只保留在 working output，必须暂停、跨 session 或等待外部条件时才在 `package.yaml` 的 `specGate` 写入 `status: blocked` 与简短 `blockers`。
-5. 声明 `assessment.riskSignals`：逐项对照枚举，只登记包自身事实（`permission-tenant-privacy`、`idempotency-data-integrity`、`concurrency-timing-retry-recovery`、`external-side-effect`、`migration-compatibility`、`cross-scope-or-module-write`、`cross-package-shared-file`）；这些不是风险等级，也不替代审阅判断。
+5. 声明 `assessment.riskSignals`：逐项对照枚举，只登记包自身事实；这些不是风险等级，也不替代审阅判断。
 6. 选择 `assessment.contractDesign.disposition`：按上表触发条件填写 disposition 与对应文件；结构会遮蔽行为/验收主线，或同一 canonical model 被多个 operation/module 消费时保持 `detailed`。
 7. 项目声明了业务规则层时，读 [业务规则层](../../references/business-rule-layer.md)，为本次每个业务值确定规则层落点：规则编号、产出模块、读取它的交付层，涉及时再定时钟入口与可见性判定。说不出规则来源的逻辑先补规则或挪进规则层，不为通过检查编造编号。
 
@@ -46,15 +46,15 @@ description: 需要根据已确认方向起草、审查或修订 implementation 
 
 主 thread 直接写入合同文件并运行确定性校验；只读审查返回缺口与依据，不改 artifact。运行状态仍按 req-align 的生命周期通过语义 CLI 更新。
 
-1. 使用 [Spec Template](assets/templates/spec.md) 写 `spec.md`：只保留行为合同正文 §1–§6、§8 与 §7 的单行引用，不写 Status、Spec 设计范围、Spec Gate 记录或验收表。
-2. 使用 [Package Template](assets/templates/package.yaml) 写 `package.yaml`：`assessment.surfaces`、`assessment.riskSignals`、`assessment.decision`、`assessment.contractDesign` 与 `specGate`。`assessment.decision` 与 `decision.md` 保持一致，不在本 Skill 改方向。
+1. 使用 [Spec Template](assets/templates/spec.md) 写 `spec.md`：只保留行为合同正文 §1–§6、§8 与 §7 的单行引用，不写 Status、Spec 设计范围、Spec Gate 记录或验收内容。
+2. 使用 [Package Template](assets/templates/package.yaml) 写 `package.yaml`；`assessment.decision` 与 `decision.md` 保持一致，不在本 Skill 改方向。
 3. 任一 contract surface 非空时读取 [Contract Surface Design](references/contract-surface-design.md)，把适用的 implementation-ready 下限冻结在唯一 owner 中。
-4. 使用 [Contract Design Template](assets/templates/contract-design.yaml)：`detailed` 时提交该文件，`spec.md` 拥有行为、状态、权限、不变量、恢复与错误语义，`contract-design.yaml` 只拥有精确 API/DTO、canonical persistence、seam payload 与 read-model shape；`not-required` 时不提交该文件，不制造空合同章节，在 `package.yaml` 写明 `reason` 与承担精确语义的 `specSections`。
+4. 使用 [Contract Design Template](assets/templates/contract-design.yaml)：`spec.md` 拥有行为、状态、权限、不变量、恢复与错误语义，`contract-design.yaml` 只拥有精确 API/DTO、canonical persistence、seam payload 与 read-model shape；`not-required` 时不制造空合同章节。
 5. 设计中发现新 surface 时立即返回 Preflight，先更新 `package.yaml` 的 surfaces 与承载判断，再同步 `acceptance.yaml` 与 `contract-design.yaml`，不等最终 Gate 才补分类。
 6. detailed contract 不再需要时，把仍有效的精确合同吸收回 `spec.md`，更新引用、删除 `contract-design.yaml`，并把 disposition 改为 `not-required`、填写 `reason` 与 `specSections`；Git 保存历史。
 7. 仅当信号适用时评估 evidence-integrity contract 与 risk-driven Grill；它们不成为普通变化的固定流程。风险审问时拿 [场景风险清单](../../references/scenario-risk-patterns.md) 逐条提问。
-8. 新 package 使用 [Acceptance Template](assets/templates/acceptance.yaml) 写验收合同 `acceptance.yaml`：Journeys、Journey 变体、Rule Matrix、Required Suites、`unacceptedSections`、`safetyRationale` 与 `ruleChanges`，细则读 [验收合同](references/acceptance-contract.md)。`spec.md` §7 只写一行指向 `acceptance.yaml` 的引用，标题保留供章节引用与覆盖检查。
-9. 写完运行 `python <plugin>/scripts/impl_package_state.py --package <package> package check-spec --spec <repo-relative spec.md>`（默认取同目录 `acceptance.yaml`），按输出修复 `package.yaml`、`acceptance.yaml` 与 `spec.md` 的章节引用/覆盖、surface 与 contract-design 对应、ID 交叉引用，直到通过。
+8. 新 package 使用 [Acceptance Template](assets/templates/acceptance.yaml) 写验收合同 `acceptance.yaml`，细则读 [验收合同](references/acceptance-contract.md)。`spec.md` §7 只写一行指向 `acceptance.yaml` 的引用，标题保留供章节引用与覆盖检查。
+9. 写完运行 `package check-spec`，按输出修复 `package.yaml`、`acceptance.yaml` 与 `spec.md` 的章节引用/覆盖、surface 与 contract-design 对应、ID 交叉引用，直到通过。
 
 Formal artifact 的事实以当前文件为准；initial bundle 完成 owner approval，follow-up 由主 thread 写入 current truth 并沿用该 approval。
 

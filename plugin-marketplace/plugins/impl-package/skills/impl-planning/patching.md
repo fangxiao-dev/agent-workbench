@@ -22,16 +22,11 @@ Patch 归属于 package 已有 terminal gate 之后的生命周期，并继续�
 
 ## Patch plan 最小模板
 
-按 [Plan Template](assets/templates/plan.yaml) 填写，`package init --attempt <id> --plan <相对仓库根的路径>` 会一次性列出缺项。patch plan 至少含：
+按 [Plan Template](assets/templates/plan.yaml) 与 schema 填写，`package init` 会一次性列出缺项。
 
-- `schemaVersion: "3.7"`、`attemptId`、`releaseOrder: none`、`predecessors`（`[]` 或已存在的 package 目录）、`summary`；
-- `schedule[]` 覆盖本 attempt 的每张 Ticket；
-- `harness`：`setup`、`precheck`、`cleanup`、`isolation: per-run`、`firstVisibleStep: {step, ticketId}`；
-- `globalExecutionBoundary`、`plannedVerification[]`、`additionalGateCriteria[]`、`bundleReview`。
+每张 patch Ticket 按 `tickets/<slug>.yaml` 模板与 schema 写。
 
-每张 patch Ticket 按 `tickets/<slug>.yaml` 模板写 `id`、`attemptId: <id>`、`title`、`publicationStatus: draft`、`scope`、`batchEstimate`、`coverage` 等全部 schema 必填字段：`coverage.journeySteps[]`、`coverage.suites[]`（两者不能同时为空）、`coverage.rules[]` 与 `coverage.requiredReview`。
-
-patch 的 Ticket 须认领 `acceptance.yaml` 的全部 Journey step，即使改动不影响页面可观察行为：Gate 只认当前 Attempt 的走查证据，没有“沿用上一 Attempt 的 Journey”的豁免。改动不影响页面时，用一张 Ticket 认领全部 step 并在修复后版本重走，每步只提交 Gate 依赖的最少凭据（页面步 1 张截图，文件/接口步 1 个返回），其余原始产物写被 git 忽略的 `output/qa/<runId>/`。
+Gate 只认当前 Attempt 的走查证据，没有“沿用上一 Attempt 的 Journey”的豁免。改动不影响页面时，用一张 Ticket 认领全部 step 并在修复后版本重走，每步只提交 Gate 依赖的最少凭据（页面步 1 张截图，文件/接口步 1 个返回），其余原始产物写被 git 忽略的 `output/qa/<runId>/`。
 
 ## Patch artifacts
 

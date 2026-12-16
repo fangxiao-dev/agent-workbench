@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .evidence_facts import evidence_record_valid
+from . import override as override_util
 
 from .attempt_store import (
     _append_execution_record,
@@ -70,10 +71,6 @@ def _ticket_owned_evidence_keys(summary: dict[str, Any], identifier: str) -> lis
 
 
 def _ticket_satisfy_gaps(package: Path, state: dict[str, Any], summary: dict[str, Any], identifier: str, revision: str) -> list[str]:
-    repo = _repo_root(package)
-    head = _run_git(repo, "rev-parse", "HEAD")
-    if not _is_ancestor(repo, revision, head):
-        return ["--revision must be an ancestor of current HEAD"]
     document = next(row for row in summary["_documents"] if row["id"] == identifier)
     gaps = []
     suites = summary["_model"].acceptance["suitesById"]
@@ -211,10 +208,11 @@ def _validate_journey_step_order(state: dict[str, Any], model: Any, record: dict
 
 def command_evidence_add(
     package: Path, payload_text: str, dry_run: bool = False, freeze_reason: str | None = None,
+    override: str | None = None,
 ) -> dict[str, Any]:
     from impl_package_runtime import evidence_batch
 
-    return evidence_batch.evidence_add(package, payload_text, dry_run, freeze_reason)
+    return evidence_batch.evidence_add(package, payload_text, dry_run, freeze_reason, override)
 
 
 def command_evidence_collect_qa(package: Path, run_id: str) -> dict[str, Any]:
@@ -275,6 +273,7 @@ def command_set_state(
     evidence: str | None,
     revalidation_plan: str | None,
     invalidated_by: str | None = None,
+    override: str | None = None,
 ) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
     summary = _validate_state(package, state, projections=False)
@@ -328,6 +327,8 @@ def command_set_state(
         if environment is not None and not environment.strip():
             raise StateError("SATISFIED --environment must be non-empty when provided")
         revision = _validate_commit(repo, revision)
+        if not _is_ancestor(repo, revision, _run_git(repo, "rev-parse", "HEAD")):
+            raise StateError("SATISFIED rejected: --revision must be an ancestor of current HEAD")
         gaps = _ticket_satisfy_gaps(package, state, summary, identifier, revision)
         unreleased = [
             dep for kind, dep in summary["_ticketDependencies"][identifier]
@@ -335,8 +336,8 @@ def command_set_state(
         ]
         if unreleased:
             gaps.append(f"Ticket implementation or acceptance dependencies are not released: {', '.join(unreleased)}")
-        if gaps:
-            raise StateError("SATISFIED rejected (all gaps):\n- " + "\n- ".join(gaps))
+        if gaps and not override_util.apply_override(package, summary, override, "ticket satisfy", gaps):
+            raise StateError("SATISFIED rejected (all gaps):\n- " + "\n- ".join(gaps) + override_util.hint())
     if target == "BLOCKED" and not evidence:
         raise StateError("BLOCKED requires --evidence")
     normalized_evidence = _repo_relative(repo, evidence, "Ticket evidence") if evidence else None

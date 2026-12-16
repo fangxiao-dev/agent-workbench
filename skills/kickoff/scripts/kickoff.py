@@ -118,6 +118,10 @@ def build_parser():
         default=[],
         help="可选：声明本阶段产出路径，仅校验路径存在并登记（不解析内容）",
     )
+    command.add_argument(
+        "--override",
+        help='跳过 rounds>=1 / last_round_clean / 未登记 reviewer 等流程顺序门禁并记入状态 overrides 的理由',
+    )
 
     command = sub.add_parser("status", help="查看当前状态与下一步有效命令")
     command.add_argument("--pkg")

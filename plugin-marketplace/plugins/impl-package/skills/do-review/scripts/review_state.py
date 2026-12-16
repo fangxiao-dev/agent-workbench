@@ -212,6 +212,16 @@ def read_report_header(report: Path) -> dict[str, str]:
     return parse_report_header(report.read_text(encoding="utf-8-sig"), report)
 
 
+def ledger_review_head(ledger: Path) -> str | None:
+    """The ledger header's fixed comparison head; None when the ledger does not record one."""
+    return ledger_header_value(ledger, "Resolved head SHA") if ledger.is_file() else None
+
+
+def expected_round_identity(ledger: Path, round_: dict) -> tuple[str, str | None]:
+    """(expected ReviewRun ID, expected comparison head) fixed for one round."""
+    return round_.get("reviewRun") or ledger.stem, round_.get("comparisonHead") or ledger_review_head(ledger)
+
+
 def parse_report_header(text: str, report: Path) -> dict[str, str]:
     lines = text.lstrip("﻿").splitlines()[:4]
     header: dict[str, str] = {}

@@ -87,13 +87,39 @@ def _expect(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--expect", help="current Ticket state for CAS; default: read the current state")
 
 
+def retro_parser() -> argparse.ArgumentParser:
+    parser = usage_log.UsageArgumentParser(
+        prog="impl_package_state.py retro",
+        description="Read-only retrospective metrics for the current Attempt: overrides, delta-review size, evidence overrides, CLI rework and closeout duration. --archive writes them to retro-home.",
+        epilog="Example:\n  python impl_package_state.py --package docs/implementations/<package> retro --json",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--package", type=Path, required=True)
+    parser.add_argument("--json", action="store_true", help="print the full JSON payload")
+    parser.add_argument("--archive", action="store_true", help="write or overwrite the retro-home archive")
+    return parser
+
+
+def run_retro(package: Path, as_json: bool = False, archive: bool = False) -> int:
+    from . import retro
+
+    try:
+        payload = retro.write_archive(package) if archive else retro.collect(package)
+    except (engine.StateError, OSError, ValueError) as exc:
+        usage_log.note_error(type(exc).__name__, str(exc))
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(json.dumps(payload, ensure_ascii=False, indent=2) if as_json else retro.render_text(payload))
+    return 0
+
+
 def _ticket_transition(package: Path, args: argparse.Namespace, target: str) -> dict[str, Any]:
     return engine.command_set_state(
         package, args.id, target, args.expect,
         getattr(args, "revision", None), getattr(args, "environment", None),
         getattr(args, "disposition", None), getattr(args, "successor", None),
         getattr(args, "evidence", None), getattr(args, "revalidation_plan", None),
-        getattr(args, "invalidated_by", None),
+        getattr(args, "invalidated_by", None), getattr(args, "override", None),
     )
 
 
@@ -126,7 +152,10 @@ Terminal review coverage (written once the final terminal-final review has retur
   External artifacts use `review-home:<path relative to the review root>` (state/trail never store absolute paths); legacy package-relative artifacts still validate.
   Gate syntax-checks `review-home:` (relative, no `..`) only and does not require the file; the first four lines below are validated by `record --report` when the round is recorded.
   Each report's first four lines: verdict: PASS / reviewed-head: <SHA> / review-run: <id> / review-track: Track A|B|C|D.
-  safetyApplicable=true additionally needs a Track D result; architectureApplicable=true additionally needs a Track B result. Both flags are required booleans. A track reviewed at an older head needs "reused":true and "reuseEvidence":"review-home:<file>" (never Track A)."""
+  safetyApplicable=true additionally needs a Track D result; architectureApplicable=true additionally needs a Track B result. Both flags are required booleans. A track reviewed at an older head needs "reused":true and "reuseEvidence":"review-home:<file>" (never Track A).
+  After terminal review, runtime fixes can be covered by a chained deltaReviews array instead of a full re-review:
+     "deltaReviews":[{"from":"<oldly reviewed HEAD H0>","to":"<fix commit>","artifact":"review-home:<delta report>","verdict":"PASS","reason":"<why this delta covers it>","judgedBy":"<who judged>"}]
+  The chain must start at each track's reviewedHead (H0), connect head-to-tail, and end at the current HEAD (or leave only non-runtime drift); from must be an ancestor of to, to an ancestor of HEAD; reason/judgedBy non-empty; artifact uses the same review-home:/package-relative rules. Any gap fails closed."""
 
 
 FREEZE_REASON_HELP = "required when runtime files changed after `gate freeze`; say why the frozen head is being moved past"
@@ -207,6 +236,7 @@ def _parser(group: str) -> argparse.ArgumentParser:
             if target == "SATISFIED":
                 child.add_argument("--revision", help="commit the evidence is checked against (default: HEAD)")
                 child.add_argument("--environment")
+                child.add_argument("--override", help='reason to skip ordering-only gaps; recorded as a trail escape')
             elif target == "BLOCKED":
                 child.add_argument("--evidence", required=True)
             elif target == "NEEDS-REVALIDATION":
@@ -227,6 +257,7 @@ def _parser(group: str) -> argparse.ArgumentParser:
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
         add_evidence.add_argument("--freeze-reason", help=FREEZE_REASON_HELP)
+        add_evidence.add_argument("--override", help='reason to skip journey ordering/run-setup gaps for the whole batch; recorded as a trail escape')
         walk = commands.add_parser(
             "from-walkthrough",
             help="build journey-step records for one Journey from the Spec step table and a run's screenshots",
@@ -335,6 +366,7 @@ def _parser(group: str) -> argparse.ArgumentParser:
         append.add_argument("--review-phase", choices=REVIEW_PHASE_VALUES)
         append.add_argument("--review-track", choices=REVIEW_TRACK_VALUES)
         append.add_argument("--review-recheck", action="store_true", default=None)
+        append.add_argument("--override", help='reason to skip ordering-only dispatch gaps; recorded as a trail escape')
     elif group == "gate":
         for verdict in sorted(engine.VERDICTS):
             child = commands.add_parser(verdict, help=f"write a {verdict} Gate")
@@ -351,6 +383,7 @@ def _parser(group: str) -> argparse.ArgumentParser:
             )
             child.add_argument("--no-durable-delta-reason")
             child.add_argument("--environment")
+            child.add_argument("--override", help='reason to skip ordering-only pass Gate gaps; recorded as a trail escape')
             child.add_argument("--commit", action="store_true", help="after the Gate is written, commit only the package directory (no attribution trailer)")
         freeze = commands.add_parser(
             "freeze",
@@ -387,7 +420,7 @@ def _normalize_gate_argv(argv: list[str]) -> list[str]:
     verdicts = set(engine.VERDICTS)
     value_options = {
         "--comparison-commit", "--reason", "--evidence", "--durable-delta",
-        "--no-durable-delta-reason", "--environment",
+        "--no-durable-delta-reason", "--environment", "--override",
     }
 
     def value_option(token: str) -> tuple[str | None, bool]:
@@ -437,7 +470,9 @@ def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
         return _ticket_transition(package, args, args.target)
     if group == "evidence":
         if args.command == "add":
-            return engine.command_evidence_add(package, sys.stdin.read(), freeze_reason=args.freeze_reason)
+            return engine.command_evidence_add(
+                package, sys.stdin.read(), freeze_reason=args.freeze_reason, override=args.override,
+            )
         if args.command == "from-walkthrough":
             return walkthrough.command_from_walkthrough(package, args)
         if args.command == "check":
@@ -467,11 +502,13 @@ def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
                 "review_track": args.review_track,
                 "review_recheck": args.review_recheck,
             },
+            override=args.override,
         )
     if args.command == "freeze":
         return cmd_freeze.command_gate_freeze(package, args.head, args.check, args.clear)
     return engine.command_gate(package, args.verdict, args.comparison_commit, args.reason, args.evidence,
-                               args.durable_delta, args.no_durable_delta_reason, args.environment, args.commit)
+                               args.durable_delta, args.no_durable_delta_reason, args.environment, args.commit,
+                               getattr(args, "override", None))
 
 
 COMMIT_ARGUMENTS = (

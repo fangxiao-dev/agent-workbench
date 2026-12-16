@@ -10,6 +10,10 @@ A package is only a retirement candidate when:
 
 Audit reports candidates; deletion requires separate owner authorization and an exact repository-relative path list.
 
+## 复盘归档（删除前）
+
+删除包或其 `execution/` 之前，对每个已终态 Attempt 跑一次 `impl_package_state.py --package <pkg> retro --archive`，确认复盘已写入仓库外的 retro-home（`IMPL_PACKAGE_RETRO_HOME` 或本机默认目录）。Gate 时通常已自动写过，这一步是兜底。
+
 ## 过程材料先行删除
 
 `execution/<attempt>/` 过程材料不必等整包退休；`execution-record.jsonl` 保留到整包删除，否则该包的 `package status` / `package validate` 报错。条件：该 Attempt 的 Gate 已终态；它承载的清扫项已吸收或关闭；尚未执行的发布步骤、待签核项和仍需要的证据不在删除清单里，或已迁到长期位置。包内 `state.json` 因此留下的引用保持原样，不阻断删除；包外引用须先处理。删除授权要求同上。

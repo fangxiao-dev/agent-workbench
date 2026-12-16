@@ -73,7 +73,7 @@ def final_pass_actions(rounds: list[dict]) -> list[dict]:
             "object": str(row.get("path")), "skill": "/impl-package:do-review", "command": str(next_command),
             "reason": (f"【重要】终审各轨须在同一 ReviewRun 内有最终 PASS 报告：{listed}。"
                        "请让原审阅者开 closure 轮，报告带四行头（verdict: PASS / reviewed-head / review-run / review-track）；"
-                       "Track A 必须在最终 HEAD。"),
+                       "Track A 必须在最终 HEAD；terminal-final 与最终 Journey 走查可并行或交替，只要求落在同一代码 HEAD。"),
             "important": True, "kind": "final-pass",
         })
     return actions

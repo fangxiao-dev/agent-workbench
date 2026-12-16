@@ -89,10 +89,33 @@ def find_impl_package_state() -> Path | None:
     return None
 
 
+def current_package_dir() -> Path | None:
+    """The package enclosing the current working directory, if any."""
+    directory = Path.cwd().resolve()
+    for candidate in (directory, *directory.parents):
+        if (candidate / ".impl-package" / "state.json").is_file():
+            return candidate
+    return None
+
+
 def apply_evidence(ledger: Path, records: list[dict], package: Path | None = None, freeze_reason: str | None = None) -> dict:
     # The ledger header keeps the package path seen at create time (often another worktree);
     # an explicit --package names the checkout whose state.json should receive the evidence.
-    package = package.resolve() if package is not None else ledger_package(ledger)
+    header_package = ledger_package(ledger)
+    if package is None:
+        cwd_package = current_package_dir()
+        if header_package is not None and cwd_package is not None and cwd_package != header_package.resolve():
+            from review_next import command
+            flags = ["export", "--apply", "--package", str(cwd_package)]
+            if freeze_reason:
+                flags += ["--freeze-reason", freeze_reason]
+            raise ValueError(
+                f"当前目录推出的包 {cwd_package} 与 ledger 头 Package {header_package} 不一致；"
+                f"不静默改写写入目标，请显式传 --package：{command(ledger, *flags)}"
+            )
+        package = header_package
+    else:
+        package = package.resolve()
     if package is not None and not (package / ".impl-package" / "state.json").is_file():
         raise ValueError(f"package state not found at {package}; pass --package <current package dir>")
     state_cli = find_impl_package_state()
@@ -148,26 +171,28 @@ def export_blockers(ledger: Path, rounds: list[dict], findings: list[dict], fact
 
 
 def export_command(args) -> int:
-    from review_commands import emit, payload, require_latest_group
+    from review_commands import OVERRIDE_HINT, emit, override_reason, payload, require_latest_group
     from review_state import chain_view
 
     ledger = validate_ledger_path(args.ledger, args.package)
+    override = override_reason(getattr(args, "override", None))
     rounds, findings, done = chain_view(ledger)
     tail = require_latest_group(ledger, None)
     status = group_status_data(rounds, findings, tail, done)
-    if not status["converged"]:
+    if not status["converged"] and not override:
         reason = "; ".join(status["reasons"]) or "group is not converged"
-        raise ValueError(f"group {tail} is not converged: {reason}")
+        raise ValueError(f"group {tail} is not converged: {reason}" + OVERRIDE_HINT)
     blocked = export_blockers(ledger, rounds, findings, build_report_facts(ledger, rounds), done, tail)
-    if blocked:
-        raise ValueError(blocked["reason"])
+    if blocked and not override:
+        raise ValueError(blocked["reason"] + OVERRIDE_HINT)
     latest = latest_code_round(rounds, tail)
     records = evidence_records(ledger, tail, latest)
     extra = {"group": tail, "round": latest["round"], "records": records}
     from review_ledger import is_terminal_ledger
     if is_terminal_ledger(ledger):
         extra["notice"] = ("【重要】写 review.terminal_summary 时 Track A 必须是最终 HEAD 上的结果，不能标 reused；"
-                           "收敛后若 HEAD 又变了，先在新 HEAD 重审 Track A（C/Safety 可凭 reuseEvidence 复用），再进 Gate。")
+                           "收敛后若 HEAD 又变了，对修复 diff 做 delta review 并把结果追加到 review.terminal_summary.deltaReviews"
+                           "（from/to/artifact/verdict=PASS/reason/judgedBy），或改动大时重启终审。")
     if args.apply:
         extra["applied"] = apply_evidence(ledger, records, args.package, getattr(args, "freeze_reason", None))
     return emit(payload(ledger, **extra))

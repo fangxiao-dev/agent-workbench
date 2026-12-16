@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from . import override as override_util
 from .admission import (
     FACT_KEYS,
     REVIEW_PHASES,
@@ -333,10 +334,10 @@ def _validate_trail_event(event: dict[str, Any], *, dispatch_preflight: bool = F
     return event
 
 
-def _require_published_tickets(summary: dict[str, Any]) -> None:
+def _draft_ticket_error(summary: dict[str, Any]) -> str | None:
     """Active Attempt Tickets must be published (publicationStatus=approved) before dispatch."""
     if summary["_lifecycle"].frozen:
-        return
+        return None
     model = summary.get("_model")
     tickets = getattr(model, "tickets", None) or summary.get("_documents") or []
     draft = sorted(
@@ -344,10 +345,11 @@ def _require_published_tickets(summary: dict[str, Any]) -> None:
         if ticket.get("publicationStatus") != "approved"
     )
     if draft:
-        raise StateError(
+        return (
             f"trail dispatch requires approved Tickets in the active Attempt; draft: {', '.join(draft)}；"
             "run `package init` to publish Tickets"
         )
+    return None
 
 
 def _validate_actual_dispatch(
@@ -355,17 +357,33 @@ def _validate_actual_dispatch(
     event: dict[str, Any],
     rows: list[dict[str, Any]],
     summary: dict[str, Any],
+    *,
+    override: str | None = None,
 ) -> None:
-    _require_published_tickets(summary)
+    soft: list[str] = []
+    draft_error = _draft_ticket_error(summary)
+    if draft_error:
+        soft.append(draft_error)
     blockers = dispatch_admission(package, event)
-    foundation = [blocker["reason"] for blocker in blockers if blocker.get("type") == "foundation"]
+    foundation = [
+        blocker["reason"] for blocker in blockers
+        if blocker.get("type") == "foundation" and not blocker.get("escapeable")
+    ]
+    soft.extend(
+        blocker["reason"] for blocker in blockers
+        if blocker.get("type") == "foundation" and blocker.get("escapeable")
+    )
+    other = [
+        blocker["reason"] for blocker in blockers
+        if blocker.get("type") != "foundation"
+    ]
     if foundation:
         raise StateError(
             f"trail dispatch is withheld by global blocking: {foundation}；"
             "运行 impl_package_state.py status 查看详情"
         )
-    if blockers:
-        raise StateError("trail dispatch is withheld: " + "; ".join(blocker["reason"] for blocker in blockers))
+    if other:
+        raise StateError("trail dispatch is withheld: " + "; ".join(other))
 
     if event.get("mode") in ("fix", "implement"):
         import sys
@@ -378,7 +396,13 @@ def _validate_actual_dispatch(
         try:
             validate_dispatch(package, event)
         except (OSError, ValueError) as error:
-            raise StateError(f"trail dispatch is withheld: {error}") from error
+            message = str(error)
+            if "root-cut finding" in message or "needs an explicit root-cut" in message:
+                soft.append(message)
+            else:
+                raise StateError(f"trail dispatch is withheld: {message}") from error
+    if soft and not override_util.apply_override(package, summary, override, "dispatch", soft):
+        raise StateError("trail dispatch is withheld: " + "; ".join(soft) + override_util.hint())
 
     if "reviews" in event:
         _trail_text_field(event, "reviews", "dispatch")
@@ -441,6 +465,7 @@ def command_trail_append(
     named_fields: dict[str, Any] | None = None,
     *,
     admitted_attempt: str | None = None,
+    override: str | None = None,
 ) -> dict[str, Any]:
     try:
         event = json.loads(input_text)
@@ -479,7 +504,7 @@ def command_trail_append(
         _validate_review_pending_against_return(event, rows)
     elif event["kind"] == "dispatch" and admitted_attempt is None:
         _validate_dispatch_lease(package, summary["attempt"], event)
-        _validate_actual_dispatch(package, event, rows, summary)
+        _validate_actual_dispatch(package, event, rows, summary, override=override)
     elif event["kind"] == "worker-return":
         _validate_worker_return(event, rows)
         same = next((row for row in rows if row.get("kind") == "worker-return" and _same_event(row, event)), None)

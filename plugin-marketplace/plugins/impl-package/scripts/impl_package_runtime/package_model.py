@@ -497,11 +497,15 @@ def validate_contract_hard(model: PackageModel) -> list[str]:
     """Contract baseline / Amendment blob proof and frozen contract validation."""
     from .state_core import FIXED_COMMIT_RE, _is_ancestor
 
+    from . import override as override_util
+
     state = model.state
     if not isinstance(state, dict):
         return []
     repo = model.repo_root
     issues: list[str] = []
+    attempt_row = state.get("attempt") if isinstance(state.get("attempt"), dict) else None
+    waived = override_util.ordering_waived(model.package_dir, attempt_row.get("id") if attempt_row else None, "gate pass")
     acceptance_state = state.get("acceptance", {})
     baseline = acceptance_state.get("contractBaseline", {})
     amendments = acceptance_state.get("amendments", [])
@@ -571,7 +575,7 @@ def validate_contract_hard(model: PackageModel) -> list[str]:
                     issues.append(f"frozen contract {name} is unavailable at {resolved[:7]}")
                     continue
                 blob = stdout.strip()
-                if blob not in accepted_blobs:
+                if blob not in accepted_blobs and not waived:
                     issues.append(
                         f"frozen contract {name} blob {blob} at {resolved[:7]} "
                         "does not match contractBaseline or a recorded Amendment"

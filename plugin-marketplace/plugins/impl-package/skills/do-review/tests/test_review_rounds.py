@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import unittest
@@ -73,7 +74,7 @@ class ReviewRoundsTests(unittest.TestCase):
             args += ["--succeeds", succeeds]
         return self.run_cli(*args)
 
-    def write_report(self, track: str, verdict: str = "PASS", head: str = "a" * 40,
+    def write_report(self, track: str, verdict: str = "PASS", head: str = "d" * 40,
                      findings: str | None = None, run: str | None = None) -> Path:
         path = self.ledger.parent / "reports" / f"{track.replace(' ', '-')}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,7 +85,7 @@ class ReviewRoundsTests(unittest.TestCase):
         path.write_text(body, encoding="utf-8")
         return path
 
-    def record(self, track: str = "Track A", verdict: str = "PASS", head: str = "a" * 40,
+    def record(self, track: str = "Track A", verdict: str = "PASS", head: str = "d" * 40,
                findings: str | None = None):
         return self.run_cli("record", "--report", str(self.write_report(track, verdict, head, findings)))
 
@@ -674,6 +675,100 @@ class ReviewRoundsTests(unittest.TestCase):
         self.assertIn("非导出链阻塞时，本组候选不成立：`triage done --group {tail}", generated_table)
         self.assertEqual((payload["state"], payload["groupState"]), ("needs-triage", "converged"))
 
+    def test_override_skips_code_round_cap_and_records_decision(self) -> None:
+        for number in range(1, 6):
+            self.run_round("g1", "initial", "FAIL")
+            if number < 5:
+                self.run_cli("triage", "done", "--group", "g1", "--round", str(number),
+                             "--reason", "insufficient evidence")
+        code, _, err = self.run_cli("open", "--group", "g1", "--phase", "initial", "--track", "Track A")
+        self.assertEqual(code, 2)
+        self.assertIn("--override", err)
+        code, opened, err = self.run_cli(
+            "open", "--group", "g1", "--phase", "initial", "--track", "Track A",
+            "--override", "customer asked to keep reviewing",
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(opened["groupRound"], 6)
+        row = self.decisions()[-1]
+        self.assertEqual(row.get("override"), "customer asked to keep reviewing")
+        self.assertEqual(row.get("reason"), "customer asked to keep reviewing")
+
+    def test_override_skips_plan_pass_gate_and_records_decision(self) -> None:
+        self.run_round("g1", "plan", "FAIL", track="Track C")
+        code, _, err = self.open("g1", "Track A")
+        self.assertEqual(code, 2)
+        self.assertIn("--override", err)
+        code, opened, err = self.run_cli(
+            "open", "--group", "g1", "--phase", "initial", "--track", "Track A",
+            "--override", "plan fix lands later",
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(opened["group"], "g1")
+        self.assertEqual(self.decisions()[-1].get("override"), "plan fix lands later")
+
+    def test_export_override_skips_non_convergence_and_records_decision(self) -> None:
+        self.run_round("g1")
+        code, _, err = self.run_cli("export")
+        self.assertEqual(code, 2)
+        self.assertIn("--override", err)
+        code, payload, err = self.run_cli("export", "--override", "release needs partial evidence")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(payload["group"], "g1")
+        row = self.decisions()[-1]
+        self.assertEqual(row.get("override"), "release needs partial evidence")
+
+
+    def test_record_binds_review_run_and_comparison_head_with_override(self) -> None:
+        self.open("g1", "Track A")
+        state = json.loads(self.ledger.with_suffix(".rounds.json").read_text(encoding="utf-8"))
+        round_ = state["rounds"][-1]
+        self.assertEqual((round_["reviewRun"], round_["comparisonHead"]), (self.ledger.stem, "d" * 40))
+        bad_run = self.write_report("Track A", run="other-run")
+        code, _, err = self.run_cli("record", "--report", str(bad_run))
+        self.assertEqual(code, 2)
+        self.assertIn(self.ledger.stem, err)
+        self.assertIn("review-run", err)
+        bad_head = self.write_report("Track A", head="a" * 40)
+        code, _, err = self.run_cli("record", "--report", str(bad_head))
+        self.assertEqual(code, 2)
+        self.assertIn("d" * 40, err)
+        self.assertIn("reviewed-head", err)
+        code, _, err = self.run_cli("record", "--report", str(bad_head), "--override", "wrong head accepted")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.decisions()[-1].get("override"), "wrong head accepted")
+
+    def test_terminal_final_open_warns_when_package_surfaces_or_risk_signals_need_tracks(self) -> None:
+        fixture = (Path(__file__).resolve().parents[6]
+                   / "tests/fixtures/impl-package-3.7/2026-12-06-action-center-ignore-assign")
+        pkg = self.repo / fixture.name
+        shutil.copytree(fixture, pkg)
+        (pkg / ".impl-package").mkdir()
+        (pkg / ".impl-package" / "state.json").write_text(
+            json.dumps({"attempt": {"id": "initial"}}), encoding="utf-8")
+        self.package = pkg
+        self.ledger = self.make_ledger()
+        code, opened, err = self.run_cli("open", "--phase", "terminal-final")
+        self.assertEqual(code, 0, err)
+        warnings = opened.get("warnings", [])
+        self.assertTrue(any("Track B" in warning for warning in warnings), warnings)
+        self.assertTrue(any("Safety" in warning for warning in warnings), warnings)
+
+    def test_export_apply_rejects_cwd_package_that_differs_from_ledger_header(self) -> None:
+        current = self.root / "current" / "package"
+        (current / ".impl-package").mkdir(parents=True)
+        (current / ".impl-package" / "state.json").write_text("{}", encoding="utf-8")
+        cwd = os.getcwd()
+        os.chdir(current)
+        try:
+            with self.assertRaises(ValueError) as raised:
+                review_export.apply_evidence(self.ledger, [])
+        finally:
+            os.chdir(cwd)
+        message = str(raised.exception)
+        self.assertIn("--package", message)
+        self.assertIn(str(current.resolve()), message)
+        self.assertIn("--ledger", message)
 
     def test_spec_sync_preserves_prose_and_check_detects_stale_table(self) -> None:
         document = self.root / "review-spec.md"

@@ -905,3 +905,68 @@ def test_agent_dispatch_unbound_session_passes_through(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert result.stdout == ""
     assert result.stderr == ""
+
+
+def test_agent_dispatch_override_field_skips_ordering_gate_and_records_escape(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    assert_json_success(activate(repo, package, "dispatch-session"))
+    ticket = package / "tickets/01-dismissal-and-rows.yaml"
+    ticket.write_text(
+        ticket.read_text(encoding="utf-8").replace("publicationStatus: approved", "publicationStatus: draft", 1),
+        encoding="utf-8",
+    )
+    prompt = (
+        'impl-dispatch: candidate=c-1 subject=ticket:aci-01 mode=investigate '
+        'override="draft ticket accepted for investigation"\nRead the requirements.'
+    )
+    pre = run_hook(
+        repo, "pre-tool-use",
+        payload=agent_pre_event(repo, "dispatch-session", prompt, tool_use_id="toolu-override"),
+    )
+    assert pre.returncode == 0
+    assert pre.stdout == "", pre.stdout
+    post = run_hook(
+        repo, "post-tool-use",
+        payload=agent_post_event(
+            repo, "dispatch-session", prompt, tool_use_id="toolu-override",
+            tool_response={"agentId": "agent-override"},
+        ),
+    )
+    assert post.returncode == 0
+    assert post.stdout == "", post.stdout
+    rows = trail_rows(package)
+    escape = next(row for row in rows if row.get("kind") == "escape")
+    assert str(escape["deviation"]).startswith("dispatch:")
+    assert escape["reason"] == "draft ticket accepted for investigation"
+    dispatch = next(row for row in rows if row.get("kind") == "dispatch")
+    assert dispatch["candidate_id"] == "c-1"
+    assert dispatch["receipt"] == "agent-override"
+
+
+def test_agent_dispatch_override_keeps_frozen_attempt_hard(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    assert_json_success(activate(repo, package, "dispatch-session"))
+    state_path = package / ".impl-package" / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["attemptHistory"][0]["gate"] = {
+        "verdict": "pass",
+        "comparisonCommit": git(repo, "rev-parse", "HEAD"),
+        "reason": "fixture",
+        "evidence": [],
+        "durableDeltas": [],
+        "noDurableDeltaReason": "fixture",
+    }
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    prompt = (
+        'impl-dispatch: candidate=c-1 subject=ticket:aci-02 mode=investigate '
+        'override="try to bypass frozen"\nRead the requirements.'
+    )
+    result = run_hook(
+        repo, "pre-tool-use",
+        payload=agent_pre_event(repo, "dispatch-session", prompt, tool_use_id="toolu-frozen-override"),
+    )
+    hook_output = agent_decision(result)
+    assert hook_output["permissionDecision"] == "deny"
+    reason = str(hook_output["permissionDecisionReason"])
+    assert "frozen" in reason or "terminal" in reason
+    assert trail_rows(package) == []

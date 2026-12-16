@@ -133,8 +133,14 @@ def next_command(state, state_path, script_path=CLI_SCRIPT_PATH):
     return f"{command} advance {edge['dst']} {location}"
 
 
-def gate_advance(state, target, artifacts):
+SKIPPABLE_GATES = frozenset({"role:reviewer", "role:plan-reviewer", "rounds>=1", "last_round_clean"})
+OVERRIDE_HINT = '；若只是流程顺序问题，可加 --override "<理由>" 跳过'
+
+
+def _collect_advance(state, target, artifacts, override):
     errors = []
+    skipped = []
+    reason = override.strip() if isinstance(override, str) and override.strip() else ""
     switches = state["switches"]
     stage = state["stage"]
 
@@ -155,7 +161,7 @@ def gate_advance(state, target, artifacts):
             errors.append(f"{optional_switch} 环节已关闭（switches.{optional_switch}=false）")
         else:
             errors.append(f"当前开关配置下无法进入 {target}")
-        return errors
+        return errors, skipped
 
     matched = next((transition for transition in active if transition["src"] == stage), None)
     if matched is None:
@@ -170,9 +176,16 @@ def gate_advance(state, target, artifacts):
             continue
         error = _check_gate(gate, state, chosen["src"])
         if error:
-            errors.append(error)
+            if reason and gate in SKIPPABLE_GATES:
+                skipped.append(error)
+            else:
+                errors.append(error + (OVERRIDE_HINT if gate in SKIPPABLE_GATES else ""))
 
-    return errors
+    return errors, skipped
+
+
+def gate_advance(state, target, artifacts):
+    return _collect_advance(state, target, artifacts, None)[0]
 
 
 def init(args):
@@ -364,7 +377,9 @@ def advance(args):
     state = load_state(path)
     target = args.target
     artifacts = args.artifact or []
-    errors = gate_advance(state, target, artifacts)
+    override = getattr(args, "override", None)
+    reason = override.strip() if isinstance(override, str) and override.strip() else ""
+    errors, skipped = _collect_advance(state, target, artifacts, override)
     if errors:
         raise GateBlocked(target, errors)
 
@@ -372,8 +387,16 @@ def advance(args):
     state["stage"] = target
     if artifacts:
         state.setdefault("artifacts", {})[previous] = [os.path.abspath(item) for item in artifacts]
+    if skipped and reason:
+        state.setdefault("overrides", []).append({
+            "stage": previous,
+            "target": target,
+            "reason": reason,
+            "skipped": skipped,
+            "ts": now(),
+        })
     save_state(path, state)
-    return {
+    result = {
         "previous": previous,
         "target": target,
         "skills": STAGES[target].get("skills") or [],
@@ -381,6 +404,9 @@ def advance(args):
         "optional_tools": OPTIONAL_TOOLS.get(target, []),
         "next_command": next_command(state, path),
     }
+    if skipped and reason:
+        result["override"] = {"reason": reason, "skipped": skipped}
+    return result
 
 
 def status(args):

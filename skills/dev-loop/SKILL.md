@@ -57,9 +57,7 @@ description: 开发任务的统一闭环：普通任务走“写方案 → 单�
 
 ## 模式二：实施包（Impl-Package）
 
-`DEV_LOOP` 指本 Skill 目录下的 `scripts/dev_loop.py`（纯 Python stdlib 模块化 CLI，流程定义位于同目录 `pipeline.json`，无后台常驻），例如 `python <skill-dir>/scripts/dev_loop.py status --package <pkg>`。它只做流程聚合与提醒，不替主控做业务判断，也不自行派发、审阅或推进 Gate。
-
-### 统一入口
+`DEV_LOOP` 指本 Skill 目录下的 `scripts/dev_loop.py`（流程定义在 `pipeline.json`，无后台常驻），例如 `python <skill-dir>/scripts/dev_loop.py status --package <pkg>`。它只读现有权威事实，不写包文件、不替主控做业务判断、不自行派发或推进 Gate；Ticket、Evidence、Gate 与审阅轮次仍读原处。
 
 ```bash
 DEV_LOOP status  --package <pkg> [--json]
@@ -67,10 +65,8 @@ DEV_LOOP diagram [--sync-md <file> [--check]]
 DEV_LOOP view    --package <pkg> | --json <status.json> [--out <file.html>]
 ```
 
-- `status`：包级主线（接入 / 恢复 → Ticket 推进 → 包级终审 → 最终验证 → Gate → 收尾）、Ticket 概览、审阅目录中的 ledger 与隐式审阅批次、未派审 return、从 trail 推导的 agent 池与续用推荐、下一步推荐命令。审阅批次直接从审阅目录的 ledger 推导：票号取 ledger 头 `Tickets`，被审版本取轮次记录。只读现有权威事实自动推导，不要求手动 `advance`。trail 有派发但缺宿主回执时显示“待补登记”，需在 trail 补齐；派发超过 60 分钟仍无返回时标【重要】。已有实施 return 但审阅轮次为 0 时标【重要】“未走 do-review”；终审未闭合时提示收口顺序“终审闭合 → 冻结 HEAD → Journey 走查 → 全量门禁”。
-- `view`：看板读取包外审阅目录（`review_ledger.py create --package` 的推算目录，`IMPL_PACKAGE_REVIEW_HOME` 优先）与旧 Attempt 的包内 `execution/<attempt>/reviews/`；Ticket 归属取 ledger 头 `Tickets`，finding 归属仍看 `--ticket`。读不到审阅目录而 state 已有 review 证据时，告警区会写明当前审阅根与原因。把当前状态生成一个离线单文件 HTML 看板（Ticket 依赖图为主体，下方是终审 → Journey 走查 → Gate；点卡片看审阅组与 finding），默认写到系统 temp 并打印路径；只读，不实时刷新。
-
-dev-loop 不写任何包文件；Ticket、Evidence、Gate 与审阅轮次仍读原处。
+- `status`：包级主线、Ticket 概览、审阅 ledger 与未派审 return、agent 池与下一步推荐；`【重要】` 标出当前事实下容易走错的一步。
+- `view`：离线单文件 HTML 看板（Ticket 依赖图 + 终审 / Journey 走查同时开始、哪边先出结果先修哪边 → Gate），只读不实时刷新。
 
 ### 主链
 
@@ -141,52 +137,21 @@ flowchart TD
 ```
 <!-- END:PIPELINE_DIAGRAM -->
 
-图由 `pipeline.json` 生成，改动后执行 `DEV_LOOP diagram --sync-md <skill-dir>/SKILL.md`。连线只描述流程；实际状态由 `status` 按现有事实推导。
-
-### 主线状态
-
-每个主线节点由现有事实推导为 `done` / `active` / `pending` / `blocked` / `attention` 之一：依赖未释放是 `blocked`，信息缺失或矛盾是 `attention`。多张 Ticket 与多个审阅组可以同时为 `active`，不强制全局串行。
-
-### 接入与恢复
-
-- 新包从已批准的 Plan 和初始化后的 package 状态接入。
-- 进行中的包直接按只读视图恢复：Attempt、Ticket、trail、审阅与证据能可靠关联的沿用，无法证明的部分标 `unconfirmed`，允许主控核对后补录。
-- 只读现有事实，不写任何包文件；缺失的推导信息标 `unconfirmed`，不阻断接入。
-- 读取失败、`.rounds.json` 缺失或损坏时只降级对应对象，不崩溃、不阻断无关 Ticket。
-
-### 职责边界
-
-- **`dev-with-track`**：业务裁决、Ticket readiness、语义取舍、State / Evidence / Gate 的合同与写入。
-- **`do-review`**：审阅方法、审阅轨选择、轮次与 finding 收敛规则；pipeline 只读 `.rounds.json`，不改写轮次状态。它在实施包外仍可独立用于 PR 或代码审阅。
-- **package engine（`impl_package_state.py status` / `dev-loop status`）**：Ticket、依赖、Evidence、Gate 的权威状态与校验，以及合并后的下一步引擎；pipeline 不复制、不重算验收条件。
-- **`dev-loop`**：流程状态聚合、缺失标注与下一步命令指引；是否推进、派谁、如何分诊仍由主控决定。
+图由 `pipeline.json` 生成，改动后执行 `DEV_LOOP diagram --sync-md <skill-dir>/SKILL.md`；实际状态由 `status` 按现有事实推导，审阅状态表见 [review-workflow-state-table.md](../../plugin-marketplace/plugins/impl-package/skills/impl-package/references/review-workflow-state-table.md)。
 
 ### 执行循环
 
-票级审阅后可按 [do-review 的专题审阅说明](../../plugin-marketplace/plugins/impl-package/skills/do-review/references/review-topology.md#cross-ticket-topic-review)处理跨票接缝。
-
-实施包内每一步都按同一循环走：**读 `status` → 选一个可行动作 → 到动作所属工具登记并执行 → 带返回结果重读 `status`**。Plan 获批交接、会话恢复、收到执行或审阅返回，都是重读的时点；无关 Ticket 继续并行。
-
-1. `status` 给出可行动作、对象、应调用的 skill 和理由。标有 `【重要】` 的是当前事实下容易走错的一步，先处理它。
-2. 正式审阅（Ticket 要求或主控判定 material risk）走 `/impl-package:do-review`：先固定 ReviewRun、开轮登记轨道，再派 reviewer；普通代码增量的 delta review 走 Dispatcher。直接派出的 reviewer 回复没有正式轮次关联时，不算正式审阅完成。
-3. 返回后登记 return；正式审阅由 do-review 在审阅目录写 ledger（头里登记 Tickets），dev-loop 直接据此关联。return 归入 ledger 需票号在 `Tickets` 内且 return head 是该 ledger 最新代码轮 reviewed-head 的祖先或相等，否则仍算待审。
-4. 本轮轨道收齐并关轮后再统一分诊：按报告 `## Findings` 索引逐条 `triage add --candidate N --severity …`，候选不成立时一条 `triage done --reason` 结束；修复交回原执行者，复验交原审阅组。组收敛且所有已关闭非 PASS 代码轮都有分诊记录后，`review_rounds.py export --ledger L --apply` 整批写入 review 证据。`UNCERTAIN` / `INCOMPLETE` 或缺有效 verdict 时标未收敛，不以“无 finding”冒充 PASS。
-5. `isolated` 快照或 `reviewed_head` 与当前 HEAD 不一致时，先核对影响范围、确认等价后处理：等价用 `evidence carry-forward` 承接旧证据，否则按核对结果重新登记。
-6. 记录缺失或事实不可推导时标 `unconfirmed`，只限制受影响的收口，可补登记。
+每一步：**读 `status` → 选一个可行动作 → 到动作所属工具登记并执行 → 带返回重读 `status`**。Plan 获批交接、会话恢复、收到执行或审阅返回都是重读时点；无关 Ticket 继续并行。正式审阅（Ticket 要求或主控判定 material risk）归 `/impl-package:do-review`，普通代码增量的 delta review 归 Dispatcher；直接派出的 reviewer 回复没有正式轮次关联时不算正式审阅完成。返回后登记 return；记录缺失或事实不可推导时标 `unconfirmed`，只限制受影响的收口。
 
 ### 只走脚本的动作
 
-实施包内以下动作只能通过对应脚本完成，不手工绕过、不事后补登：
-
-- **方案或合同改动**：先 `impl_package_state.py package amendment add` 登记，方案审阅通过后再派依赖它的实现。`status` 检测到合同文件已改未登记时会把它列为第一条 `【重要】` 动作。
+- **方案或合同改动**：先 `impl_package_state.py package amendment add` 登记，方案审阅通过后再派依赖它的实现；`status` 检测到合同文件已改未登记时列为第一条 `【重要】` 动作。
 - **审阅意见**：先 `review_rounds.py triage add` 逐条登记接受或拒绝（写清业务后果和有无人工兜底），再派修复。
-- **派活**：每次派发前先读 `status` 的下一步；偏离时在对应命令上带 `--reason`，或用 `escape` 记录。已绑定实施包的 Claude 原生 Agent 按 `dev-with-track` 的 Runtime Protocol 预登记；`escape` 记录取舍，不替代派发准入。
+- **派活**：每次派发前先读 `status` 的下一步；偏离时在对应命令上带 `--reason` 或 `--override` 由脚本记录，不手工绕过、不事后补登。已绑定实施包的 Claude 原生 Agent 按 dev-with-track 的 Runtime Protocol 写派发声明。
 
-### 调度与验证节奏
+### 调度节奏
 
-- **默认并行**：互不冲突的工作同时派发——修复小组、各审阅轨、走查准备、套件运行，各用独立 worktree；只有写同一批文件的才排队。
-- **分层验证**：每波修复只跑改动涉及的单测和类型检查；集成套件和完整 Journey 只在终审或 Gate 版本上跑一次，失败集中分诊。
-- **等待后台任务**：以端口 / 就绪信号或分支出现新提交为准，不等进程退出；20 分钟没有新提交就看日志或直接问执行者。
+互不冲突的工作并行，各用独立 worktree；每波修复只跑改动涉及的单测和类型检查，集成套件与完整 Journey 在终审或 Gate 版本上跑一次；等待后台任务以端口/就绪信号或分支新提交为准，20 分钟没有新进展就看日志或询问执行者。收口阶段终审与 Journey 走查同时开始、哪边先出结果先修哪边，delta 补验与是否重启整包终审按 dev-with-track 的 Verify and Gate 收口原则判断。
 
 ## 升级规则
 

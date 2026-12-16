@@ -38,7 +38,7 @@ Return format:
 - Track leaf: compact `slug | repo-relative-file:line | severity | one-sentence summary` entries only; full evidence, impact, and suggested handoff belong in the parent-supplied review report artifact.
 - Closure verification: PASS/FAIL/UNCERTAIN per issue.
 - Every finding needs evidence.
-- Write full evidence, impact, and recommendations to the assigned report artifact. Its first four lines must be exactly `verdict: <PASS | FAIL | UNCERTAIN>`, `reviewed-head: <the SHA you reviewed>`, `review-run: <the ReviewRun ID>` and `review-track: <the track label registered with review_rounds.py open>`; `record --report` validates them. After the four lines, append the same compact index under `## Findings` (`- <slug> | <file>:<line> | <severity> | <sentence>`, or `findings: none`); the parent uses its order for `triage add --candidate N`. Keep business code, issues, source Git state, data, external systems, and the parent canonical ledger unchanged.
+- Write full evidence, impact, and recommendations to the assigned report artifact. Its first four lines must be exactly `verdict: <PASS | FAIL | UNCERTAIN>`, `reviewed-head: <the SHA you reviewed>`, `review-run: <the ReviewRun ID>` and `review-track: <the track label registered with review_rounds.py open>`; `record --report` validates verdict, review-run, reviewed-head, and review-track. After the four lines, append the same compact index under `## Findings` (`- <slug> | <file>:<line> | <severity> | <sentence>`, or `findings: none`); the parent uses its order for `triage add --candidate N`. Keep business code, issues, source Git state, data, external systems, and the parent canonical ledger unchanged.
 ```
 
 ## Generic Leaf Reviewer Brief
@@ -77,7 +77,7 @@ For UNCERTAIN:
 
 ## Track B Architecture Brief
 
-条件轨（`--track "Track B"`；与 Safety 同为条件轨，触发比 Safety 更敏感：diff 或合同触及页面/路由、对外 API/DTO、持久化模型/schema、跨模块接缝或公开读模型、编排层或新增模块/依赖、跨入口共享组件时适用，拿不准按适用处理；`initial` 与 `terminal-final` 同用，终审需显式记录是否适用及依据）。Track B 在新包里是 architecture checkpoint；旧 trail 中已退役的 standards Track B 仍只读、不必需。独立 leaf（`review-track-architecture`）读取 reviewer registry 指定的 `architecture`，选择 `review` mode 的 Package checkpoint，按 terminal checkpoint 只答 Q1–Q3。报告沿用四行头：`verdict:` 取 checkpoint 的 PASS/FAIL（证据不足时按通用 leaf 合同报告 UNCERTAIN），`review-track: Track B`；每个 fail 的问题在 `## Findings` 写一行 `- <slug> | <file>:<line> | <severity> | <sentence>`，severity 由审阅者按影响给，没有 fail 写 `findings: none`。
+条件轨选择与适用范围见 [review-topology.md](review-topology.md) 的 Track B admission；track label 为 `Track B`。独立 leaf（`review-track-architecture`）读取 reviewer registry 指定的 `architecture`，选择 `review` mode 的 Package checkpoint，按 terminal checkpoint 只答 Q1–Q3。报告沿用四行头：`verdict:` 取 checkpoint 的 PASS/FAIL（证据不足时按通用 leaf 合同报告 UNCERTAIN），`review-track: Track B`；每个 fail 的问题在 `## Findings` 写一行 `- <slug> | <file>:<line> | <severity> | <sentence>`，severity 由审阅者按影响给，没有 fail 写 `findings: none`。
 
 ## Accepted Track C Source Recheck Brief
 

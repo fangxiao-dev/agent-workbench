@@ -185,11 +185,12 @@ def _dispatch_blockers(snapshot: Any, item: dict[str, Any],
         context = FactContext(snapshot, "ticket", subject.split(":", 1)[1])
         ticket = context.state_ticket()
         if not isinstance(ticket, dict) or ticket.get("state") != "PENDING":
-            blockers.append({"type": "foundation", "subject": subject,
+            blockers.append({"type": "foundation", "subject": subject, "escapeable": True,
                              "reason": "Ticket 不是 PENDING，不能进入 implementation/fix"})
         dependency = context.dependency_released("implementation")
         if not dependency.known or not dependency.value:
             blockers.append({"type": "foundation", "subject": subject, "kind": "implementation-dependency",
+                             "escapeable": True,
                              "reason": dependency.reason or "canonical implementation dependency 未释放"})
     for running in in_flight:
         same_id = item.get("candidate_id") == running.get("candidate_id")
@@ -206,7 +207,8 @@ def _dispatch_blockers(snapshot: Any, item: dict[str, Any],
                     and row.get("candidate_id") == item["candidate_id"]}
     if any(ident in dispatch_ids and str(returned.get("outcome", "")).upper() == "DONE"
            for ident, returned in _dispatch_returns(snapshot).items()):
-        blockers.append({"type": "foundation", "subject": subject, "reason": "该候选已经 DONE，不能重复派发已完成工作"})
+        blockers.append({"type": "foundation", "subject": subject, "escapeable": True,
+                         "reason": "该候选已经 DONE，不能重复派发已完成工作"})
     return blockers
 
 

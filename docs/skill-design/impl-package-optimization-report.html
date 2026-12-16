@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Impl-Package 轻量化：优化结果与使用评估</title>
+<style>
+  :root { --fg:#1f2328; --muted:#59636e; --line:#d1d9e0; --bg:#f6f8fa; --good:#1a7f37; --warn:#9a6700; --bad:#cf222e; --accent:#0969da; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.65 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; color:var(--fg); }
+  main { max-width:1040px; margin:0 auto; padding:40px 28px 80px; }
+  h1 { font-size:26px; margin:0 0 6px; }
+  h2 { font-size:19px; margin:44px 0 12px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+  h3 { font-size:16px; margin:24px 0 8px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; }
+  .card { border:1px solid var(--line); border-radius:8px; padding:14px 16px; background:#fff; }
+  .card .k { color:var(--muted); font-size:13px; }
+  .card .v { font-size:24px; font-weight:600; margin-top:2px; }
+  .card .d { font-size:13px; color:var(--muted); }
+  table { width:100%; border-collapse:collapse; margin:8px 0 4px; font-size:14px; }
+  th, td { text-align:left; vertical-align:top; padding:8px 10px; border-bottom:1px solid var(--line); }
+  th { background:var(--bg); font-weight:600; }
+  td.num { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .bar { height:8px; background:var(--bg); border-radius:4px; overflow:hidden; min-width:120px; }
+  .bar span { display:block; height:100%; background:var(--accent); }
+  .tag { display:inline-block; font-size:12px; padding:1px 7px; border-radius:10px; border:1px solid var(--line); color:var(--muted); }
+  .good { color:var(--good); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .note { background:var(--bg); border-left:3px solid var(--accent); padding:10px 14px; border-radius:4px; font-size:14px; }
+  ul { padding-left:20px; } li { margin:3px 0; }
+  code { font-family:ui-monospace,Consolas,monospace; font-size:13px; background:var(--bg); padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Impl-Package 轻量化：优化结果与使用评估</h1>
+<p class="sub">对比基线：本轮开始前的 <code>ee70f04a</code>。体积为静态测量；标注“估算”的数字未经真实包验证。</p>
+
+<div class="cards">
+  <div class="card"><div class="k">主链文档（14 份）</div><div class="v good">−42%</div><div class="d">228KB → 131KB</div></div>
+  <div class="card"><div class="k">你要读的 spec.md</div><div class="v good">−57%</div><div class="d">真实包 34KB → 14.7KB</div></div>
+  <div class="card"><div class="k">下一步规则</div><div class="v good">39 → 5</div><div class="d">两套引擎合为一套</div></div>
+  <div class="card"><div class="k">流程上的工具调用</div><div class="v good">−60~70%</div><div class="d">估算</div></div>
+  <div class="card"><div class="k">生产脚本行数</div><div class="v warn">−4%</div><div class="d">19.8K → 18.9K 行</div></div>
+</div>
+
+<h2>一、各维度的优化程度</h2>
+<table>
+  <tr><th style="width:18%">维度</th><th style="width:30%">之前</th><th style="width:30%">之后</th><th>程度</th></tr>
+  <tr><td>Context：主链文档</td><td>228KB；实施阶段要按需读 81KB 的 situation-inputs</td><td>131KB；situation-inputs、situations.yaml、common-misjudgments 删除</td><td class="num"><div class="bar"><span style="width:42%"></span></div>−42%</td></tr>
+  <tr><td>Context：执行阶段 skill</td><td>do-review 20.7KB、dev-with-track 16KB、dev-loop 16.2KB</td><td>10.7KB、12.5KB、11.1KB</td><td class="num"><div class="bar"><span style="width:36%"></span></div>约 −36%</td></tr>
+  <tr><td>Context：设计阶段 skill</td><td>decision、spec、req-align、impl-planning、plan-review</td><td>只删代码已覆盖的说明，判断与设计理由全部保留</td><td class="num"><span class="tag">有意保守</span> 约 −6.5KB</td></tr>
+  <tr><td>Token：任务包</td><td>spec + plan + tickets + contract-design 合计 66.6KB，§7 验收表占 spec 的一半</td><td>52.9KB；验收、计划、票据转为 YAML</td><td class="num"><div class="bar"><span style="width:21%"></span></div>−21%</td></tr>
+  <tr><td>Token：status 输出</td><td>每次挂 6~8 条长期没人理的提醒</td><td>只给真实动作；读不到数据时标 unknown</td><td class="num">每次少数百 token <span class="tag">估算</span></td></tr>
+  <tr><td>流程：下一步引擎</td><td>situation（3886 行、39 条）+ dev-loop 各推导一遍，提示互相矛盾</td><td>一个 <code>status</code> 引擎，5 条规则，dev-loop 和 hooks 共用</td><td class="num good">结构性改善</td></tr>
+  <tr><td>流程：手工登记</td><td>PE 登记、每轮审阅统计、agent/batch/config、派发三步许可</td><td>全部去掉；派发只写一行 <code>impl-dispatch:</code> 声明</td><td class="num good">基本归零</td></tr>
+  <tr><td>流程：单一事实源</td><td>Gate 结论 4 处、plan 字段 2 处、progress.md 逐字比对</td><td>各 1 处；进度与 Gate 用 <code>package render</code> 按需看</td><td class="num good">消除漂移类报错</td></tr>
+  <tr><td>流程：收口</td><td>固定顺序“终审闭合 → 冻结 → 走查”；终审后任何修复都逼着整包重审</td><td>判断原则：同时开始、先出结果先修；修复用 delta review 沿用，大改才重启</td><td class="num good">收尾不再串行空等</td></tr>
+  <tr><td>灵活性</td><td>流程类拒绝只能补齐或靠口头放行；现有 escape 只记账不放行</td><td>统一 <code>--override "&lt;理由&gt;"</code>，留痕并列入 Owner Summary</td><td class="num good">工具从桎梏变助手</td></tr>
+  <tr><td>确定性</td><td>格式靠正则、终审漏轨靠人纠正、record 不核对版本</td><td>schema + loader 定位到字段；surfaces 非空强制 Track B；record 绑定 ReviewRun 与 head；trail 坏行拒绝</td><td class="num good">该硬的更硬</td></tr>
+  <tr><td>代码量</td><td>19,775 行</td><td>18,913 行（新增 loader 2.5K、引擎 2.2K、schema 1.2K）</td><td class="num warn">基本持平</td></tr>
+  <tr><td>测试</td><td>每轮全量 ~700 个、单线程 6~10 分钟</td><td>日常只跑聚焦测试（文档类 108 个约 8 秒）；全量只在 PR 前跑一次，<code>-n 4</code> 约 5 分 50 秒</td><td class="num good">日常反馈从分钟级到秒级；全量提速有限，瓶颈在 I/O（见 #56）</td></tr>
+  <tr><td>可复盘性</td><td>风险靠人记，事后无据可查</td><td>Gate 时自动算 5 项复盘指标并列入 Owner Summary，归档到仓库外 retro-home，包删除后仍在</td><td class="num good">从靠记忆到机器留档</td></tr>
+</table>
+
+<div class="note">收益主要来自结构和步骤，不来自代码行数。删掉的 situation、正则解析、重复推导，大致被统一 loader、新引擎和更严格的失败关闭检查抵消了。</div>
+
+<h2>二、做了什么（按阶段）</h2>
+<table>
+  <tr><th style="width:20%">阶段</th><th>内容</th></tr>
+  <tr><td>阶段一：删减</td><td>删审阅统计、kickoff 的 PE、dev-loop 手工登记、死代码；situation 按真实使用数据从 39 条削到 5 条；CLI 的 <code>--expect</code> 可省、<code>HEAD</code> 可用</td></tr>
+  <tr><td>阶段二：3.7 结构化</td><td>Decision 以外的合同改成 YAML，schema + <code>package_model</code> 统一校验；Gate 结论只存 state；progress、gate、ER 按需渲染</td></tr>
+  <tr><td>阶段三：合并引擎</td><td>situation 并入 <code>impl_package_state.py status</code>；派发准入、Gate 事实迁进 runtime；随后精简引擎、合并读取层、派发许可改为一行声明</td></tr>
+  <tr><td>本轮：口子、收口、复盘</td><td>统一 <code>--override</code>；终审 delta review 沿用；收口改为判断原则；执行阶段 skill 精简约 1/3，设计阶段只删代码已覆盖的说明；补 record 身份绑定、终审选轨提醒、export 路径检查；单包复盘挂在 Gate 上并归档到仓库外</td></tr>
+</table>
+
+<h2>三、对未来使用的评估</h2>
+
+<h3>Agent 侧（估算）</h3>
+<ul>
+  <li><b>流程开销降 30~40%</b>：同规模包里，花在登记、刷新、格式返工、读噪音提示上的 token 和工具调用明显减少；实现与审阅本身的成本不变。</li>
+  <li><b>更少被卡住</b>：流程类拦截都能带理由跳过；CLI 曾 10 天卡 13 次的两个参数问题已修。</li>
+  <li><b>收尾更快</b>：终审和走查不再串行；单点修复走 delta review 和聚焦补验，不必整包重审。</li>
+  <li><b>判断空间更大</b>：dev-with-track 从流程制定者变成判断手册，顺序交给引擎，边界交给代码。</li>
+</ul>
+
+<h3>Owner 侧</h3>
+<ul>
+  <li>只读 <code>decision.md</code> 和变短的 spec 正文；给机器的内容在 YAML 里，不用看。</li>
+  <li>终审漏轨、合同表面没审架构这类问题由 Gate 拦下，不再靠你纠正。</li>
+  <li>所有 override 和 delta review 都会列在 Owner Summary，事后一眼能看到 agent 在哪里做了取舍。</li>
+</ul>
+
+<h3>风险与需要观察的</h3>
+<p>以下观察都由单包复盘自动给出（<code>impl_package_state.py retro --package &lt;包&gt;</code>，Gate 时写入 Owner Summary 并归档到 <code>%LOCALAPPDATA%/impl-package/retro/</code> 或 <code>IMPL_PACKAGE_RETRO_HOME</code>），跨包汇总见 #59。</p>
+<table>
+  <tr><th style="width:30%">风险</th><th>观察方式</th></tr>
+  <tr><td class="warn">override 被滥用，变成习惯性跳过</td><td>复盘统计 override 次数与分组；理由过短或重复标 ⚠</td></tr>
+  <tr><td class="warn">delta review 把大改动当成局部修复</td><td>复盘按 git 算每段 delta 的运行时文件数和行数，超过 15 个文件或 400 行标 ⚠“疑似应重启终审”；surfaces 强制 Track B 仍兜底</td></tr>
+  <tr><td class="warn">一次 evidence override 会放宽整个 Attempt 的 journey 顺序校验</td><td>复盘单列 evidence override 及其后登记的证据数；需要时细化到单条记录（#60）</td></tr>
+  <tr><td class="warn">执行阶段删掉的常识，模型其实做不对</td><td>会话中的纠正与 Gate 拒绝由跨包复盘扫描（#59）；出现同类错误就把那一条补回 skill</td></tr>
+  <tr><td class="warn">YAML 缩进、布尔值等格式坑</td><td>schema 会拦；复盘统计本机同期 check-spec/validate 等命令的失败次数与最常见报错</td></tr>
+  <tr><td class="bad">新流程未在真实包上完整跑过</td><td>下一个真实需求完整走一遍，验证本页估算</td></tr>
+</table>
+
+<h3>仍有空间（已开 issue）</h3>
+<ul>
+  <li>测试：共享模板仓库、少用子进程，删纯措辞断言的文档测试（#56）。</li>
+  <li>审阅记录：报告、rounds.json、ledger 三处去重（#57）。</li>
+  <li>Codex 侧补派发准入，与 Claude 一致（#58）。</li>
+  <li>跨包复盘脚本，周期性汇总上面这些指标（#59）。</li>
+  <li>派发 hook 中断后的 pending/lease 残留清理（#61）。</li>
+  <li>系统 Temp 里大量残留的 impl-package 临时目录清理（#62）。</li>
+</ul>
+
+<h2>四、参考</h2>
+<ul>
+  <li>格式设计：<code>docs/workbench-design/impl-package-structured-package-spec.md</code></li>
+  <li>引擎设计：<code>docs/workbench-design/impl-package-next-engine-design.md</code></li>
+  <li>旧包转 3.7：<code>docs/skill-design/impl-package-3.6-to-3.7-conversion.md</code></li>
+  <li>skill 瘦身方案：<code>docs/skill-design/impl-package-skill-slimming-plan.md</code></li>
+</ul>
+</main>
+</body>
+</html>

@@ -90,8 +90,22 @@ owner approval 绑定当时明确展示的 bundle；跨 session 恢复时用批�
 - **Ticket `SATISFIED`**：`--revision` 已合入（当前 HEAD 的 ancestor）、Coverage 里负责的套件都有有效 evidence、Required review 有有效结果，且 implementation/acceptance 入边已释放。Journey step 不是 Ticket 的满足条件，它归 Gate，下游因此不必等上游走通整条旅程。
 - **Journey 走通**：用 `journey-step` evidence 登记，每条带 `surface`（`page | file | log | api`）。面向客户的端到端验收是页面级（或用户实际收到的文件）；API 跑 Journey 是早期预演，在 UI 出现前让进度可见。`reach` 从第 1 步起按 `acceptance.yaml` 的 `entryType` 与声明的 surface 一致计算，Gate 只认它；`rehearsalReach` 不限 surface。取证方式取自 `journeys[].evidence`；页面步默认截图加 `manualBy`，Playwright 步录 trace 且动作须含对该步 `control` 的 click/press/fill。记录字段、有效性与沿用规则见 current-state。
 - **Harness 与 run 隔离**：`plan.yaml` 的 `harness.setup/precheck/cleanup/isolation/firstVisibleStep` 声明验证 harness，`isolation` 恒为 `per-run`；`firstVisibleStep.step` 必须引用 `entryType = page | file` 的 step，`firstVisibleStep.ticketId` 必须引用当前 Attempt 的 Ticket。缺失或无效时 `package init/validate` 拒绝。每个 run 先登记 `run-setup` evidence（setup 与 precheck 输出），该 run 的 `journey-step` 才被接受；第 1 步的 `outputRef` 不得出现在其他 run。方法见 `validation-harness`。
-- **Gate 分两层核对**：产品层（Journey，取自 `acceptance.yaml`）与规则/安全层（Required Suites）；其余是 Ticket 与合入、最终 HEAD 的 terminal-final review、Amendment、发布顺序和既有终态条件。任一必需事实 unknown 即不放行。
+- **Gate 分两层核对**：产品层（Journey，取自 `acceptance.yaml`）与规则/安全层（Required Suites）；其余是 Ticket 与合入、terminal-final review 及其覆盖到当前 HEAD 的 PASS `deltaReviews` 链、Amendment、发布顺序和既有终态条件。任一必需事实 unknown 即不放行。
 
 **Amendment** 登记批准后改变用户可见结果的合同修订，Owner 确认绑定具体修订版本；待确认或漏登的 Amendment 只阻止 `gate pass`，已授权且不依赖该语义的工作继续。`affected[]` 白名单、blob 匹配、supersede/withdraw/post-gate 的登记流程与命令见 current-state；终版 Gate pass 后的纯文字更正不得改变 Journey 步骤、Required Suites 或 Rule→Suite 绑定，否则开新 Attempt。
 
 **发布顺序** `plan.yaml` 的 `releaseOrder: required` 时是一条 `release` evidence，artifact 为 package 内的发布顺序表（合入、fixture/backfill、开关/发布、清理），不逐条记录 worker dispatch。
+
+## 8. Formal review requirement
+
+材料风险（material risk）命中时，当前 Ticket 需要独立 formal review（不是 do-review 的 Safety 选轨；Safety admission 见 do-review 的 review-topology）：
+
+- shared seam：改变多个执行方共同依赖的接口、协议、模块或集成边界；
+- 安全：改变身份、信任边界或敏感数据暴露；
+- 数据完整性：可能造成已写数据丢失、重复、错配、越界或不可恢复；
+- 并发：改变多个执行路径读写同一可变状态的顺序；
+- migration：改变既有数据的 schema 或语义；
+- 权限：改变谁能执行动作、读取数据或触发外部副作用；
+- 不可逆外部副作用：效果不能靠重跑或回滚撤销。
+
+Plan/policy 或 Ticket Coverage 的 Required review 明确要求时同样产生 formal review requirement；required review 完成前保持 `PENDING_REVIEW`。该判据只决定是否需要 formal review；具体 topology、coverage 与 finding closure 归 do-review。

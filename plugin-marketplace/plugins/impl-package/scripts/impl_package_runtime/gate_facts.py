@@ -90,6 +90,51 @@ def _when_attempt_terminal_coverage_complete(context: Any) -> Any:
     if not required <= by_track.keys():
         return _fact_value(False, f"缺少必需轨的 PASS：{sorted(required - by_track.keys())}")
 
+    delta_reviews: list[dict[str, Any]] = []
+    raw_delta = summary.get("deltaReviews")
+    if raw_delta is not None:
+        if not isinstance(raw_delta, list):
+            return _fact_value(False, "terminal_summary.deltaReviews 不是数组")
+        repo = getattr(context.snapshot.reader, "repo", None)
+        for index, item in enumerate(raw_delta):
+            label = f"deltaReviews[{index}]"
+            if not isinstance(item, dict):
+                return _fact_value(False, f"{label} 不是 object")
+            source, target = item.get("from"), item.get("to")
+            if not isinstance(source, str) or not source or not isinstance(target, str) or not target:
+                return _fact_value(False, f"{label} 缺少非空 from/to commit")
+            if item.get("verdict") != "PASS":
+                return _fact_value(False, f"{label}.verdict 不是 PASS")
+            if not isinstance(item.get("reason"), str) or not item["reason"].strip():
+                return _fact_value(False, f"{label}.reason 缺失或为空")
+            if not isinstance(item.get("judgedBy"), str) or not item["judgedBy"].strip():
+                return _fact_value(False, f"{label}.judgedBy 缺失或为空")
+            artifact = item.get("artifact")
+            if review_home_relative(artifact) is None and (
+                not isinstance(artifact, str) or not artifact or Path(artifact).is_absolute() or ".." in Path(artifact).parts
+            ):
+                return _fact_value(False, f"{label}.artifact 非法（须为 review-home: 路径或包内相对路径）：{artifact!r}")
+            if repo is None:
+                return _fact_value(False, f"{label} 无法核对祖先关系：package 不在 Git 仓库内")
+            if _git_result(repo, "merge-base", "--is-ancestor", target, head)[0] != 0:
+                return _fact_value(False, f"{label}.to {target!r} 不是当前 HEAD 的祖先或等于 HEAD")
+            if _git_result(repo, "merge-base", "--is-ancestor", source, target)[0] != 0:
+                return _fact_value(False, f"{label}.from {source!r} 不是 to {target!r} 的祖先")
+            delta_reviews.append(item)
+
+    def delta_chain_covers(start: str) -> bool:
+        """start 能沿 PASS deltaReviews 首尾相接走到 HEAD 或仅剩非运行时漂移的提交。"""
+        seen, stack = {start}, [start]
+        while stack:
+            current = stack.pop()
+            if current == head or head_drift_non_runtime(current):
+                return True
+            for item in delta_reviews:
+                if item["from"] == current and item["to"] not in seen:
+                    seen.add(item["to"])
+                    stack.append(item["to"])
+        return False
+
     def artifact_text(value: Any) -> str | None:
         if review_home_relative(value) is not None:
             # Package-external review artifacts are validated syntactically only: state must stay readable
@@ -119,11 +164,36 @@ def _when_attempt_terminal_coverage_complete(context: Any) -> Any:
             if header != {"verdict": "PASS", "reviewed-head": reviewed_head, "review-run": run_id, "review-track": track}:
                 expected_header = {"verdict": "PASS", "reviewed-head": reviewed_head, "review-run": run_id, "review-track": track}
                 return _fact_value(False, f"{track} 报告前四行头不匹配；期望 {expected_header}，实际 {header}")
+        if track == "Track A" and result.get("reused") is True:
+            return _fact_value(False, "Track A 不能 reused")
         if reviewed_head != head and not head_drift_non_runtime(reviewed_head):
-            # 复用判据由 parent 对照该轨输入裁决，保留同一 ReviewRun 的 PASS 和 delta 证据。
-            if track == "Track A" or result.get("reused") is not True or not artifact_text(result.get("reuseEvidence")):
-                return _fact_value(False, f"{track} 的 reviewedHead 非当前 HEAD，但缺少 reused 标记或 reuseEvidence")
+            if not delta_chain_covers(reviewed_head):
+                # 复用判据由 parent 对照该轨输入裁决，保留同一 ReviewRun 的 PASS 和 delta 证据。
+                if track == "Track A" or result.get("reused") is not True or not artifact_text(result.get("reuseEvidence")):
+                    return _fact_value(
+                        False,
+                        f"{track} 的 reviewedHead {reviewed_head!r} 非当前 HEAD 且没有到 HEAD 的 PASS deltaReviews 链，"
+                        "或缺少 reused 标记/reuseEvidence",
+                    )
     return _fact_value(True)
+
+
+def terminal_delta_reviews(package: Path, attempt: str | None = None) -> list[dict[str, Any]]:
+    """Latest terminal_summary.deltaReviews rows for Owner Summary rendering (tolerant)."""
+    if not attempt:
+        return []
+    from .attempt_store import _active_trail_rows
+
+    try:
+        rows = _active_trail_rows(package, attempt)
+    except (OSError, SituationError, ValueError):
+        return []
+    latest = None
+    for row in rows:
+        if isinstance(row, dict) and row.get("key") == "review.terminal_summary" and isinstance(row.get("value"), dict):
+            latest = row["value"]
+    reviews = latest.get("deltaReviews") if isinstance(latest, dict) else None
+    return [dict(item) for item in reviews if isinstance(item, dict)] if isinstance(reviews, list) else []
 
 
 def terminal_coverage_fact_from_snapshot(snapshot: Any) -> Any:
