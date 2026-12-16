@@ -28,7 +28,21 @@ def _agent_lines(row: dict) -> list[str]:
 
 
 def status_text(snapshot: dict) -> str:
-    lines = [f"Package: {snapshot['package']}"]
+    lines = [f"Package: {snapshot.get('packagePath') or snapshot['package']}"]
+    if snapshot.get("blocking"):
+        lines.append("Blocking:")
+        for item in snapshot["blocking"]:
+            lines.append(f"- {item.get('id')}: {item.get('reason')} — 修复: {item.get('fix')}")
+    next_item = snapshot.get("next") or {}
+    lines.append(f"下一步: {next_item.get('command', '')} — {next_item.get('reason', '')}")
+    if snapshot.get("alternatives"):
+        lines.append("Alternatives:")
+        for item in snapshot["alternatives"]:
+            lines.append(f"- [{item.get('id')}] {item.get('subject')}: {item.get('command')} — {item.get('reason')}")
+    if snapshot.get("reminders"):
+        lines.append("Reminders:")
+        for item in snapshot["reminders"]:
+            lines.append(f"- {item.get('id')}: {item.get('text')}")
     actions = snapshot.get("actions", [])
     lines.append("Actions:")
     if actions:
@@ -47,26 +61,13 @@ def status_text(snapshot: dict) -> str:
             lines.append(row["alert"])
     lines.append("Pipeline:")
     lines.extend(
-        f"- {stage['label']} ({stage['id']}): {stage['status']} — {stage['reason']}"
-        for stage in snapshot["pipeline"]
+        f"- {stage.get('label', stage['id'])} ({stage['id']}): {stage['status']} — {stage['reason']}"
+        for stage in snapshot.get("stages", snapshot.get("pipeline", []))
     )
     if snapshot.get("preflight"):
         lines.append(snapshot["preflight"]["line"])
     counts = ", ".join(f"{name}={count}" for name, count in snapshot["tickets"]["counts"].items())
     lines.append(f"Tickets: {counts}")
-    queues = snapshot.get("situation", {})
-    queue_labels = (("blocking", "blocking"), ("runnable", "runnable"), ("in_flight", "in_flight"),
-                    ("withheld", "withheld"), ("manual", "manual"), ("undetermined", "undetermined"))
-    populated = [(key, label, queues.get(key, [])) for key, label in queue_labels if queues.get(key)]
-    if populated:
-        lines.append("Situation 队列: " + " ".join(f"{label}={len(items)}" for _, label, items in populated))
-        details = []
-        for _, label, items in populated:
-            names = [_queue_item_label(item) for item in items[:2]]
-            if len(items) > 2:
-                names.append(f"…+{len(items) - 2}")
-            details.append(f"{label}: {', '.join(names)}")
-        lines.append("Situation 摘要: " + "; ".join(details))
     returns = snapshot.get("uncovered_returns", snapshot.get("pending_returns", []))
     lines.append(f"未覆盖待审 returns: {len(returns)}")
     for item in returns:
@@ -117,7 +118,6 @@ def status_text(snapshot: dict) -> str:
             lines.extend(f"  rounds 提示: {reason}" for reason in summary.get("reasons", []))
         lines.extend(f"  提醒: {alert}" for alert in row.get("alerts", []))
 
-    lines.append(f"下一步: {snapshot['next_step']['command']} — {snapshot['next_step']['reason']}")
     if snapshot["warnings"]:
         lines.append("读取提示: " + "; ".join(snapshot["warnings"]))
     return "\n".join(lines)

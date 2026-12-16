@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from situation import (
+from .evidence_facts import (
     evidence_record_valid,
     evidence_revision_coverage,
 )

@@ -70,7 +70,7 @@ do-review `SKILL.md`、`references/review-topology.md`、`references/output-temp
 - 登记 `review-home:` 证据后，改 `IMPL_PACKAGE_REVIEW_HOME`，`package status` 和 `gate preflight` 仍能读 state。
 - 旧包内 review evidence 与 Gate 行为不变。
 
-跑：`plugin-marketplace/plugins/impl-package` 下全部 tests、`skills/dev-loop/tests`、根目录 `tests/test_impl_package*.py` 与 `tests/test_situation_render.py`。测试全部用临时 `IMPL_PACKAGE_REVIEW_HOME`。
+跑：`plugin-marketplace/plugins/impl-package` 下全部 tests、`skills/dev-loop/tests`、根目录 `tests/test_impl_package*.py` 与 `tests/test_next_engine.py`。测试全部用临时 `IMPL_PACKAGE_REVIEW_HOME`。
 
 ## 第二轮修订（包一副本验证后，Owner 2026-11-29）
 

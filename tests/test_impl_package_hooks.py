@@ -9,14 +9,16 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "plugin-marketplace/plugins/impl-package/hooks/impl_package_hooks.py"
 HOOK_CONFIG = ROOT / "plugin-marketplace/plugins/impl-package/hooks/codex-hooks.json"
 CODEX_MANIFEST = ROOT / "plugin-marketplace/plugins/impl-package/.codex-plugin/plugin.json"
-FIXTURE = ROOT / "tests/fixtures/situations/p1-no-trail"
-PACKAGE_REL = Path("docs/implementations/hook-package")
+FIXTURE = ROOT / "tests/fixtures/impl-package-3.7/2026-12-06-action-center-ignore-assign"
+PACKAGE_REL = Path("docs/implementations") / FIXTURE.name
+CLI = ROOT / "plugin-marketplace/plugins/impl-package/scripts/impl_package_state.py"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -39,9 +41,22 @@ def make_repo(root: Path, name: str = "repo") -> tuple[Path, Path]:
     git(repo, "config", "user.email", "hooks@example.test")
     git(repo, "config", "user.name", "Hook tests")
     package = repo / PACKAGE_REL
+    package.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(FIXTURE, package)
+    plan_path = package / "plan.yaml"
+    plan = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
+    plan["bundleReview"]["ownerApproval"] = {"status": "approved", "statement": "Owner approved"}
+    plan_path.write_text(yaml.safe_dump(plan, allow_unicode=True, sort_keys=False), encoding="utf-8")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "hook fixture")
+    initialized = subprocess.run(
+        [sys.executable, str(CLI), "--package", str(package), "--no-situation", "package", "init",
+         "--attempt", "initial", "--plan", f"{PACKAGE_REL.as_posix()}/plan.yaml"],
+        cwd=repo, capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+    assert initialized.returncode == 0, initialized.stderr or initialized.stdout
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "hook state")
     return repo, package
 
 
@@ -285,41 +300,58 @@ def test_session_start_without_binding_or_with_mismatched_session_is_silent(tmp_
     assert session_start(repo, "bound-session", "unknown").stdout == ""
 
 
-def test_capsule_preserves_all_candidates_and_legacy_fallback() -> None:
-    import runpy
-
-    capsule = runpy.run_path(str(HOOK))["_resume_capsule"]
-    rendered = {
-        "selected": {"slug": "legacy.cursor", "action_ids": ["old-wait"]},
-        "blocking": [],
-        "runnable": [{"candidate_id": "A", "protocol": "run A"},
-                     {"candidate_id": "B", "protocol": "run B"}],
-        "withheld": [{"candidate_id": "C", "type": "foundation", "reason": "contract pending"}],
-        "in_flight": [{"dispatch_id": "D", "resource_keys": ["db:test"]}],
-    }
-    text = capsule({"package": "fixture"}, rendered)
-    assert all(value in text for value in ("run A", "run B", "contract pending", "db:test"))
-    assert "old-wait" not in text
-    assert "candidate-snapshot" not in text
-    legacy = capsule({"package": "fixture"}, {"selected": rendered["selected"]})
-    assert "selected: legacy.cursor" in legacy
-
-
-def test_large_capsule_requires_full_projection_before_decisions():
+def test_capsule_includes_blocking_next_stages_and_in_flight() -> None:
     import runpy
 
     hook = runpy.run_path(str(HOOK))
-    rendered = {"blocking": [], "runnable": [
-        {"candidate_id": f"candidate-{index}", "subject": "ticket:T", "protocol": "inspect this candidate and its current resource declarations"}
-        for index in range(30)
-    ], "withheld": [{"return_id": "last-code-return", "reason": "review slot unavailable"}], "in_flight": []}
+    rendered = {
+        "attempt": "initial",
+        "head": "a" * 40,
+        "blocking": [{"id": "state-missing", "reason": "bad state", "fix": "package validate"}],
+        "next": {"id": "state-missing", "subject": "package", "command": "package validate",
+                 "skill": "impl_package_state.py", "important": True, "reason": "bad state"},
+        "stages": [{"id": "intake", "status": "attention", "reason": "bad state"}],
+        "inFlight": [{"dispatch_id": "D", "subject": "ticket:T", "worker": "w"}],
+        "pending_returns": [{"return_id": "R", "subject": "ticket:T"}],
+        "reminders": [{"id": "walking-skeleton-overdue", "subject": "attempt", "text": "walk first"}],
+        "warnings": [],
+    }
+    text = hook["_resume_capsule"]({"package": "fixture"}, rendered)
+    assert all(value in text for value in (
+        "Impl-Package Resume Capsule v1", "attempt: initial", "state-valid: false",
+        "blocking: 1", "state-missing", "package validate", "intake=attention",
+        "inFlight: 1", "dispatch_id", "pendingReturns: 1", "return_id",
+        "walking-skeleton-overdue", "walk first",
+    ))
+    assert len(text.encode("utf-8")) <= hook["CAPSULE_CONTEXT_BUDGET"]
+
+
+def test_large_capsule_requires_full_status_before_decisions():
+    import runpy
+
+    hook = runpy.run_path(str(HOOK))
+    rendered = {
+        "attempt": "initial",
+        "head": "b" * 40,
+        "blocking": [],
+        "next": {"id": "no-carrier", "subject": "ticket:T", "command": "$dispatcher mode=investigate",
+                 "skill": "Dispatcher", "important": False, "reason": "no carrier"},
+        "stages": [{"id": "tickets", "status": "active", "reason": "in progress"}],
+        "inFlight": [
+            {"dispatch_id": f"dispatch-{index}", "subject": "ticket:T", "worker": f"worker-{index}",
+             "resource_keys": ["worktree:a"]}
+            for index in range(30)
+        ],
+        "pending_returns": [],
+        "reminders": [],
+    }
     text = hook["_resume_capsule"]({"package": "docs/implementations/example"}, rendered)
     assert len(text.encode("utf-8")) <= hook["CAPSULE_CONTEXT_BUDGET"] <= 1200
     assert "projection-complete: false" in text
-    assert "runnable: 30 (summary only)" in text
-    assert "withheld: 1 (summary only)" in text
-    assert "FULL projection before decisions or writes" in text
-    assert "render --package <package-above> --json" in text
+    assert "inFlight: 30 (summary only)" in text
+    assert "pendingReturns: 0 (summary only)" in text
+    assert "FULL status before decisions or writes" in text
+    assert "impl_package_state.py status --package <package-above> --json" in text
     assert "no-write-credential" not in text
 
 
@@ -333,20 +365,49 @@ def test_session_start_does_not_publish_an_unowned_gate_verdict(tmp_path: Path, 
     )
     assert_json_success(activate(repo, package, "unowned-gate"))
     context = capsule_text(session_start(repo, "unowned-gate"))
-    assert "gate-verdict: none" in context
-    assert "gate-verdict: defer" not in context
+    assert "defer" not in context
+    assert "state-valid: true" in context
 
 
-def test_session_start_reports_render_failure_as_warning_without_blocking_the_session(tmp_path: Path) -> None:
+def test_resume_capsule_reports_trail_errors_as_unknown(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    execution = package / "execution" / "initial"
+    execution.mkdir(parents=True, exist_ok=True)
+    (execution / "trail.jsonl").write_text(
+        '{"kind":"checkpoint","subject":"attempt","seq":1}\n{"kind":"dispatch"\n',
+        encoding="utf-8",
+    )
+    assert_json_success(activate(repo, package, "trail-corrupt"))
+
+    context = capsule_text(session_start(repo, "trail-corrupt"))
+
+    assert "inFlight: unknown" in context
+    assert "pendingReturns: unknown" in context
+    assert "projection-complete: false" in context
+    assert "trail-error:" in context
+    assert "trail.jsonl" in context and "第 2 行" in context
+    assert "impl_package_state.py status --package <package-above> --json" in context
+    assert len(context.encode("utf-8")) <= 1200
+
+
+def test_session_start_reports_status_failure_as_warning_without_blocking_the_session(
+    tmp_path: Path, monkeypatch, capsys
+):
+    import importlib.util
+    import io
+
     repo, package = make_repo(tmp_path)
     assert_json_success(activate(repo, package))
-    (package / "situations.yaml").write_text("unknown: true\n", encoding="utf-8")
-
-    result = session_start(repo, "hook-session")
-    output = assert_json_success(result)
+    spec = importlib.util.spec_from_file_location("impl_package_hooks_status_failure", HOOK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.STATE_CLI = tmp_path / "missing-status-cli.py"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(session_event(repo, "hook-session"))))
+    assert module._session_start() == 0
+    output = json.loads(capsys.readouterr().out)
     assert set(output) == {"systemMessage"}
     assert output["systemMessage"].startswith("Impl-Package Hook warning:")
-    assert "situations.yaml" in output["systemMessage"]
+    assert "status" in output["systemMessage"]
 
 
 @pytest.mark.parametrize("header", ["Add File", "Update File", "Delete File"])
@@ -392,7 +453,7 @@ def test_pre_tool_use_allows_unrelated_body_mentions_fixture_state_and_other_too
     repo, _ = make_repo(tmp_path)
     cases = [
         apply_patch("README.md") + "\n# docs mention .impl-package/state.json\n",
-        apply_patch("tests/fixtures/situations/example/.impl-package/state.json", "Update File"),
+        apply_patch("tests/fixtures/example/.impl-package/state.json", "Update File"),
         apply_patch("docs/implementations/hook-package/.impl-package/progress.md", "Update File"),
     ]
     for command in cases:
@@ -505,7 +566,7 @@ def test_edit_and_write_tool_events_deny_state_paths(tmp_path: Path) -> None:
         payload=file_edit_pre_tool_event(
             repo,
             "Edit",
-            {"file_path": "tests/fixtures/situations/example/.impl-package/state.json"},
+            {"file_path": "tests/fixtures/example/.impl-package/state.json"},
         ),
     )
     assert fixture_result.returncode == 0

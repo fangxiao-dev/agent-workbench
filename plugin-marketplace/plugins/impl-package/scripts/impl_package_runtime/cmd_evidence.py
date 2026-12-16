@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from situation import evidence_record_valid
+from .evidence_facts import evidence_record_valid
 
 from .attempt_store import (
     _append_execution_record,

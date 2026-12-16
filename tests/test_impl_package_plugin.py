@@ -181,7 +181,6 @@ def test_legacy_migration_artifacts_are_removed() -> None:
 
     runtime_sources = (
         PLUGIN / "scripts" / "impl_package_state.py",
-        PLUGIN / "scripts" / "situation.py",
         PLUGIN / "scripts" / "impl_package_runtime" / "command_groups.py",
         PLUGIN / "scripts" / "impl_package_runtime" / "engine.py",
         PLUGIN / "scripts" / "impl_package_runtime" / "state_core.py",
@@ -289,7 +288,7 @@ def test_terminal_review_contract_remains_owned_by_do_review() -> None:
     assert "finding-closure" in review
     assert "INCOMPLETE" in review
     # dev-with-track keeps the execution/Gate judgment; review dispatch is injected via
-    # the situation protocol, not repeated here.
+    # the runtime next-step engine, not repeated here.
     assert "Escape" in dev or "escape" in dev
     assert "terminal Gate" in dev
     assert "Stage 7" in dev

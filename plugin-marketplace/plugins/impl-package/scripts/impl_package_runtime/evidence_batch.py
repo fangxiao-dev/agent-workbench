@@ -11,7 +11,7 @@ from typing import Any
 
 from impl_package_runtime import cmd_freeze, engine as e, qa_collect
 from impl_package_runtime.engine import StateError
-from situation import runtime_changed_files
+from .evidence_facts import runtime_changed_files
 
 
 def _add_one_evidence(

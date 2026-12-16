@@ -11,7 +11,7 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from situation import evidence_artifact_base
+from .evidence_facts import evidence_artifact_base
 
 from . import package_model, qa_collect
 from .state_core import StateError, _repo_root, _validate_commit

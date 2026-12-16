@@ -54,12 +54,9 @@ def test_direct_callers_drop_retired_d1_d2_routes() -> None:
             read("skills/impl-planning/SKILL.md"),
             read("skills/plan-review/SKILL.md"),
             read("skills/impl-package/SKILL.md"),
-            read("skills/dev-with-track/situations.yaml"),
-            read("scripts/impl_package_runtime/protocols.json"),
+            read("scripts/impl_package_runtime/next_engine/rules.py"),
         )
     )
     for retired in ("execution-boundaries", "standing-bookkeeper", "Ticket 激活 preflight", "ticket.readiness.evidence-lane-preflight", "记账回执"):
         assert retired not in texts
 
-    protocols = json.loads(read("scripts/impl_package_runtime/protocols.json"))
-    assert "ticket.readiness.evidence-lane-preflight" not in protocols

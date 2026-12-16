@@ -4,25 +4,25 @@
 
 ## Codex Resume Capsule
 
-Codex Hook 已激活 current package 时，`SessionStart` 可注入 `Impl-Package Resume Capsule v1`。Capsule 只提供 session/package、Attempt、HEAD、state/Gate 读取状态、situation/action；它不拥有业务裁决，也不充当 Evidence、Acceptance、Gate、closure 或 dispatch 授权。
+Codex Hook 已激活 current package 时，`SessionStart` 可注入 `Impl-Package Resume Capsule v1`。Capsule 只提供 session/package、Attempt、HEAD、state-valid、blocking/next/stages 与在途/待审摘要；它不拥有业务裁决，也不充当 Evidence、Acceptance、Gate、closure 或 dispatch 授权。
 
 Capsule 与 current package/HEAD/approval 匹配时可作为恢复入口；首次恢复缺失/失配、Hook 不可用、读取 warning、未知外部状态变化、状态更新失败（含 CAS 失败）或部分写入时执行完整恢复。已知 CLI 成功更新后按 delta 更新当前事实。
 
-Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘要；先按其中命令读取完整只读 JSON 投影，再判断候选或写入。完整投影由 `situation.py render --json` 提供。
+Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘要；先按其中命令读取完整只读 JSON 状态，再判断候选或写入。完整状态由 `python <plugin-root>/scripts/impl_package_state.py status --package <package> --json` 提供（`dev-loop status` 输出同一引擎结果）。
 
 ## 恢复顺序
 
 1. 运行 `package validate`；有错误时按输出定位到文件与字段修复。
 2. 用 `package render --view progress` 查看当前 Attempt、lifecycle、Gate、blocker、active checkpoint 和恢复入口；需要 Gate 或执行记录时用 `package render --view gate` / `--view execution-record`（stdout 输出，不写回包）。
-3. 运行 `dev-loop status` 取得候选动作与下一步（它内部读取 `situation.py render` 投影）；Progress/checkpoint 不授权 dispatch，投影不替代主控扫描剩余工作。
+3. 运行 `dev-loop status` 或 `impl_package_state.py status --json` 取得 blocking、stages、下一步与备选（同一 next-step 引擎）；Progress/checkpoint 不授权 dispatch，引擎输出不替代主控扫描剩余工作。
 4. 只打开当前候选需要的 `plan.yaml`、`tickets/*.yaml`、`execution/<attempt>/execution-record.jsonl` 与 evidence。
-5. 记录派发、返回或恢复待派审增量时，读取 [Situation Inputs](../../../references/situation-inputs.md) 的 trail 合同；取得真实 receipt 后记录 dispatch，消费结果后用语义 Ticket/evidence/recovery/trail 命令写权威事实。
+5. 记录派发、返回或恢复待派审增量时，读取 [Current State](../../../references/impl-package-current-state.md) 的 Trail 合同；取得真实 receipt 后记录 dispatch，消费结果后用语义 Ticket/evidence/recovery/trail 命令写权威事实。
 
 ## Claude 原生派发预登记
 
 已绑定实施包的 Claude Code 会话，`Agent`/`Task` 由插件的 PreToolUse hook 审批前置条件。先读 `dev-loop status` 选候选；每次派发都用同一候选的 intent 和实际 brief 预登记，即使多个 worker 可并行，也分别准备和确认。
 
-1. 按 Situation Inputs 准备现有 dispatch JSON，省略尚未发生的 `receipt`、`outcome`、`returned`；仍按既有协议先取得所需资源租约。把 intent 和原始 brief 放到临时目录。执行 `python <plugin-root>/hooks/impl_package_hooks.py dispatch-prepare --intent <json-file> --prompt <brief-file> --agent-type <subagent_type>`。宿主未导出 session id 时传入 `--session-id <当前宿主 session>`。
+1. 按 current-state 的 Trail 合同准备现有 dispatch JSON，省略尚未发生的 `receipt`、`outcome`、`returned`；仍按既有协议先取得所需资源租约。把 intent 和原始 brief 放到临时目录。执行 `python <plugin-root>/hooks/impl_package_hooks.py dispatch-prepare --intent <json-file> --prompt <brief-file> --agent-type <subagent_type>`。宿主未导出 session id 时传入 `--session-id <当前宿主 session>`。
    方案复审的 intent 用 `mode: verify`；`plan` 阶段记录在 do-review ledger，不能写成执行 trail 的 `review_phase`。
 2. 调 Agent，显式传同一个 `subagent_type`，将返回的 `prompt_prefix` 放到 prompt 第一行，下一行起完整保留 brief。Hook 重新核对 Attempt、HEAD、当前准入与方案门禁，单次消费 permit；失配或失效按拒绝原因修正后重新准备。
 3. 宿主确实接单后，用 `python <plugin-root>/hooks/impl_package_hooks.py dispatch-finish --permit <id> --receipt <真实宿主回执>` 写 canonical trail。确认未启动时用 `--failed <原因>` 取消该登记，持有租约时同时提供 `--owner-token <租约 owner token>`。已启动但无法记账时保留同一回执，按恢复流程重试；不能把它记成未启动或重新启动。

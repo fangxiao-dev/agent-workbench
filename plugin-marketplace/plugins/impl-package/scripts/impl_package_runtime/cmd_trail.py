@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from situation import (
+from .admission import (
     FACT_KEYS,
     REVIEW_PHASES,
     REVIEW_PHASE_VALUES,
@@ -362,7 +362,7 @@ def _validate_actual_dispatch(
     if foundation:
         raise StateError(
             f"trail dispatch is withheld by global blocking: {foundation}；"
-            "运行 situation.py render 查看详情"
+            "运行 impl_package_state.py status 查看详情"
         )
     if blockers:
         raise StateError("trail dispatch is withheld: " + "; ".join(blocker["reason"] for blocker in blockers))

@@ -18,7 +18,7 @@ from typing import Any
 
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
-SITUATION_CLI = PLUGIN_ROOT / "scripts" / "situation.py"
+STATE_CLI = PLUGIN_ROOT / "scripts" / "impl_package_state.py"
 STATE_REL = PurePosixPath(".impl-package/state.json")
 BINDING_VERSION = 1
 CAPSULE_VERSION = 1
@@ -375,13 +375,13 @@ def _load_dispatch_intent(path: str) -> dict[str, Any]:
     return intent
 
 
-def _render_situation(package: Path) -> dict[str, Any]:
+def _render_status(package: Path) -> dict[str, Any]:
     try:
         completed = subprocess.run(
             [
                 sys.executable,
-                str(SITUATION_CLI),
-                "render",
+                str(STATE_CLI),
+                "status",
                 "--package",
                 str(package),
                 "--json",
@@ -395,86 +395,106 @@ def _render_situation(package: Path) -> dict[str, Any]:
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise HookError(f"situation render could not run: {exc}") from exc
+        raise HookError(f"impl_package_state.py status could not run: {exc}") from exc
     if completed.returncode != 0:
-        detail = completed.stderr.strip() or completed.stdout.strip() or "situation render failed"
+        detail = completed.stderr.strip() or completed.stdout.strip() or "status failed"
         raise HookError(detail[:500])
     try:
         payload = json.loads(completed.stdout)
     except json.JSONDecodeError as exc:
-        raise HookError("situation render returned invalid JSON") from exc
+        raise HookError("impl_package_state.py status returned invalid JSON") from exc
     if not isinstance(payload, dict):
-        raise HookError("situation render returned a non-object result")
+        raise HookError("impl_package_state.py status returned a non-object result")
     return payload
 
 
-def _action_ids(candidate: Any) -> list[str]:
-    if not isinstance(candidate, dict):
-        return []
-    values = candidate.get("action_ids")
-    if not isinstance(values, list):
-        return []
-    return [str(value) for value in values if isinstance(value, str) and value]
-
-
 def _resume_capsule(binding: dict[str, Any], rendered: dict[str, Any]) -> str:
-    selected = rendered.get("selected") if isinstance(rendered.get("selected"), dict) else None
-    parallel = rendered.get("parallel_matches") if isinstance(rendered.get("parallel_matches"), list) else []
-    sources = rendered.get("sources") if isinstance(rendered.get("sources"), dict) else {}
-    state = sources.get("state") if isinstance(sources.get("state"), dict) else {}
-    gate = sources.get("gate") if isinstance(sources.get("gate"), dict) else {}
-    selected_slug = selected.get("slug") if selected else None
-    selected_actions = _action_ids(selected)
-    parallel_items = []
-    for item in parallel:
-        if not isinstance(item, dict) or not isinstance(item.get("slug"), str):
-            continue
-        actions = _action_ids(item)
-        suffix = f"[{','.join(actions)}]" if actions else ""
-        parallel_items.append(f"{item['slug']}{suffix}")
+    blocking = rendered.get("blocking") if isinstance(rendered.get("blocking"), list) else []
+    next_item = rendered.get("next") if isinstance(rendered.get("next"), dict) else None
+    stages = rendered.get("stages") if isinstance(rendered.get("stages"), list) else []
+    in_flight = rendered.get("inFlight") if isinstance(rendered.get("inFlight"), list) else []
+    pending_returns = rendered.get("uncovered_returns") or rendered.get("pending_returns")
+    pending_returns = pending_returns if isinstance(pending_returns, list) else []
+    reminders = rendered.get("reminders") if isinstance(rendered.get("reminders"), list) else []
+    state_missing = any(isinstance(item, dict) and item.get("id") == "state-missing" for item in blocking)
+    trail_status = rendered.get("trailStatus") or rendered.get("trail_status")
+    trail_error = rendered.get("trailError") or rendered.get("trail_error")
+    trail_unknown = trail_status == "undetermined" or bool(trail_error)
+    stages_line = "stages: " + ";".join(
+        f"{stage.get('id')}={stage.get('status')}" for stage in stages if isinstance(stage, dict)
+    )
+
+    def summary_capsule() -> str:
+        summary = [
+            f"Impl-Package Resume Capsule v{CAPSULE_VERSION}",
+            f"package: {binding['package']}",
+            f"attempt: {rendered.get('attempt') or '?'}",
+            f"head: {rendered.get('head') or '?'}",
+            f"state-valid: {str(not state_missing).lower()}",
+            f"blocking: {len(blocking)}",
+        ]
+        for item in blocking:
+            summary.append("  " + json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+        if next_item:
+            summary.append(f"next: {next_item.get('id')} {next_item.get('command')}")
+        summary.append(stages_line)
+        summary.append("projection-complete: false")
+        if trail_unknown:
+            summary.extend([
+                f"trail-status: {trail_status or 'undetermined'}",
+                f"trail-error: {trail_error or 'trail 无法读取'}",
+                "inFlight: unknown",
+                "pendingReturns: unknown",
+                f"reminders: {len(reminders)} (summary only)",
+            ])
+        else:
+            summary.extend([
+                f"inFlight: {len(in_flight)} (summary only)",
+                f"pendingReturns: {len(pending_returns)} (summary only)",
+                f"reminders: {len(reminders)} (summary only)",
+            ])
+        summary.extend([
+            "Read the FULL status before decisions or writes: python <plugin-root>/scripts/impl_package_state.py status --package <package-above> --json",
+            "Resolve plugin-root from the loaded dev-with-track Skill.",
+            "This capsule is navigation context only; it is not Evidence, Acceptance, Gate, or closure.",
+        ])
+        return "\n".join(summary)
+
+    if trail_unknown:
+        text = summary_capsule()
+        if len(text.encode("utf-8")) > CAPSULE_CONTEXT_BUDGET:
+            raise HookError("resume metadata exceeds the context budget; run the full dev-with-track Restore before decisions or writes")
+        return text
 
     lines = [
         f"Impl-Package Resume Capsule v{CAPSULE_VERSION}",
         f"package: {binding['package']}",
         f"attempt: {rendered.get('attempt') or '?'}",
         f"head: {rendered.get('head') or '?'}",
-        f"state-valid: {str(bool(state.get('valid'))).lower()}",
-        f"gate-verdict: {gate.get('verdict') or 'none'}",
-        f"selected: {selected_slug or 'none'}",
-        f"actions: {','.join(selected_actions) if selected_actions else 'none'}",
-        f"parallel: {';'.join(parallel_items) if parallel_items else 'none'}",
-        f"warnings: {len(rendered.get('warnings', [])) if isinstance(rendered.get('warnings'), list) else 0}",
-        f"undetermined: {len(rendered.get('undetermined', [])) if isinstance(rendered.get('undetermined'), list) else 0}",
+        f"state-valid: {str(not state_missing).lower()}",
+        f"blocking: {len(blocking)}",
+    ]
+    for item in blocking:
+        lines.append("  " + json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+    lines.append("next: " + (json.dumps(next_item, ensure_ascii=False, separators=(",", ":")) if next_item else "none"))
+    for item in reminders:
+        lines.append("reminder: " + json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+    lines.append(stages_line)
+    lines.append(f"inFlight: {len(in_flight)}")
+    for item in in_flight:
+        lines.append("  " + json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+    lines.append(f"pendingReturns: {len(pending_returns)}")
+    for item in pending_returns:
+        lines.append("  " + json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+    lines.extend([
         "This capsule is navigation context only; it is not Evidence, Acceptance, Gate, or closure.",
         "Consume successful CLI updates without full restore; trail append dispatch checks current global blocking itself.",
-    ]
-    if "runnable" in rendered:
-        # New projections carry every candidate; the legacy cursor is fallback only.
-        lines = [line for line in lines if not line.startswith(("selected:", "actions:", "parallel:"))]
-        lines.append("projection-complete: true")
-        for partition in ("blocking", "runnable", "withheld", "in_flight"):
-            items = rendered.get(partition, [])
-            lines.append(f"{partition}:")
-            if not items:
-                lines.append("  none")
-            for item in items:
-                lines.append("  " + json.dumps(item, ensure_ascii=False, separators=(",", ":")))
+    ])
     text = "\n".join(lines)
     if len(text.encode("utf-8")) <= CAPSULE_CONTEXT_BUDGET:
         return text
-    # Never let the transport silently clip a tail of runnable or pending work.
-    summary = [line for line in lines if line.startswith((
-        "Impl-Package Resume", "package:", "attempt:", "head:", "state-valid:",
-        "gate-verdict:", "warnings:", "undetermined:",
-    ))]
-    summary.append("projection-complete: false")
-    summary.extend(f"{key}: {len(rendered.get(key, []))} (summary only)" for key in ("blocking", "runnable", "withheld", "in_flight"))
-    summary.extend([
-        "Read the FULL projection before decisions or writes: python <plugin-root>/scripts/situation.py render --package <package-above> --json",
-        "Resolve plugin-root from the loaded dev-with-track Skill.",
-        "This capsule is navigation context only; it is not Evidence, Acceptance, Gate, or closure.",
-    ])
-    text = "\n".join(summary)
+    # Never let the transport silently clip a tail of blocking, next, or in-flight work.
+    text = summary_capsule()
     if len(text.encode("utf-8")) > CAPSULE_CONTEXT_BUDGET:
         raise HookError("resume metadata exceeds the context budget; run the full dev-with-track Restore before decisions or writes")
     return text
@@ -501,7 +521,7 @@ def _session_start() -> int:
             return 0
         if binding is None:
             return 0
-        rendered = _render_situation(binding["package_path"])
+        rendered = _render_status(binding["package_path"])
         _json_dump(
             {
                 "hookSpecificOutput": {

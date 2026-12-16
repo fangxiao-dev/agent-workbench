@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from situation import (
+from .gate_facts import (
     live_package_reference_fact,
     terminal_coverage_fact,
 )

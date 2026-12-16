@@ -33,7 +33,7 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 
 首次确认 package anchor 后，宿主（Codex/ZCode/Claude Code）从当前已加载 Skill 解析 plugin root，并调用 `python <plugin-root>/hooks/impl_package_hooks.py activate --package <package>` 绑定当前 session；Codex 与 Claude Code 经 session 环境变量绑定，ZCode 拿不到 session id 时自动落为仓库级 default 绑定；其他宿主跳过。匹配当前 session/package 的 `Impl-Package Resume Capsule v1` 只提供恢复事实，仍复核 package、HEAD 与 initial approval，不把 Capsule 当 acceptance、Gate evidence 或 dispatch credential。
 
-已知 CLI 成功更新后按 delta 更新当前事实；Capsule 缺失或失配、Hook 未信任/禁用、读取 warning、未知外部状态变化或状态更新失败时，按 [Runtime Protocol](references/runtime-protocol.md) 执行完整恢复。下一步由 `dev-loop status` 给出（`trail append` 会自行检查全局 blocking）；偏离建议或表外行动使用 `escape` 记录理由。
+已知 CLI 成功更新后按 delta 更新当前事实；Capsule 缺失或失配、Hook 未信任/禁用、读取 warning、未知外部状态变化或状态更新失败时，按 [Runtime Protocol](references/runtime-protocol.md) 执行完整恢复。下一步由 `dev-loop status` 或 `impl_package_state.py status --json`（同一 next-step 引擎）给出（`trail append` 会自行检查全局 blocking）；偏离建议或表外行动使用 `escape` 记录理由。
 
 显式离开 package 工作时，同一宿主调用同一脚本的 `deactivate`。Restore 只恢复范围与事实，不推进 Gate。
 

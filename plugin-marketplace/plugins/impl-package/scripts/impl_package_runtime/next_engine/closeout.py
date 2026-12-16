@@ -1,46 +1,21 @@
 """Closeout checks for `status`: Gate preflight summary, final PASS per review track, freeze drift.
 
-都是只读；impl-package 脚本经子进程调用，失败一律静默降级为 None（status 不因此变红）。
+都是只读；直接调用 runtime 函数，失败一律静默降级为 None（status 不因此变红）。
 """
 
 from __future__ import annotations
 
-import json
-import os
-import subprocess
-import sys
 from pathlib import Path
-
-TIMEOUT_SECONDS = 120
-
-
-def _impl_package_cli() -> Path | None:
-    for parent in Path(__file__).resolve().parents:
-        cli = parent / "plugin-marketplace" / "plugins" / "impl-package" / "scripts" / "impl_package_state.py"
-        if cli.is_file():
-            return cli
-    return None
-
-
-def _run_json(package: str | Path, *args: str) -> dict | None:
-    cli = _impl_package_cli()
-    if cli is None:
-        return None
-    env = {**os.environ, "IMPL_PACKAGE_NO_SITUATION": "1", "PYTHONIOENCODING": "utf-8"}
-    try:
-        done = subprocess.run(
-            [sys.executable, str(cli), "--package", str(Path(package).expanduser().absolute()), *args],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_SECONDS, env=env, check=False,
-        )
-        # preflight 有缺口时退出码为 1，但 stdout 仍是完整 JSON
-        return json.loads(done.stdout.splitlines()[0]) if done.stdout.strip() else None
-    except (OSError, ValueError, subprocess.TimeoutExpired, IndexError):
-        return None
 
 
 def preflight_summary(package: str | Path) -> dict | None:
     """`gate preflight` digest for the terminal-review stage: {ok, line, counts}; None when it cannot be computed."""
-    report = _run_json(package, "gate", "preflight", "--json")
+    try:
+        from impl_package_runtime import cmd_gate
+
+        report = cmd_gate.gate_preflight(Path(package).expanduser().absolute(), None, [], None)
+    except Exception:
+        return None
     if (not isinstance(report, dict) or not isinstance(report.get("ok"), bool)
             or not isinstance(report.get("counts"), dict) or not isinstance(report.get("gaps"), list)):
         return None
@@ -57,8 +32,13 @@ def preflight_summary(package: str | Path) -> dict | None:
 def freeze_alert(package: str | Path) -> dict | None:
     """Action row (important) when runtime files changed after `gate freeze`; None otherwise."""
     if not (Path(package).expanduser() / ".impl-package" / "gate-freeze.json").is_file():
-        return None  # 从未冻结：不为此起子进程
-    report = _run_json(package, "gate", "freeze", "--check")
+        return None
+    try:
+        from impl_package_runtime import cmd_freeze
+
+        report = cmd_freeze.command_gate_freeze(Path(package).expanduser().absolute(), None, True, False)
+    except Exception:
+        return None
     if not isinstance(report, dict) or not report.get("frozen") or not report.get("files"):
         return None
     return {"object": "冻结头之后的运行时改动", "skill": "/impl-package:dev-with-track",
@@ -77,7 +57,7 @@ def final_pass_actions(rounds: list[dict]) -> list[dict]:
         if not isinstance(row, dict) or str(row.get("path")) in seen:
             continue
         seen.add(str(row.get("path")))
-        if not isinstance(row, dict) or not (row.get("terminal") or row.get("phase") == "terminal-final"):
+        if not (row.get("terminal") or row.get("phase") == "terminal-final"):
             continue
         if row.get("closed") is not True or row.get("open_findings_count"):
             continue

@@ -7,80 +7,32 @@ import json
 import os
 import sys
 from collections.abc import Callable
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 from pathlib import Path
 from typing import Any
 
-import situation
-
 from . import cmd_freeze, cmd_gate, engine, impact, usage_log, walkthrough
-
-
-def _text(value: Any, missing: str = "?") -> str:
-    if value is None:
-        return missing
-    if isinstance(value, bool):
-        return str(value).lower()
-    return str(value)
-
-
-def _count(value: Any) -> int:
-    if isinstance(value, list):
-        return len(value)
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    return 1 if value else 0
-
+from .admission import REVIEW_PHASE_VALUES, REVIEW_TRACK_VALUES
 
 def _situation_footer(package: Path) -> str | None:
-    stdout = StringIO()
-    stderr = StringIO()
     try:
-        with redirect_stdout(stdout), redirect_stderr(stderr):
-            code = situation.main(["render", "--package", str(package), "--json"])
-        if code != 0:
-            return None
-        rendered = json.loads(stdout.getvalue())
-        if not isinstance(rendered, dict):
-            return None
-        if "runnable" in rendered:
-            lines = ["[处境]"]
-            for partition in ("blocking", "runnable", "withheld", "in_flight"):
-                lines.append(f"{partition}:")
-                items = rendered.get(partition, [])
-                lines.extend("  " + json.dumps(item, ensure_ascii=False, separators=(",", ":")) for item in items)
-                if not items:
-                    lines.append("  none")
-            return "\n".join(lines)
-        selected = rendered.get("selected")
-        if not isinstance(selected, dict):
-            selected = {}
-        slug = selected.get("slug") or rendered.get("unmatched") or "（无）"
-        lines = [
-            f"[处境] {_text(slug, '（无）')} · "
-            f"basis={_text(selected.get('basis'))} · judgment={_text(selected.get('judgment'))}",
-        ]
-        actions = selected.get("actions")
-        if isinstance(actions, list) and actions:
-            lines.append("动作:")
-            for action in actions:
-                if not isinstance(action, dict):
-                    continue
-                marker = "（默认）" if action.get("default") else ""
-                lines.append(
-                    f"  - {_text(action.get('id'), '')}{marker}: "
-                    f"{_text(action.get('do'), '')} — {_text(action.get('effect'), '')}"
-                )
-        lines.append(
-            f"并列匹配: {_count(rendered.get('parallel_matches'))} | "
-            f"未判定: {_count(rendered.get('undetermined'))} | "
-            f"未匹配: {_count(rendered.get('unmatched'))}"
-        )
-        lines.append(f"协议: {_text(selected.get('protocol'), '')}")
-        return "\n".join(lines)
+        from .next_engine.engine import status_view
+
+        rendered = status_view(package)
     except Exception:
         return None
+    lines = ["[处境]"]
+    for partition, key in (("blocking", "blocking"), ("next", "next"),
+                           ("alternatives", "alternatives"), ("reminders", "reminders")):
+        value = rendered.get(key)
+        items = value if isinstance(value, list) else ([value] if isinstance(value, dict) else [])
+        lines.append(f"{partition}:")
+        lines.extend("  " + json.dumps(item, ensure_ascii=False, separators=(",", ":")) for item in items)
+        if not items:
+            lines.append("  none")
+    stages = rendered.get("stages") or []
+    if isinstance(stages, list):
+        lines.append("stages: " + " ".join(f"{stage.get('id')}={stage.get('status')}" for stage in stages if isinstance(stage, dict)))
+    return "\n".join(lines)
 
 
 def _emit(
@@ -380,8 +332,8 @@ def _parser(group: str) -> argparse.ArgumentParser:
             ),
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
-        append.add_argument("--review-phase", choices=situation.REVIEW_PHASE_VALUES)
-        append.add_argument("--review-track", choices=situation.REVIEW_TRACK_VALUES)
+        append.add_argument("--review-phase", choices=REVIEW_PHASE_VALUES)
+        append.add_argument("--review-track", choices=REVIEW_TRACK_VALUES)
         append.add_argument("--review-recheck", action="store_true", default=None)
     elif group == "gate":
         for verdict in sorted(engine.VERDICTS):

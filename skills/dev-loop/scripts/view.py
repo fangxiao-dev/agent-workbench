@@ -833,7 +833,7 @@ def build_board(status: dict) -> dict:
     gate = stages.get("gate") or {}
     counts = [[name, sum(t["status"] == name for t in tickets)]
               for name in ("已通过", "待关闭", "审阅中", "修复中", "开发中", "未开始", "阻塞", "已退役")]
-    path = status.get("package") or ""
+    path = status.get("packagePath") or status.get("package") or ""
     registered = {_key((b.get("rounds_summary") or {}).get("path")) for b in status.get("batches") or []
                   if (b.get("rounds_summary") or {}).get("path")}
     unregistered = [f"未登记批次的审阅记录：{Path(ledger['path']).name}"
@@ -861,7 +861,7 @@ def _load(package, status_file) -> tuple[dict, Path, str]:
     if status_file:
         source = Path(status_file)
         status = json.loads(source.read_text(encoding="utf-8-sig"))
-        if not isinstance(status, dict) or not isinstance(status.get("pipeline"), list):
+        if not isinstance(status, dict) or not isinstance(status.get("stages", status.get("pipeline")), list):
             raise ValueError(f"不是 status JSON：{source}")
         name = source.stem
     else:

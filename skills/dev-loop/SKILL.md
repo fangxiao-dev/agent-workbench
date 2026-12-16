@@ -158,7 +158,7 @@ flowchart TD
 
 - **`dev-with-track`**：业务裁决、Ticket readiness、语义取舍、State / Evidence / Gate 的合同与写入。
 - **`do-review`**：审阅方法、审阅轨选择、轮次与 finding 收敛规则；pipeline 只读 `.rounds.json`，不改写轮次状态。它在实施包外仍可独立用于 PR 或代码审阅。
-- **package engine（`impl_package_state.py` / `situation.py`）**：Ticket、依赖、Evidence、Gate 的权威状态与校验；pipeline 不复制、不重算验收条件。
+- **package engine（`impl_package_state.py status` / `dev-loop status`）**：Ticket、依赖、Evidence、Gate 的权威状态与校验，以及合并后的下一步引擎；pipeline 不复制、不重算验收条件。
 - **`dev-loop`**：流程状态聚合、缺失标注与下一步命令指引；是否推进、派谁、如何分诊仍由主控决定。
 
 ### 执行循环

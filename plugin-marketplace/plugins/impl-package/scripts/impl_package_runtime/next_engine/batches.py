@@ -97,13 +97,6 @@ def _rounds(package: Path, rounds_file: str) -> dict:
                 "reasons": [f"无法读取批次 rounds 摘要：{error}"]}
 
 
-def _path_key(package: Path, value: object) -> str | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    path = Path(value).expanduser()
-    return str((path if path.is_absolute() else package / path).resolve())
-
-
 def _return_ticket(item: object) -> str | None:
     subject = item.get("subject") if isinstance(item, dict) else None
     return subject.split(":", 1)[1] if isinstance(subject, str) and subject.startswith("ticket:") else None

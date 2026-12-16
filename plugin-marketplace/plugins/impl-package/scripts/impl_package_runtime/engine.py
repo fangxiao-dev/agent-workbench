@@ -6,7 +6,7 @@ formatVersion 3.7 is rejected.
 This module is the stable facade: the implementation lives in the sibling
 modules (state_core, attempt_store, spec_journey, plan_tickets,
 journey_evidence, acceptance, validate_state, cmd_*) and is re-exported here so
-command_groups, situation and tests keep addressing `engine.<name>`.
+command_groups, next_engine and tests keep addressing `engine.<name>`.
 """
 # ruff: noqa: F401
 
@@ -14,10 +14,8 @@ from __future__ import annotations
 
 import subprocess
 
-from situation import (
-    evidence_record_valid,
-    terminal_coverage_fact,
-)
+from .evidence_facts import evidence_record_valid
+from .gate_facts import terminal_coverage_fact
 
 from .state_core import (
     STATE_PATH,

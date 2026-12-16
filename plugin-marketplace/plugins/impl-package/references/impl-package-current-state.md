@@ -117,9 +117,10 @@ Ticket 状态为 `PENDING | BLOCKED | NEEDS-REVALIDATION | SATISFIED | RETIRED`�
 
 ## 命令
 
-根 router 的语义组为 `package`、`ticket`、`evidence`、`recovery`、`gate`，另有低层 `trail` 组（dispatch/return 记账，见 [Situation Inputs](situation-inputs.md)）。长参数表以 `--help` 为准。
+根 router 的语义组为 `package`、`ticket`、`evidence`、`recovery`、`gate`，另有低层 `trail` 组（dispatch/return 记账，见下文 Trail 合同）。长参数表以 `--help` 为准。
 
 ```text
+python <plugin>/scripts/impl_package_state.py status --package <package> [--json]   # 只读下一步引擎：blocking / stages / next / alternatives / reminders
 python <plugin>/scripts/impl_package_state.py --package <package> package check-spec [--spec <repo-relative spec.md>] [--acceptance <repo-relative acceptance.yaml>]
 python <plugin>/scripts/impl_package_state.py --package <package> package init --attempt <id> --plan <repo-relative-plan>
 python <plugin>/scripts/impl_package_state.py --package <package> package validate [--commit <commit>]
@@ -153,3 +154,28 @@ python <plugin>/scripts/impl_package_state.py --package <package> gate blocked -
 `evidence add` 从 stdin 接受一个 evidence object 或一个非空 evidence object array。单对象输出为 `{evidenceKey, idempotent}`；数组输出为 `{records: [按输入顺序的单条结果], added, duplicates}`。批量输入先完成全部记录的规范化与校验，任一元素非法则整批失败且不写入 state；完全重复（含批内重复）只返回幂等结果。整批合法才原子保存 state。
 
 `ticket satisfy|block|needs-revalidation|pending|retire` 的 `--expect` 可省略：省略时读取该 Ticket 在 state 中的当前状态作为期望值，显式提供时仍按 CAS 校验。`--revision`、`--comparison-commit` 等 commit 参数接受 `HEAD` 及 `git rev-parse --verify` 可解析的符号引用，入口统一解析为完整 SHA 后再校验并写入 state。`ticket satisfy` 的 `--revision` 省略时取当前 HEAD，提供时须是当前 HEAD 的 ancestor；被拒时一次列出全部缺口（套件、review、未释放入边）并附 `evidence add` 补登模板；负责套件与 required review 有有效 evidence，且 implementation/acceptance 入边已释放。`ticket needs-revalidation` 把 Ticket 置为 `NEEDS-REVALIDATION`（不释放依赖），并失效该 Ticket 自有的 evidence（`review:<id>` 与其 `coverage.suites[]` 中 `scope = ticket` 的套件记录，reason 为 `--invalidated-by`）；Journey step 与 package 级套件的 evidence 被多个 Ticket 共享，只用 `evidence invalidate --key` 失效。`gate pass` 把完整 Gate 记录写入 state `attemptHistory[].gate`，需要阅读时用 `package render --view gate`；待确认或漏登的 Amendment 只阻止 pass。`gate blocked` 记录缺口与 next action，Attempt 保持 active。`recovery lease acquire|release` lease 文件位于 `execution/<attempt>/leases/`。
+
+
+## 下一步引擎（status）
+
+`impl_package_state.py status --package <package> [--json]`（或 `dev-loop status`，`dev-loop view`）只读调用 `impl_package_runtime/next_engine/`，输出 `formatVersion`、`package`、`attempt`、`head`、`blocking`、`stages`、`next`、`alternatives`、`reminders`、`tickets`、`inFlight`、`agents`、`reviews`、`warnings`。读取失败（package model 加载失败、state/trail 不可读）一律 fail-closed：对应阶段为 `attention`，`blocking` 写入 `state-missing` 原因，`next` 只给出解除阻断的命令。
+
+剩余规则集中在 `impl_package_runtime/next_engine/rules.py`：
+- 全局阻断 `state-missing`（`blocking[].fix` 指向 `package validate` / `package init`）与 `terminal-frozen`（terminal Gate 已冻结 Attempt，新工作走 patch Attempt）；
+- 动作 `multiple-ready-tickets`（`next` 派发首个 ready Ticket，其余入 `alternatives`）与 `no-carrier`（PENDING Ticket 无 investigate 载体且上下文未污染时给 `dispatch-investigate`）；
+- 提醒 `walking-skeleton-overdue`（进入 `reminders`，同时列在 Gate 汇总中）。
+
+`blocking` 非空时 `next` 只能是解除阻断的命令，`alternatives` 为空。
+
+## Trail 合同
+
+trail 是 `trail append` 写入的追加式 JSONL，路径为 `execution/<attempt-id>/trail.NNN.jsonl` 归档后接活动 `execution/<attempt-id>/trail.jsonl`；归档只带入 `dispatch`、`worker-return` 与 `review.dispatch_pending` 行，其余 fact 以活动文件为准。reader 作为 `next_engine` 的输入读取它，同时供 `dispatch_audit.py` 审计。
+
+- subject 作用域：`attempt`、`ticket:<Ticket ID>`（或裸 ID）、`finding:<finding ID>`（或裸 ID，必须存在于 `execution-findings.yaml.findings[].id`）。`attempt` scope 默认只看 subject 为 `attempt`、空值或缺失的行。
+- 每个非空行是 JSON object；公共字段 `v`（可选，reader 不因缺失拒绝旧行）、`seq`（可选，同一 `ts` 下 fact 后写覆盖）、`ts`（ISO 8601，`kind=fact` 必填）、`subject`、`kind`、`head`（记录时 Git SHA）。
+- 事件类型：`dispatch`（`dispatch_id/candidate_id/subject/resource_keys/receipt/mode/chosen/outcome:"RUNNING"/returned:false/worker`，可带 `lease_id`）、`worker-return`（`subject/outcome/of/return_id`；代码增量同时带 `code_delta={base,head}` 与 `consumption_id`）、`fact`（`subject/key/value/ts`，可选 `seq`）、`escape`（`subject/deviation/reason`，可带 `of`；结构化事件，不进入 fact 通道）、兼容旧 `result` 及普通旧事件（`checkpoint`、`handoff`、`judgment`、`integration`、`review`）。
+- 新 dispatch 必须带完整 identity；`implement/fix` 必须使用 `ticket:<存在的 Ticket ID>`；`attempt` 与 `finding:<id>` 只允许 `investigate/verify`。派发前 `trail append` 直接检查当前全局 blocking（`state-missing`、`terminal-frozen`），不需要携带指纹；CLI 机械校验 identity、subject/mode、implementation dependency、同一工作 in-flight、已 DONE candidate、draft Ticket 拒绝派发与全局 blocking。
+- 封闭 fact key：`review.dispatch_pending`（待派审欠项，value 带 `return_id/code_delta/consumption_id/reason`）与 `review.terminal_summary`（attempt-scoped 终审结果事实）。未知 `kind=fact` key 由语义 CLI 拒绝；reader 读取历史未知行时忽略并给出 warning。兼容旧 candidate 清单的三个 key（`dispatch.candidates`、`trail.handoff_recovery_needed`、`trail.handoff_target_corrected`）仍可读取但不产生投影。
+- 同一 `of` 只接受一个 `worker-return`；迟到、重复、错 subject 与普通 Ticket 状态转换不会覆盖首个有效 return；相同事件跨归档重试幂等。
+- `review.terminal_summary` 形状与写入时机见 `../skills/do-review/references/output-templates.md`；读取时核对 `reviewRunId`、`comparisonHead`（当前 HEAD 完整 SHA，或到 HEAD 仅改非运行时路径）、`safetyApplicable`/`architectureApplicable`（必须为布尔值；缺字段即不完整）、必需轨 PASS（`Track A`、`Track C`，`safetyApplicable=true` 追加 `Track D`，`architectureApplicable=true` 追加 `Track B`）、每轨独占 artifact 与 `reused`/`reuseEvidence`（Track A 不可复用）。
+- `review.dispatch_pending` 作为待派审欠项由 `dispatch_audit.py` 消费；`gate pass` / `gate preflight` 读取 `terminal_coverage_fact` 判定终审覆盖。

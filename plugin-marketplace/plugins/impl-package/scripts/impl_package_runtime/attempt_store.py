@@ -348,15 +348,22 @@ def _active_trail_rows(package: Path, attempt: str) -> list[dict[str, Any]]:
     for source in sources:
         if not source.is_file():
             continue
-        for line in source.read_text(encoding="utf-8-sig").splitlines():
+        for number, line in enumerate(source.read_text(encoding="utf-8-sig").splitlines(), 1):
             if not line.strip():
                 continue
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(row, dict):
-                rows.append(row)
+            except json.JSONDecodeError as exc:
+                raise StateError(
+                    f"trail 记录损坏：{source} 第 {number} 行不是合法 JSON（{exc.msg}）；"
+                    "请修复该行 JSON 或从版本备份恢复后重试，不要绕过 trail 检查直接派发"
+                ) from exc
+            if not isinstance(row, dict):
+                raise StateError(
+                    f"trail 记录损坏：{source} 第 {number} 行不是 JSON object；"
+                    "请修复该行或从版本备份恢复后重试"
+                )
+            rows.append(row)
     return rows
 
 

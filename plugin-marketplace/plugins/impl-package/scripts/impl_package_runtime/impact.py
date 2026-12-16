@@ -18,7 +18,7 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from situation import evidence_revision_coverage, runtime_changed_files
+from .evidence_facts import evidence_revision_coverage, runtime_changed_files
 
 from . import cmd_freeze, package_model
 from .state_core import StateError, _repo_root, _run_git, _validate_commit

@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from situation import runtime_changed_files
+from .evidence_facts import runtime_changed_files
 
 from .state_core import (
     STATE_PATH,
