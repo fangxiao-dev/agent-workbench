@@ -64,24 +64,56 @@ class CollectorTests(unittest.TestCase):
         self.linked_worktrees.append(linked)
         return linked
 
-    def _write_gate(self, *, head: str | None = None, deltas: list[str] | None = None, none: bool = False) -> str:
-        commit = head or git(self.project, "rev-parse", "HEAD")
-        lines = [
-            "# Gate\n",
-            "\n",
-            "- Verdict: pass\n",
-            "- Attempt: initial\n",
-            f"- Comparison commit: {commit}\n",
-            "\n",
-            "## Durable Deltas\n",
-            "\n",
-        ]
-        if none:
-            lines.extend(["- none\n", "- Reason: no durable project knowledge\n"])
+    def _state_payload(self, package_path: str, gate: dict | None) -> dict:
+        return {
+            "formatVersion": "3.7",
+            "attempt": {"id": "initial", "plan": f"{package_path}/plan.yaml"},
+            "attemptHistory": [
+                {
+                    "id": "initial",
+                    "plan": f"{package_path}/plan.yaml",
+                    "gate": gate,
+                    "executionRecord": "execution/initial/execution-record.jsonl",
+                }
+            ],
+            "tickets": {},
+            "evidenceIndex": {},
+            "activeCheckpoints": {},
+            "acceptance": {"contractBaseline": {"head": "a" * 40, "files": {}}, "amendments": []},
+        }
+
+    def _write_state(self, package: Path, gate: dict | None) -> None:
+        state_path = package / ".impl-package" / "state.json"
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        package_path = package.resolve().relative_to(self.project.resolve()).as_posix()
+        state_path.write_text(json.dumps(self._state_payload(package_path, gate)), encoding="utf-8")
+
+    def _gate(self, commit: str, deltas: list[str] | dict | None = None, none: bool = False) -> dict:
+        if isinstance(deltas, dict):
+            durable = deltas.get("durableDeltas", [])
+            reason = deltas.get("noDurableDeltaReason")
+        elif none:
+            durable, reason = [], "no durable project knowledge"
         else:
+            durable = []
             for delta in deltas or ["DD-1: Example durable fact"]:
-                lines.append(f"- {delta}\n")
-        (self.project / "docs/implementations/example/gate.md").write_text("".join(lines), encoding="utf-8")
+                delta_id, _, statement = delta.partition(": ")
+                durable.append({"deltaId": delta_id, "statement": statement})
+            reason = None
+        return {
+            "verdict": "pass",
+            "comparisonCommit": commit,
+            "reason": "fixture gate",
+            "evidence": [],
+            "durableDeltas": durable,
+            "noDurableDeltaReason": reason,
+        }
+
+    def _write_gate(self, *, head: str | None = None, deltas: list[str] | dict | None = None, none: bool = False) -> str:
+        commit = head or git(self.project, "rev-parse", "HEAD")
+        package = self.project / "docs/implementations/example"
+        package.mkdir(parents=True, exist_ok=True)
+        self._write_state(package, self._gate(commit, deltas, none=none))
         return commit
 
     def _write_done(self, items: list[dict]) -> None:
@@ -103,7 +135,7 @@ class CollectorTests(unittest.TestCase):
         git(self.project, "commit", "-m", "implement feature")
         comparison = git(self.project, "rev-parse", "HEAD")
         self._write_gate(head=comparison)
-        git(self.project, "add", "docs/implementations/example/gate.md")
+        git(self.project, "add", "docs/implementations/example/.impl-package/state.json")
         git(self.project, "commit", "-m", "record gate")
         return comparison
 
@@ -160,11 +192,17 @@ class CollectorTests(unittest.TestCase):
         package = linked / "docs/implementations/example"
         package.mkdir(parents=True, exist_ok=True)
         head = git(linked, "rev-parse", "HEAD")
-        (package / "gate.md").write_text(
-            "# Gate\n\n- Verdict: pass\n- Attempt: initial\n"
-            f"- Comparison commit: {head}\n\n## Durable Deltas\n\n- DD-1: Linked workspace fact\n",
-            encoding="utf-8",
-        )
+        state_path = package / ".impl-package" / "state.json"
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        gate = {
+            "verdict": "pass",
+            "comparisonCommit": head,
+            "reason": "fixture gate",
+            "evidence": [],
+            "durableDeltas": [{"deltaId": "DD-1", "statement": "Linked workspace fact"}],
+            "noDurableDeltaReason": None,
+        }
+        state_path.write_text(json.dumps(self._state_payload("docs/implementations/example", gate)), encoding="utf-8")
 
         inventory = collect_sources.collect_inventory(linked, config_path)
 
@@ -198,7 +236,7 @@ class CollectorTests(unittest.TestCase):
         self._prepare_squash_target()
         self._write_squash_feature()
         git(self.project, "checkout", "target")
-        git(self.project, "checkout", "feature", "--", "docs/implementations/example/gate.md")
+        git(self.project, "checkout", "feature", "--", "docs/implementations/example/.impl-package/state.json")
         git(self.project, "commit", "-m", "copy gate only")
 
         row = collect_sources.collect_inventory(self.project)["packages"][0]
@@ -216,7 +254,7 @@ class CollectorTests(unittest.TestCase):
         source.write_text("independent change\n", encoding="utf-8")
         git(self.project, "add", "src")
         git(self.project, "commit", "-m", "independent change")
-        git(self.project, "checkout", "feature", "--", "docs/implementations/example/gate.md")
+        git(self.project, "checkout", "feature", "--", "docs/implementations/example/.impl-package/state.json")
         git(self.project, "commit", "-m", "copy gate only")
 
         row = collect_sources.collect_inventory(self.project)["packages"][0]
@@ -231,11 +269,10 @@ class CollectorTests(unittest.TestCase):
         git(self.project, "merge", "--squash", "feature")
         git(self.project, "commit", "-m", "squash feature")
 
-        gate = self.project / "docs/implementations/example/gate.md"
-        gate.write_text(
-            gate.read_text(encoding="utf-8").replace(comparison, git(self.project, "rev-parse", "feature")),
-            encoding="utf-8",
-        )
+        state_path = self.project / "docs/implementations/example/.impl-package/state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["attemptHistory"][0]["gate"]["comparisonCommit"] = git(self.project, "rev-parse", "feature")
+        state_path.write_text(json.dumps(state), encoding="utf-8")
         row = collect_sources.collect_inventory(self.project)["packages"][0]
 
         self.assertFalse(row["targetReachable"])
@@ -255,13 +292,13 @@ class CollectorTests(unittest.TestCase):
         self.assertFalse(row["targetReachable"])
         self.assertIsNone(row["targetReachableBy"])
 
-    def test_unreadable_terminal_gate_durable_lines_need_manual_review(self) -> None:
-        self._write_gate(deltas=["execution/initial/durable-delta.md", "Reason: none"])
+    def test_unreadable_terminal_gate_durable_entries_need_manual_review(self) -> None:
+        self._write_gate(deltas={"durableDeltas": [{"deltaId": "has space", "statement": "bad"}], "noDurableDeltaReason": None})
 
         inventory = collect_sources.collect_inventory(self.project)
 
         self.assertEqual(inventory["packages"][0]["durableDeltaStatus"], "empty")
-        self.assertEqual(inventory["packages"][0]["unreadableDeltaLines"], ["- execution/initial/durable-delta.md"])
+        self.assertEqual(len(inventory["packages"][0]["unreadableDeltaLines"]), 1)
         self.assertEqual(inventory["manualDurableDeltaReviewCandidates"], ["example"])
 
     def test_pending_registry_is_optional_supplement_even_without_terminal_gate(self) -> None:
@@ -356,27 +393,46 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             make_item_id.make_item_id("../outside", "DD-1")
 
-    def test_parse_durable_deltas_none_and_ids(self) -> None:
-        none = collect_sources.parse_durable_deltas("## Durable Deltas\n\n- none\n- Reason: empty\n")
+    def test_durable_deltas_from_state_gate_record(self) -> None:
+        missing = collect_sources.durable_deltas_from_gate(None)
+        self.assertEqual(missing["status"], "missing")
+        none = collect_sources.durable_deltas_from_gate({
+            "durableDeltas": [], "noDurableDeltaReason": "no durable project knowledge",
+        })
         self.assertEqual(none["status"], "none")
         self.assertEqual(none["deltas"], [])
-        reason_only = collect_sources.parse_durable_deltas("## Durable Deltas\n- Reason: legacy no delta\n")
-        self.assertEqual(reason_only["status"], "none")
-        old_path = collect_sources.parse_durable_deltas(
-            "## Durable Deltas\n- execution/initial/durable-delta.md\n- Reason: none\n"
-        )
-        self.assertEqual(old_path["status"], "empty")
-        self.assertEqual(old_path["unreadableLines"], ["- execution/initial/durable-delta.md"])
-        none_id = collect_sources.parse_durable_deltas("## Durable Deltas\n- none: invalid ID\n")
-        self.assertEqual(none_id["status"], "none")
-        self.assertEqual(none_id["unreadableLines"], [])
-        parsed = collect_sources.parse_durable_deltas("## Durable Deltas\n\n- DD-1: Hello world\n- DD-2: Second\n")
+        empty = collect_sources.durable_deltas_from_gate({"durableDeltas": [], "noDurableDeltaReason": None})
+        self.assertEqual(empty["status"], "empty")
+        parsed = collect_sources.durable_deltas_from_gate({
+            "durableDeltas": [
+                {"deltaId": "DD-1", "statement": "Hello world"},
+                {"deltaId": "DD-2", "statement": "Second"},
+            ],
+            "noDurableDeltaReason": None,
+        })
         self.assertEqual(parsed["status"], "ok")
         self.assertEqual([row["deltaId"] for row in parsed["deltas"]], ["DD-1", "DD-2"])
         self.assertEqual(parsed["unreadableLines"], [])
-        mixed = collect_sources.parse_durable_deltas("## Durable Deltas\n- DD-1: readable\n- legacy/path.md\n")
+        mixed = collect_sources.durable_deltas_from_gate({
+            "durableDeltas": [{"deltaId": "DD-1", "statement": "readable"}, {"deltaId": "bad id", "statement": "x"}],
+            "noDurableDeltaReason": None,
+        })
         self.assertEqual(mixed["status"], "ok")
-        self.assertEqual(mixed["unreadableLines"], ["- legacy/path.md"])
+        self.assertEqual(len(mixed["unreadableLines"]), 1)
+
+    def test_legacy_36_state_is_not_read(self) -> None:
+        package = self.project / "docs/implementations/example"
+        (package / ".impl-package").mkdir(parents=True, exist_ok=True)
+        (package / ".impl-package/state.json").write_text(
+            json.dumps({"formatVersion": "3.6", "attempt": {"id": "initial"}, "attemptHistory": []}),
+            encoding="utf-8",
+        )
+        inventory = collect_sources.collect_inventory(self.project)
+        row = inventory["packages"][0]
+        self.assertEqual(row["gateRecognition"], "invalid")
+        self.assertIn("3.7 only", row["reason"])
+        self.assertEqual(inventory["manualGateReviewCandidates"], ["example"])
+        self.assertEqual(inventory["gapCatchingCandidates"], [])
 
 
 if __name__ == "__main__":

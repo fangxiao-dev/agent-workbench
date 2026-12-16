@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "impl-package/3.7/execution-record.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "seq", "purpose", "subject", "title", "content"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*-ER-\\d+$" },
+    "seq": { "type": "integer", "minimum": 1 },
+    "purpose": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+    "subject": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+    "title": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+    "content": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+    "nextAction": { "type": ["string", "null"], "minLength": 1, "pattern": "\\S" },
+    "evidence": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/nonEmptyString" } },
+    "ts": { "type": "string", "minLength": 1 }
+  }
+}

@@ -1,4 +1,4 @@
-"""Thin Ticket-first state CLI router for the 3.6 grouped runtime."""
+"""Thin Ticket-first state CLI router for the 3.7 grouped runtime."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from impl_package_runtime.config import CONFIG  # noqa: E402
 
 
 GROUPS = {
+    "status",
     "package",
     "ticket",
     "evidence",
@@ -27,10 +28,10 @@ GROUPS = {
 
 def _root_parser() -> argparse.ArgumentParser:
     parser = usage_log.UsageArgumentParser(
-        description="Ticket-first Impl-Package state router (format 3.6)",
+        description="Ticket-first Impl-Package state router (format 3.7)",
     )
     parser.add_argument("--package", type=Path, required=True)
-    parser.add_argument("--no-situation", action="store_true", help="do not append the current situation")
+    parser.add_argument("--no-situation", action="store_true", help="do not append the next-step footer")
     parser.add_argument("group", choices=sorted(GROUPS))
     return parser
 
@@ -83,12 +84,36 @@ def main(argv: list[str] | None = None) -> int:
         usage_log.record(label, code)
 
 
+def _status_parser() -> argparse.ArgumentParser:
+    parser = usage_log.UsageArgumentParser(
+        prog="impl_package_state.py status",
+        description="Read-only next-step engine for the package: blocking, stages, next, alternatives, reminders.",
+    )
+    parser.add_argument("--package", type=Path, required=True)
+    parser.add_argument("--json", action="store_true")
+    return parser
+
+
+def _run_status(values: list[str]) -> int:
+    cleaned = [value for value in values if value not in {"status", "--no-situation"}]
+    args = _status_parser().parse_args(cleaned)
+    import json
+
+    from impl_package_runtime.next_engine.engine import status_text, status_view
+
+    payload = status_view(args.package.resolve())
+    print(json.dumps(payload, ensure_ascii=False, indent=2) if args.json else status_text(payload))
+    return 0
+
+
 def _main(values: list[str]) -> int:
     no_situation = "--no-situation" in values
     values = [value for value in values if value != "--no-situation"]
     if not values or _command_token(values) is None:
         _root_parser().print_help()
         return 0
+    if _command_token(values) == "status":
+        return _run_status(values)
     package, group, remainder = _route(values)
     return _command_groups().main(package, group, remainder, no_situation=no_situation)
 

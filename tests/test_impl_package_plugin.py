@@ -122,8 +122,6 @@ def test_do_review_owns_the_judgment_heuristics() -> None:
         "Track C source recheck",
         "reviewer-registry.json",
         "review_ledger.py",
-        "review_track_stats.py record",
-        "review.canonical_summary",
         "native subagents",
         "owner approval",
     ):
@@ -131,12 +129,6 @@ def test_do_review_owns_the_judgment_heuristics() -> None:
     # Host-specific leaf mapping is gone from the skill (moved to presets).
     assert "review-track-code" not in review
     assert "spawn_subagent" not in review
-
-    output_contract = (PLUGIN / "skills" / "do-review" / "references" / "output-templates.md").read_text(
-        encoding="utf-8"
-    )
-    for marker in ("findingKey", "ticketIds", "tracks", "classification", "lifecycle"):
-        assert marker in output_contract
 
 
 def test_plugin_exposes_the_slimmed_flat_skill_set() -> None:
@@ -189,8 +181,6 @@ def test_legacy_migration_artifacts_are_removed() -> None:
 
     runtime_sources = (
         PLUGIN / "scripts" / "impl_package_state.py",
-        PLUGIN / "scripts" / "situation.py",
-        PLUGIN / "scripts" / "review_track_stats.py",
         PLUGIN / "scripts" / "impl_package_runtime" / "command_groups.py",
         PLUGIN / "scripts" / "impl_package_runtime" / "engine.py",
         PLUGIN / "scripts" / "impl_package_runtime" / "state_core.py",
@@ -298,7 +288,7 @@ def test_terminal_review_contract_remains_owned_by_do_review() -> None:
     assert "finding-closure" in review
     assert "INCOMPLETE" in review
     # dev-with-track keeps the execution/Gate judgment; review dispatch is injected via
-    # the situation protocol, not repeated here.
+    # the runtime next-step engine, not repeated here.
     assert "Escape" in dev or "escape" in dev
     assert "terminal Gate" in dev
     assert "Stage 7" in dev
@@ -324,22 +314,3 @@ def test_hot_path_skills_stay_within_instruction_budget() -> None:
     assert "references/review-checklist.md" in paths[2].read_text(encoding="utf-8")
 
 
-def test_resume_capsule_supplies_facts_while_runtime_reference_keeps_the_fallback() -> None:
-    dev = (PLUGIN / "skills" / "dev-with-track" / "SKILL.md").read_text(encoding="utf-8")
-    runtime = (PLUGIN / "skills" / "dev-with-track" / "references" / "runtime-protocol.md").read_text(
-        encoding="utf-8"
-    )
-
-    restore = dev.split("## Restore", 1)[1].split("## State、ER 与 Trail", 1)[0]
-    assert "Impl-Package Resume Capsule v1" in dev
-    assert "references/runtime-protocol.md" in restore
-    assert "activate --package <package>" in restore
-    assert "deactivate" in restore
-    assert "progress.md" not in restore
-    assert dev.count("唯一 writer") == 1
-
-    assert "## Codex Resume Capsule" in runtime
-    assert "## 恢复顺序" in runtime
-    for marker in ("package validate", "progress.md", "situation.py render"):
-        assert marker in runtime
-    assert "task-queue.json" not in runtime

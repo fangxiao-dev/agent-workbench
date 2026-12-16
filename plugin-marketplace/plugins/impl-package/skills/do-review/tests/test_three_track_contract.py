@@ -62,7 +62,7 @@ class ThreeTrackContractTests(unittest.TestCase):
 
     def test_standards_review_is_owned_by_track_a_and_terminal_final_does_not_inherit_initial_selection(self) -> None:
         topology = TOPOLOGY_PATH.read_text(encoding="utf-8")
-        self.assertNotIn("Track B admission", topology)
+        self.assertIn("Track B admission", topology)
         self.assertNotIn("review-code-by-standards", topology)
         self.assertIn("Standards and maintainability review belongs to Track A", topology)
         self.assertFalse((ROOT / "skills" / "review-code-by-standards").exists())
@@ -74,7 +74,7 @@ class ThreeTrackContractTests(unittest.TestCase):
         terminal = f"{safety}\n{phases}"
         self.assertRegex(
             terminal,
-            r"(?s)`terminal-final`.*terminal_tracks.*Track A/C.*Track A unconditionally on the entire diff.*Tracks C and Safety.*earlier `HEAD`.*PASS for that track.*delta from that PASS `HEAD` to the final `HEAD`.*admission condition.*reuse that PASS and skip.*Track C's admission range.*Ticket's section-level contract references.*record which PASS `HEAD` is reused.*delta used for the admission decision.*Admission is the only skip basis.*finding closure was clean.*review group was complete",
+            r"(?s)`terminal-final`.*terminal_tracks.*Track A/C.*Track A unconditionally on the entire diff.*Tracks B, C and Safety.*earlier `HEAD`.*PASS for that track.*delta from that PASS `HEAD` to the final `HEAD`.*admission condition.*reuse that PASS and skip.*Track C's admission range.*Ticket's section-level contract references.*record which PASS `HEAD` is reused.*delta used for the admission decision.*Admission is the only skip basis.*finding closure was clean.*review group was complete",
         )
         self.assertIn("independent of which tracks `initial`", safety)
 
@@ -150,6 +150,8 @@ class ThreeTrackContractTests(unittest.TestCase):
         ):
             self.assertIn(boundary, safety)
         self.assertRegex(safety, r"(?s)no explicit reviewer list.*append `safety-review`")
+        self.assertRegex(safety, r"(?s)`initial`.*Track B admission")
+        self.assertRegex(safety, r"(?s)`terminal-final`.*Track B admission")
         self.assertRegex(safety, r"(?s)explicit selections for full reviews.*exactly as stated")
         self.assertIn("omitted applicable Safety risk", safety)
 
@@ -251,6 +253,32 @@ class ThreeTrackContractTests(unittest.TestCase):
         for needle in ("at most 5 code rounds", "fresh group", "重新分析", "只核实关闭", "design-type", "control-type", "original implementer", "principal engineer", "rule → test table"):
             self.assertIn(needle, group)
         self.assertIn("Review group continuation", skill)
+
+    def test_track_b_admission_rules_and_applicability_field_match_safety_style(self) -> None:
+        topology = TOPOLOGY_PATH.read_text(encoding="utf-8")
+        skill = SKILL_PATH.read_text(encoding="utf-8")
+        templates = TEMPLATES_PATH.read_text(encoding="utf-8")
+        admission = markdown_section(topology, "Track B admission")
+        for surface in (
+            "pages or routes",
+            "external APIs or DTOs",
+            "persistence models or schema",
+            "cross-module seams or public read models",
+            "orchestration layer or new modules and dependencies",
+            "shared components used across entry points",
+        ):
+            self.assertIn(surface, admission)
+        self.assertIn("triggers more readily than Safety", admission)
+        self.assertIn("when uncertain, treat it as applicable", admission)
+        self.assertIn("initial", admission)
+        self.assertIn("terminal-final", admission)
+        self.assertIn("ledger", admission)
+        self.assertIn("terminal_summary", admission)
+        self.assertIn("INCOMPLETE", admission)
+        self.assertIn("**Track B admission**", skill)
+        self.assertIn("terminal_summary", skill)
+        self.assertIn('"architectureApplicable": false', templates)
+        self.assertIn('"safetyApplicable": false', templates)
 
     def test_output_structure_preserves_per_track_fail_closed_and_terminal_coverage(self) -> None:
         templates = TEMPLATES_PATH.read_text(encoding="utf-8")

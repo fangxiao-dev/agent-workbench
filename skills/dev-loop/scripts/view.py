@@ -97,14 +97,16 @@ def collect_extra(package: str | Path) -> dict:
     attempt = (state.get("attempt") or {}).get("id")
     if isinstance(attempt, str) and attempt != ".." and Path(attempt).name == attempt:
         try:
-            documents = facts._package_engine_module()._ticket_documents(root, attempt, [])
-            for document in documents:
-                heading = re.search(r"^#\s+(.+)$", document["text"], re.MULTILINE)
-                if heading:
+            model, model_error = facts.read_package_model(root)
+            if model_error or model is None:
+                raise RuntimeError(model_error or "Package model 不可用")
+            for document in model.tickets:
+                title = document.get("title")
+                if isinstance(title, str) and title.strip():
                     # The board already prints the id, so drop a leading "T01 —" / "01 —".
                     names = "|".join(map(re.escape, (document["id"], document["id"].lstrip("T"))))
                     extra["titles"][document["id"]] = re.sub(rf"^(?:{names})\s*[—–:：·-]+\s*", "",
-                                                             heading.group(1).strip())
+                                                             title.strip())
         except Exception as error:  # titles are decoration; the board still renders
             extra["warnings"].append(f"Ticket 标题无法读取：{error}")
         dependency_error = facts.read_ticket_dependencies(root, state)[1]
@@ -831,7 +833,7 @@ def build_board(status: dict) -> dict:
     gate = stages.get("gate") or {}
     counts = [[name, sum(t["status"] == name for t in tickets)]
               for name in ("已通过", "待关闭", "审阅中", "修复中", "开发中", "未开始", "阻塞", "已退役")]
-    path = status.get("package") or ""
+    path = status.get("packagePath") or status.get("package") or ""
     registered = {_key((b.get("rounds_summary") or {}).get("path")) for b in status.get("batches") or []
                   if (b.get("rounds_summary") or {}).get("path")}
     unregistered = [f"未登记批次的审阅记录：{Path(ledger['path']).name}"
@@ -859,7 +861,7 @@ def _load(package, status_file) -> tuple[dict, Path, str]:
     if status_file:
         source = Path(status_file)
         status = json.loads(source.read_text(encoding="utf-8-sig"))
-        if not isinstance(status, dict) or not isinstance(status.get("pipeline"), list):
+        if not isinstance(status, dict) or not isinstance(status.get("stages", status.get("pipeline")), list):
             raise ValueError(f"不是 status JSON：{source}")
         name = source.stem
     else:

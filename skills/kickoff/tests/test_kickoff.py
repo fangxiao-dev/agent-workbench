@@ -77,7 +77,7 @@ class KickoffTest(unittest.TestCase):
         )
 
     # ------------------------------------------------------------- tests
-    def test_full_chain_with_bind_pkg_pe_plan(self):
+    def test_full_chain_with_bind_pkg_plan(self):
         staging = self.path("staging")
         pkg = self.path("pkg")
         req = self.path("staging", "myreq.json")
@@ -100,7 +100,6 @@ class KickoffTest(unittest.TestCase):
         self.assertEqual(self.read_state(bound)["pkg_dir"], os.path.abspath(pkg))
 
         self.run_cli("advance", "discover", "--pkg", pkg)
-        self.run_cli("register", "--pkg", pkg, "--role", "pe", "--agent-id", "pe-1")
         align = self.run_cli("advance", "align", "--pkg", pkg).stdout
         self.assertIn("/impl-package:req-align", align)
         self.assertIn("/impl-package:decision", align)
@@ -116,13 +115,16 @@ class KickoffTest(unittest.TestCase):
 
         final = self.read_state(bound)
         self.assertEqual(final["stage"], "ready")
-        self.assertEqual(final["agents"]["pe"], "pe-1")
         self.assertEqual(final["agents"]["reviewer"], "rv-1")
         self.assertEqual(final["agents"]["plan_reviewers"], [{"agent_id": "pr-a", "label": "scope"}])
+        self.assertNotIn("pe", final["switches"])
+        self.assertNotIn("pe", final["agents"])
+        self.assertNotIn("slug", final)
+        self.assertNotIn("history", final)
 
     def test_skip_switches_chain_to_ready(self):
         pkg = self.path("pkg")
-        self.init_pkg(pkg, "--discover", "off", "--pe", "off", "--plan", "off")
+        self.init_pkg(pkg, "--discover", "off", "--plan", "off")
         self.run_cli("confirm", "--pkg", pkg)
         self.run_cli("advance", "align", "--pkg", pkg)
 
@@ -150,36 +152,27 @@ class KickoffTest(unittest.TestCase):
         out = self.run_fail("advance", "align", "--state", req)
         self.assertIn("包目录未绑定", out)
 
-    def test_gate_requires_pe_registration(self):
-        pkg = self.path("pkg")
-        self.init_pkg(pkg, "--discover", "off")  # pe on by default
-        self.run_cli("confirm", "--pkg", pkg)
-        out = self.run_fail("advance", "align", "--pkg", pkg)
-        self.assertIn("PE 未登记", out)
-
-    def _to_align_stage(self, pkg, *init_extra, pe_agent=None):
+    def _to_align_stage(self, pkg, *init_extra):
         self.init_pkg(pkg, *init_extra)
         self.run_cli("confirm", "--pkg", pkg)
-        if pe_agent:
-            self.run_cli("register", "--pkg", pkg, "--role", "pe", "--agent-id", pe_agent)
         self.run_cli("advance", "align", "--pkg", pkg)
 
     def test_gate_requires_reviewer(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         out = self.run_fail("advance", "plan", "--pkg", pkg)
         self.assertIn("reviewer", out)
 
     def test_gate_requires_align_round(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv")
         out = self.run_fail("advance", "plan", "--pkg", pkg)
         self.assertIn("分诊轮次", out)
 
     def test_advance_with_existing_artifact_records_path(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv")
         self.run_cli("round", "--pkg", pkg, "--stage", "align", "--verdict", "clean", "--summary", "分诊")
         art = self.path("pkg", "any-custom-note.md")
@@ -191,29 +184,42 @@ class KickoffTest(unittest.TestCase):
 
     def test_advance_with_missing_artifact_fails(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv")
         self.run_cli("round", "--pkg", pkg, "--stage", "align", "--verdict", "clean", "--summary", "分诊")
         missing = self.path("pkg", "does-not-exist.md")
         out = self.run_fail("advance", "plan", "--pkg", pkg, "--artifact", missing)
         self.assertIn("不存在", out)
 
+    def test_round_records_owner_count(self):
+        pkg = self.path("pkg")
+        self._to_align_stage(pkg, "--discover", "off")
+        self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv")
+        out = self.run_cli(
+            "round", "--pkg", pkg, "--stage", "align",
+            "--owner", "2", "--summary", "交 Owner 裁定两项",
+        ).stdout
+        self.assertIn("owner=2", out)
+        state = self.read_state(self.path("pkg", "kickoff-state.json"))
+        self.assertEqual(state["rounds"][-1]["counts"]["owner"], 2)
+        self.assertNotIn("pe", state["rounds"][-1]["counts"])
+
     def test_round_rejects_empty_summary(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv")
         out = self.run_fail("round", "--pkg", pkg, "--stage", "align", "--summary", "   ")
         self.assertIn("summary", out.lower())
 
     def test_round_requires_reviewer(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         out = self.run_fail("round", "--pkg", pkg, "--stage", "align", "--summary", "分诊")
         self.assertIn("reviewer", out)
 
     def test_convergence_warning(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv")
 
         r1 = self.run_cli("round", "--pkg", pkg, "--stage", "align",
@@ -279,7 +285,7 @@ class KickoffTest(unittest.TestCase):
 
     def test_gate_requires_last_round_clean(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv")
 
         # 默认 verdict=open，不能过门
@@ -295,7 +301,7 @@ class KickoffTest(unittest.TestCase):
 
     def test_next_command_guides_reviewer_and_rounds(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
 
         st1 = self.run_cli("status", "--pkg", pkg).stdout
         self.assertIn("register", st1)
@@ -328,7 +334,7 @@ class KickoffTest(unittest.TestCase):
 
     def test_round_stage_check_and_backfill(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv")
 
         err = self.run_fail("round", "--pkg", pkg, "--stage", "plan", "--summary", "错记阶段")
@@ -341,7 +347,7 @@ class KickoffTest(unittest.TestCase):
 
     def test_high_round_reminder(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv")
 
         for i in range(1, 4):
@@ -354,7 +360,7 @@ class KickoffTest(unittest.TestCase):
         self.assertIn("轮次提醒", out4)
 
     def _to_plan_stage(self, pkg):
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         self.run_cli("register", "--pkg", pkg, "--role", "reviewer", "--agent-id", "rv-design")
         self.run_cli("round", "--pkg", pkg, "--stage", "align", "--verdict", "clean", "--summary", "align clean")
         return self.run_cli("advance", "plan", "--pkg", pkg)
@@ -400,7 +406,7 @@ class KickoffTest(unittest.TestCase):
 
     def test_round_stage_mismatch_checked_before_role(self):
         pkg = self.path("pkg")
-        self._to_align_stage(pkg, "--discover", "off", "--pe", "off")
+        self._to_align_stage(pkg, "--discover", "off")
         err = self.run_fail("round", "--pkg", pkg, "--stage", "plan", "--summary", "错阶段")
         self.assertIn("当前阶段为 align", err)
 
@@ -456,7 +462,7 @@ class KickoffTest(unittest.TestCase):
 
     def test_optional_tools_on_align_advance_and_status(self):
         pkg = self.path("align-pkg")
-        self.init_pkg(pkg, "--discover", "off", "--pe", "off")
+        self.init_pkg(pkg, "--discover", "off")
         self.run_cli("confirm", "--pkg", pkg)
 
         advance = self.run_cli("advance", "align", "--pkg", pkg).stdout
@@ -471,7 +477,7 @@ class KickoffTest(unittest.TestCase):
 
     def test_stages_without_optional_tools_do_not_render_empty_block(self):
         pkg = self.path("plain-pkg")
-        self.init_pkg(pkg, "--discover", "off", "--pe", "off")
+        self.init_pkg(pkg, "--discover", "off")
         init_status = self.run_cli("status", "--pkg", pkg).stdout
         self.assertNotIn("可选工具（不卡门禁）", init_status)
 
@@ -498,7 +504,7 @@ class KickoffTest(unittest.TestCase):
         self.assertEqual(ENGINE.load_pipeline()["name"], "kickoff")
         state = {
             "stage": "init",
-            "switches": {"discover": True, "pe": True, "plan": True},
+            "switches": {"discover": True, "plan": True},
             "owner_confirmed": False,
             "pkg_dir": None,
         }

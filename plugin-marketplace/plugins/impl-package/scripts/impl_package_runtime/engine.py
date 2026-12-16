@@ -1,12 +1,12 @@
-"""Ticket-first Impl-Package state runtime (format 3.6, Journey acceptance).
+"""Ticket-first Impl-Package state runtime (format 3.7, Journey acceptance).
 
 The runtime has one state axis: Tickets.  A package whose state is not
-formatVersion 3.6 is rejected.
+formatVersion 3.7 is rejected.
 
 This module is the stable facade: the implementation lives in the sibling
 modules (state_core, attempt_store, spec_journey, plan_tickets,
 journey_evidence, acceptance, validate_state, cmd_*) and is re-exported here so
-command_groups, situation and tests keep addressing `engine.<name>`.
+command_groups, next_engine and tests keep addressing `engine.<name>`.
 """
 # ruff: noqa: F401
 
@@ -14,10 +14,8 @@ from __future__ import annotations
 
 import subprocess
 
-from situation import (
-    evidence_record_valid,
-    terminal_coverage_fact,
-)
+from .evidence_facts import evidence_record_valid
+from .gate_facts import terminal_coverage_fact
 
 from .state_core import (
     STATE_PATH,
@@ -38,14 +36,20 @@ from .state_core import (
     _utc_timestamp,
     _validate_iso_timestamp,
     _validate_commit,
+    _resolve_commit_argument,
     _is_ancestor,
     _state_format_version,
     require_current_format,
 )
 from .attempt_store import (
-    _gate_info,
     _lifecycle,
-    _set_execution_record_status,
+    _lifecycle_from_state,
+    _gate_from_state,
+    _approve_ticket,
+    _execution_record_path,
+    _ensure_execution_record,
+    _read_execution_records,
+    _append_execution_record,
     _active_trail_rows,
     _same_event,
 )
@@ -61,7 +65,12 @@ from .plan_tickets import (
     _ticket_documents,
     _ticket_dependencies,
     _pending_amendments,
-    command_check_spec,
+    _arrival_findings,
+    _arrival_path_absent_findings,
+    _contract_amendment_findings,
+    _contract_baseline,
+    _post_gate_pending_findings,
+    _working_tree_blobs,
 )
 from .journey_evidence import (
     _evidence_artifact,
@@ -70,7 +79,9 @@ from .journey_evidence import (
     _normalize_journey_evidence,
 )
 from .acceptance import (
+    _acceptance_status,
     _v36_acceptance_status,
+    _render_progress,
 )
 from .validate_state import (
     ready_tickets,
@@ -91,9 +102,11 @@ from .cmd_evidence import (
 )
 from .cmd_package import (
     command_archive_attempt,
+    command_check_spec,
     command_init,
     command_validate,
     command_refresh_progress,
+    command_render,
     command_amendment_add,
     command_amendment_confirm,
     command_amendment_supersede,
@@ -110,4 +123,5 @@ from .cmd_gate import (
     command_checkpoint,
     _owner_summary,
     command_gate,
+    gate_preflight,
 )

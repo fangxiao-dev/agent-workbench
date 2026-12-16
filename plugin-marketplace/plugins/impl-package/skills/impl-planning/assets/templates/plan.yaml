@@ -1,0 +1,54 @@
+schemaVersion: "3.7"
+# 初始 Attempt 用 initial；patch 用 YYYYMMDD-HHMM-patch-topic
+attemptId: initial
+# required | none
+releaseOrder: none
+# 仓库相对、已存在的 package 目录；无则 []
+predecessors: []
+summary: 本次 Attempt 的执行摘要
+schedule:
+  # 每个当前 Attempt 的 Ticket 一条安排；ticketId 必须存在于 tickets/*.yaml
+  - ticketId: TKT-01
+    arrangement: 实施与接线安排、可提前开展的工作、真正等待的产物与交接验证条件
+    sharedResources: []
+    # - 与 TKT-02 无源码写集重叠；共享资源按实际操作协调
+  - ticketId: TKT-02
+    arrangement: 本票安排
+    sharedResources: []
+harness:
+  # 命令来自项目 QA 入口，方法见 validation-harness；只建设第一条窄路径所需部分
+  setup: <从零建出准备状态的幂等命令>
+  precheck: <第 1 步前断言前置条件的命令>
+  cleanup: <运行后拆除临时状态、保留证据的命令>
+  isolation: per-run
+  firstVisibleStep:
+    # 必须引用 acceptance.yaml 中 entryType = page | file 的 step
+    step: J1-S1
+    # 必须引用当前 Attempt 的 Ticket
+    ticketId: TKT-01
+globalExecutionBoundary:
+  rollout: <rollout / rollback 说明>
+  targetBranch: <目标分支>
+  # gate-before-merge | owner-approved-pre-gate-integration
+  integrationOrder: gate-before-merge
+  # 无 pre-gate integration 授权时填 null
+  preGateIntegrationAuthorization: null
+  authorization: null
+  fileSizePolicy: null
+plannedVerification:
+  # 只登记跨 Ticket 的共享验证；evidenceOwners 引用已存在 Ticket ID
+  - scenario: <跨 Ticket 场景 / 约束>
+    check: <检查命令或入口>
+    expected: <预期结果>
+    evidenceOwners: [TKT-01]
+additionalGateCriteria: []
+bundleReview:
+  # riskSignals 非空时必须 full-review；为空时才可 admission
+  mode: admission
+  # pending | cleared | revise | owner-decision | admitted
+  result: pending
+  ownerApproval:
+    # pending | approved
+    status: pending
+    statement: null
+    commit: null

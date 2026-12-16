@@ -1,23 +1,18 @@
-"""evidence and set-state commands."""
+"""evidence and set-state commands (format 3.7)."""
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 import re
-import shutil
 from pathlib import Path
 from typing import Any
 
-from situation import (
-    evidence_record_valid,
-)
+from .evidence_facts import evidence_record_valid
 
 from .attempt_store import (
+    _append_execution_record,
     _best_effort_trail,
-    _ensure_execution_record,
-    _parse_execution_record,
+    _read_execution_records,
 )
 from .state_core import (
     DISPOSITIONS,
@@ -27,16 +22,14 @@ from .state_core import (
     TICKET_STATES,
     _is_ancestor,
     _load_json,
-    _read,
     _repo_relative,
     _repo_root,
     _run_git,
+    _utc_timestamp,
     _validate_commit,
     _write_json,
-    _write_text,
 )
 from .validate_state import (
-    _refresh_projections,
     _ticket_released,
     _validate_state,
 )
@@ -47,7 +40,7 @@ def _assert_mutable(summary: dict[str, Any]) -> None:
         raise StateError(f"Attempt {summary['attempt']} is frozen by terminal Gate {summary['_lifecycle'].gate_verdict}")
 
 
-def _v36_record_valid(
+def _record_valid(
     package: Path,
     record: dict[str, Any],
     comparison_commit: str,
@@ -65,28 +58,31 @@ def _v36_record_valid(
     )
 
 
+_v36_record_valid = _record_valid
+
+
 def _ticket_owned_evidence_keys(summary: dict[str, Any], identifier: str) -> list[str]:
     document = next(row for row in summary["_documents"] if row["id"] == identifier)
-    suites = summary["_journeySpec"]["suites"]
+    suites = summary["_model"].acceptance["suitesById"]
     return [f"review:{identifier}"] + [
         f"suite:{suite_id}" for suite_id in document["coverage"]["suites"] if suites[suite_id]["scope"] == "ticket"
     ]
 
 
-def _v36_ticket_satisfy_gaps(package: Path, state: dict[str, Any], summary: dict[str, Any], identifier: str, revision: str) -> list[str]:
+def _ticket_satisfy_gaps(package: Path, state: dict[str, Any], summary: dict[str, Any], identifier: str, revision: str) -> list[str]:
     repo = _repo_root(package)
     head = _run_git(repo, "rev-parse", "HEAD")
     if not _is_ancestor(repo, revision, head):
         return ["--revision must be an ancestor of current HEAD"]
     document = next(row for row in summary["_documents"] if row["id"] == identifier)
     gaps = []
-    spec = summary["_journeySpec"]
+    suites = summary["_model"].acceptance["suitesById"]
     lifecycle: Lifecycle = summary["_lifecycle"]
     for suite_id in document["coverage"]["suites"]:
-        suite = spec["suites"][suite_id]
+        suite = suites[suite_id]
         records = state["evidenceIndex"].get(f"suite:{suite_id}", [])
         if not any(
-            _v36_record_valid(
+            _record_valid(
                 package,
                 record,
                 revision,
@@ -97,10 +93,10 @@ def _v36_ticket_satisfy_gaps(package: Path, state: dict[str, Any], summary: dict
         ):
             template = json.dumps({"kind": "suite", "suiteId": suite_id, "environment": suite["environment"], "revision": revision, "artifact": "<package-relative file>", "conclusion": "supporting"}, ensure_ascii=False)
             gaps.append(f"Suite {suite_id} 缺少对当前 revision 有效的 supporting 记录；补登：echo '{template}' | impl_package_state.py --package <package> evidence add")
-    if document["coverage"]["requiredReview"] != "none":
+    if document["coverage"]["requiredReview"]["required"]:
         records = state["evidenceIndex"].get(f"review:{identifier}", [])
         if not any(
-            _v36_record_valid(package, record, revision, attempt_active=not lifecycle.frozen)
+            _record_valid(package, record, revision, attempt_active=not lifecycle.frozen)
             for record in records
         ):
             gaps.append(
@@ -110,10 +106,11 @@ def _v36_ticket_satisfy_gaps(package: Path, state: dict[str, Any], summary: dict
     return gaps
 
 
-def _validate_first_step_object_is_new(state: dict[str, Any], spec: dict[str, Any], record: dict[str, Any]) -> None:
+def _validate_first_step_object_is_new(state: dict[str, Any], model: Any, record: dict[str, Any]) -> None:
     if record.get("kind") != "journey-step" or not record.get("outputRef"):
         return
-    journey = next(item for item in spec["journeys"] if item["id"] == record["journeyId"])
+    acceptance = model.acceptance if hasattr(model, "acceptance") else model
+    journey = next(item for item in acceptance["journeys"] if item["id"] == record["journeyId"])
     if record["stepId"] != journey["steps"][0]["id"]:
         return
     output_ref = record["outputRef"]
@@ -131,8 +128,9 @@ def _validate_first_step_object_is_new(state: dict[str, Any], spec: dict[str, An
                 )
 
 
-def _validate_journey_step_order(state: dict[str, Any], spec: dict[str, Any], record: dict[str, Any]) -> None:
-    journey = next(item for item in spec["journeys"] if item["id"] == record["journeyId"])
+def _validate_journey_step_order(state: dict[str, Any], model: Any, record: dict[str, Any]) -> None:
+    acceptance = model.acceptance if hasattr(model, "acceptance") else model
+    journey = next(item for item in acceptance["journeys"] if item["id"] == record["journeyId"])
     positions = {step["id"]: index for index, step in enumerate(journey["steps"])}
     current_position = positions[record["stepId"]]
     steps_by_position: dict[int, list[dict[str, Any]]] = {}
@@ -148,8 +146,8 @@ def _validate_journey_step_order(state: dict[str, Any], spec: dict[str, Any], re
     steps = journey["steps"]
     current_step = steps[current_position]
     handoff = current_step["handoff"]
-    # 顺序只约束承接链：承接为“—”的步骤开一条新链，可单独起 run 或补走。
-    chained = current_position > 0 and handoff != "—"
+    # 顺序只约束承接链：handoff 为 null 的步骤开一条新链，可单独起 run 或补走。
+    chained = current_position > 0 and handoff is not None
     if chained and not steps_by_position:
         # 新 run 从有承接的步骤起步时，承接须对上其他 run 上一步的有效 outputRef（reach 不跨 run 合并）。
         previous_step = steps[current_position - 1]
@@ -166,13 +164,13 @@ def _validate_journey_step_order(state: dict[str, Any], spec: dict[str, Any], re
         )
         if not ok:
             raise StateError(
-                f"Journey run {record['runId']} must start at {steps[0]['id']} 或承接为“—”的步骤；"
+                f"Journey run {record['runId']} must start at {steps[0]['id']} 或无承接（handoff: null）的步骤；"
                 "若第 1 步刚因对象复用被拒，先修正第 1 步的 outputRef/inputRef 再按 Spec 顺序重试。"
                 "从有承接的步骤起步时 inputRef 须等于其他 run 上一步的 outputRef（该 run 不计入 reach）"
             )
         return
     chain_end = current_position
-    while chain_end + 1 < len(steps) and steps[chain_end + 1]["handoff"] != "—":
+    while chain_end + 1 < len(steps) and steps[chain_end + 1]["handoff"] is not None:
         chain_end += 1
     if any(current_position < position <= chain_end for position in steps_by_position) or (
         chained and current_position - 1 not in steps_by_position
@@ -232,7 +230,7 @@ def command_evidence_collect_qa(package: Path, run_id: str) -> dict[str, Any]:
 
 def command_evidence_invalidate(package: Path, key: str, invalidated_by: str) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state, repair_progress=True)
+    summary = _validate_state(package, state, projections=False)
     _assert_mutable(summary)
     if not isinstance(invalidated_by, str) or not invalidated_by.strip():
         raise StateError("invalidated-by must be non-empty")
@@ -252,7 +250,6 @@ def command_evidence_invalidate(package: Path, key: str, invalidated_by: str) ->
     if changed:
         _validate_state(package, state, projections=False)
         _write_json(package / STATE_PATH, state)
-        _refresh_projections(package, state)
     return {"evidenceKey": key, "invalidated": True, "idempotent": not changed}
 
 
@@ -270,7 +267,7 @@ def command_set_state(
     package: Path,
     identifier: str,
     target: str,
-    expect: str,
+    expect: str | None,
     revision: str | None,
     environment: str | None,
     disposition: str | None,
@@ -280,12 +277,12 @@ def command_set_state(
     invalidated_by: str | None = None,
 ) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state, repair_progress=True)
+    summary = _validate_state(package, state, projections=False)
     _assert_mutable(summary)
     if identifier not in state["tickets"] or target not in TICKET_STATES:
         raise StateError(f"unknown Ticket or invalid state: {identifier}/{target}")
     current = state["tickets"][identifier]["state"]
-    if current != expect:
+    if expect is not None and current != expect:
         raise StateError(f"stale ticket transition for {identifier}: expected {expect}, found {current}")
     repo = _repo_root(package)
     if target != "NEEDS-REVALIDATION" and invalidated_by is not None:
@@ -331,7 +328,7 @@ def command_set_state(
         if environment is not None and not environment.strip():
             raise StateError("SATISFIED --environment must be non-empty when provided")
         revision = _validate_commit(repo, revision)
-        gaps = _v36_ticket_satisfy_gaps(package, state, summary, identifier, revision)
+        gaps = _ticket_satisfy_gaps(package, state, summary, identifier, revision)
         unreleased = [
             dep for kind, dep in summary["_ticketDependencies"][identifier]
             if kind in {"implementation", "acceptance"} and not _ticket_released(state["tickets"], dep)
@@ -362,7 +359,6 @@ def command_set_state(
             state["tickets"][identifier] = {"state": target, "acceptance": acceptance}
     _validate_state(package, state, projections=False)
     _write_json(package / STATE_PATH, state)
-    _refresh_projections(package, state)
     result = {"kind": "ticket", "id": identifier, "state": target, "idempotent": False}
     if target == "NEEDS-REVALIDATION":
         result["invalidatedEvidence"] = invalidated_count
@@ -384,16 +380,19 @@ def command_set_state(
 
 def _add_judgment(package: Path, payload: dict[str, Any]) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state, repair_progress=True)
+    summary = _validate_state(package, state, projections=False)
     _assert_mutable(summary)
     if payload.get("purpose") != "judgment":
-        raise StateError("er-add accepts judgment only; use checkpoint command")
+        raise StateError("recovery judgment accepts judgment only")
     subject = payload.get("subject", "attempt")
     if subject != "attempt" and (not isinstance(subject, str) or not re.fullmatch(r"ticket:[^\s]+", subject) or subject.split(":", 1)[1] not in state["tickets"]):
         raise StateError(f"invalid judgment subject: {subject}")
     title, content = payload.get("title"), payload.get("content")
     if not isinstance(title, str) or not title.strip() or "\n" in title or not isinstance(content, str) or not content.strip():
         raise StateError("judgment requires one-line title and non-empty content")
+    next_action = payload.get("nextAction")
+    if next_action is not None and (not isinstance(next_action, str) or not next_action.strip()):
+        raise StateError("judgment nextAction must be null or non-empty text")
     evidence = payload.get("evidence", [])
     if isinstance(evidence, str):
         evidence = [evidence]
@@ -401,18 +400,36 @@ def _add_judgment(package: Path, payload: dict[str, Any]) -> dict[str, Any]:
         raise StateError("judgment evidence must be a path or list")
     repo = _repo_root(package)
     normalized = [_repo_relative(repo, item, "judgment evidence") for item in evidence]
-    path = _ensure_execution_record(package, summary["attempt"])
-    _, entries = _parse_execution_record(path, summary["attempt"])
-    same = next((row for row in entries if row["purpose"] == "judgment" and row["subject"] == subject and row["title"] == title.strip() and row["content"] == content.strip() and row["evidence"] == normalized), None)
+    entries = _read_execution_records(package, summary["attempt"], strict=True)
+    same = next(
+        (
+            row for row in entries
+            if row["purpose"] == "judgment"
+            and row["subject"] == subject
+            and row["title"] == title.strip()
+            and row["content"] == content.strip()
+            and row.get("evidence", []) == normalized
+            and row.get("nextAction") == (next_action.strip() if isinstance(next_action, str) else None)
+        ),
+        None,
+    )
     if same:
         return {"recordId": same["id"], "attempt": summary["attempt"], "idempotent": True}
-    number = max((row["number"] for row in entries), default=0) + 1
-    record_id = f"{summary['attempt']}-ER-{number:03d}"
-    evidence_text = "\n".join(f"- {item}" for item in normalized) or "- none"
-    block = f"\n## {record_id} · judgment\n\n- Subject: {subject}\n- Title: {title.strip()}\n- Next action: none\n\n### Evidence\n\n{evidence_text}\n\n### Content\n\n{content.strip()}\n"
-    _write_text(path, _read(path).rstrip() + block)
-    _refresh_projections(package, state)
-    return {"recordId": record_id, "attempt": summary["attempt"], "idempotent": False}
+    number = max((row["seq"] for row in entries), default=0) + 1
+    record: dict[str, Any] = {
+        "id": f"{summary['attempt']}-ER-{number}",
+        "seq": number,
+        "purpose": "judgment",
+        "subject": subject,
+        "title": title.strip(),
+        "content": content.strip(),
+        "evidence": normalized,
+        "ts": _utc_timestamp(),
+    }
+    if isinstance(next_action, str):
+        record["nextAction"] = next_action.strip()
+    _append_execution_record(package, summary["attempt"], record)
+    return {"recordId": record["id"], "attempt": summary["attempt"], "idempotent": False}
 
 
 def command_er_add(package: Path, input_text: str) -> dict[str, Any]:

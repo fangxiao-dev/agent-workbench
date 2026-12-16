@@ -1,0 +1,314 @@
+schemaVersion: "3.7"
+journeys:
+  - id: J1
+    title: 店长忽略现金对账待办并恢复
+    preparation: 门店店长账号 A（长期持有 billing.invoice.approve、billing.daily_cash.read 与 action.item.manage，管理范围含该门店）；种子账套含一笔 2026-12-01 结算，期初与上一笔期末不一致，已生成对账待办；同门店另一名有同样权限的成员账号 B；两者浏览器会话分开。
+    evidence:
+      mode: browser
+      playwrightReason: null
+      playwrightSteps: []
+    steps:
+      - id: J1-S1
+        role: 店长 A
+        entryType: page
+        control: “现金日报”项目行 → 展开待办
+        operationEntry: /workspace/todos
+        observationSurface: 对账待办行
+        expected: 显示标题、“处理”、“分配负责人”、“忽略”，没有“负责人：未分配”文字
+        handoff: null
+      - id: J1-S2
+        role: 店长 A
+        entryType: page
+        control: 忽略
+        operationEntry: 同一行
+        observationSurface: 现金日报项目行与角标
+        expected: 该行消失，项目件数减 1
+        handoff: 待办 ID
+      - id: J1-S3
+        role: 成员 B
+        entryType: page
+        control: “现金日报”项目行 → 展开待办
+        operationEntry: /workspace/todos（先：用 B 的账号打开）
+        observationSurface: 同一待办
+        expected: 仍然显示，件数不变，不受 S2 影响
+        handoff: 待办 ID
+      - id: J1-S4
+        role: 店长 A
+        entryType: page
+        control: 视图下拉选“已忽略”
+        operationEntry: /workspace/todos
+        observationSurface: 已忽略列表
+        expected: 平铺出现该待办，行首有勾选框，顶部有“全选（当前页）”“恢复所选”，行按钮为“恢复”和“处理”，没有项目汇总导航
+        handoff: 待办 ID
+      - id: J1-S5
+        role: 店长 A
+        entryType: page
+        control: 恢复
+        operationEntry: 已忽略视图同一行
+        observationSurface: 已忽略列表
+        expected: 该行消失
+        handoff: 待办 ID
+      - id: J1-S6
+        role: 店长 A
+        entryType: page
+        control: 视图下拉选“活跃中”
+        operationEntry: /workspace/todos
+        observationSurface: “现金日报”项目行
+        expected: 待办回到活跃中列表，件数加 1
+        handoff: 待办 ID
+  - id: J2
+    title: 折叠行批量处理与按月处理
+    preparation: 店长账号；种子含两个月（2026-11、2026-12）的“账单等待人工复核”待办若干张。
+    evidence:
+      mode: browser
+      playwrightReason: null
+      playwrightSteps: []
+    steps:
+      - id: J2-S1
+        role: 店长
+        entryType: page
+        control: “发票”项目行 → 展开待办
+        operationEntry: /workspace/todos
+        observationSurface: 折叠行
+        expected: 外层按钮为“批量处理”，没有“忽略”
+        handoff: null
+      - id: J2-S2
+        role: 店长
+        entryType: page
+        control: 按月展开
+        operationEntry: 同行
+        observationSurface: 月份行
+        expected: 每月一行：数量文字、“处理”按钮，没有“忽略”
+        handoff: null
+      - id: J2-S3
+        role: 店长
+        entryType: page
+        control: 2026-11 行的“处理”
+        operationEntry: 同行
+        observationSurface: 账单管理页
+        expected: 打开该门店、2026-11 的“待处理”账单列表
+        handoff: 月份
+  - id: J3
+    title: 责任人行显示
+    preparation: 店长账号（持有 action.item.manage，管理范围含该门店）；一条未分配的对账待办；系统有另一名可分配成员。
+    evidence:
+      mode: browser
+      playwrightReason: null
+      playwrightSteps: []
+    steps:
+      - id: J3-S1
+        role: 店长
+        entryType: page
+        control: 待办行
+        operationEntry: /workspace/todos
+        observationSurface: 对账待办
+        expected: 无“负责人”行，有“分配负责人”按钮
+        handoff: null
+      - id: J3-S2
+        role: 店长
+        entryType: page
+        control: 分配负责人、选择成员、确认
+        operationEntry: 同行
+        observationSurface: 待办行
+        expected: 显示“负责人：该成员”，按钮变“改派”
+        handoff: 待办 ID
+      - id: J3-S3
+        role: 店长
+        entryType: page
+        control: 解除分配
+        operationEntry: 同行
+        observationSurface: 待办行
+        expected: “负责人”行消失
+        handoff: 待办 ID
+  - id: J4
+    title: 已完成营业日查看当日做账详情
+    preparation: 店长账号（持有现金账历史读取权限）；2026-12-01 日结已确认，对账待办仍开着。
+    evidence:
+      mode: browser
+      playwrightReason: null
+      playwrightSteps: []
+    steps:
+      - id: J4-S1
+        role: 店长
+        entryType: page
+        control: 对账待办的“处理”
+        operationEntry: /workspace/todos
+        observationSurface: 现金日账页（该门店、2026-12-01）
+        expected: 显示完成页，入口文案为“查看 2026-12-01 做账详情”（日期格式沿用页面既有格式）
+        handoff: null
+      - id: J4-S2
+        role: 店长
+        entryType: page
+        control: 查看 2026-12-01 做账详情
+        operationEntry: 同页
+        observationSurface: 日期详情页
+        expected: 打开 2026-12-01 当日做账详情
+        handoff: 营业日
+journeyVariants:
+  - stepId: J1-S2
+    dataToRead: 成员对该门店的账单审核权限与现金读取权限
+    variants:
+      - actor: 持有权限的店长 A
+        precondition: 待办可见、来源可忽略
+        expected: complete
+        observable: 行消失、计数减 1
+        mustVerify: true
+      - actor: 同门店另一名成员 B
+        precondition: 同上，B 未忽略
+        expected: complete
+        observable: B 的页面仍显示该待办（J1-S3）
+        mustVerify: true
+  - stepId: J4-S1
+    dataToRead: 成员对该门店现金日账历史的读取权限
+    variants:
+      - actor: 持有历史读取权限的店长
+        precondition: 日结已确认
+        expected: complete
+        observable: 显示入口并可进入详情
+        mustVerify: true
+      - actor: 没有该门店历史读取权限的成员
+        precondition: 日结已确认
+        expected: reject
+        observable: 在进入完成页或详情页时被 DailyRecordLinkGuard 拒绝，显示既有提示，不显示详情
+        mustVerify: true
+  - stepId: J1-S1
+    notApplicableReason: 纯展示或无新增权限边界
+  - stepId: J1-S3
+    notApplicableReason: 纯展示或无新增权限边界
+  - stepId: J1-S4
+    notApplicableReason: 纯展示或无新增权限边界
+  - stepId: J1-S5
+    notApplicableReason: 纯展示或无新增权限边界
+  - stepId: J1-S6
+    notApplicableReason: 纯展示或无新增权限边界
+  - stepId: J2-S1
+    notApplicableReason: 纯展示或无新增权限边界
+  - stepId: J2-S2
+    notApplicableReason: 纯展示或无新增权限边界
+  - stepId: J2-S3
+    notApplicableReason: 纯展示或无新增权限边界
+  - stepId: J3-S1
+    notApplicableReason: 纯展示或无新增权限边界；分配权限由既有分配合同覆盖，本包只改显示
+  - stepId: J3-S2
+    notApplicableReason: 纯展示或无新增权限边界；分配权限由既有分配合同覆盖，本包只改显示
+  - stepId: J3-S3
+    notApplicableReason: 纯展示或无新增权限边界；分配权限由既有分配合同覆盖，本包只改显示
+  - stepId: J4-S2
+    notApplicableReason: 纯展示或无新增权限边界
+rules:
+  - id: R1
+    statement: 忽略只对本人生效，不改事项状态与业务事实，不影响他人列表与计数
+    source: ["§2", "§3"]
+    suiteId: S-dismiss-int
+    oracle: 成员 A 忽略后 A 的列表与项目汇总不含该事项，成员 B 不变；action_items 行与来源表无变化；同组织其他成员的记录不被改动
+  - id: R2
+    statement: 只有来源声明可忽略、事项 open、本人可读、调用者是用户成员且订阅可用才能忽略；否则 404 / 409 / 403 且不写入
+    source: ["§3", "§6"]
+    suiteId: S-dismiss-int
+    oracle: 真实数据库：不可忽略类型 409；非 open、已过期 404；本人对该事项无读取权（含同组织其他门店）404；非用户成员 403；以上均无新行、无审计、不改事项与来源；dueAt 临界值
+  - id: R3
+    statement: 忽略幂等：重复忽略不重复写、不重复审计
+    source: ["§3"]
+    suiteId: S-dismiss-unit
+    oracle: 连续两次 dismiss，表一行、审计一条
+  - id: R4
+    statement: restore 只删本人记录，无记录返回 restored:false 且无审计；对他人、他组织或不存在的 key 结果与无记录相同；来源之后取消了某类型的可忽略声明，该类型已有忽略随之失效，同一次出现期间重新声明则原记录重新生效
+    source: ["§2", "§3", "§5", "§6"]
+    suiteId: S-dismiss-int
+    oracle: 真实数据库：restored 值、表内容与审计条数；重复恢复不再写审计；他人的 key、来源状态、分配记录不受影响；撤销声明后事项回到活跃中列表且不在已忽略视图；重新声明后事项再次被排除；撤销后事项关闭或重开记录被清除；restore 仍能删除遗留记录；删除与审计同事务；审计字段符合白名单
+  - id: R5
+    statement: 本次出现隔离：首次创建、非开放到开放前清除；离开开放状态后清除；普通更新不清除；旧忽略不会挡住新一次出现
+    source: ["§2", "§3", "§5"]
+    suiteId: S-dismiss-int
+    oracle: 忽略后同步关闭再重开，事项在忽略成员的默认列表中重新出现且表中无该 key；首次创建前已存在的遗留记录被清除；忽略后来源普通更新时事项仍隐藏；in_progress 往返不清除；清除失败注入时同步事务整体回滚，重试后一致
+  - id: R6
+    statement: 忽略与关闭 / 重开在来源锁内串行，以取得锁后的当前周期为准
+    source: ["§2", "§5"]
+    suiteId: S-dismiss-int
+    oracle: 并发交错：忽略先于关闭则随关闭清除；关闭后（未重开）的忽略请求 404；关闭并重开后的忽略请求按新一次出现生效且可恢复；同步写入期间忽略请求被来源锁阻塞到事务结束
+  - id: R7
+    statement: 默认列表（open 视图）、项目汇总、工作台首页待办、概览待办列表、用户 MCP 清单统一排除本人已忽略项；非 open 状态不应用；dismissed=only 只含已忽略且 open，忽略 foldTaskTypes、无 groups
+    source: ["§3", "§4", "§6"]
+    suiteId: S-dismiss-int
+    oracle: 在同一适用范围内，被忽略的同一事项从默认列表、项目汇总、概览待办列表和用户 MCP 清单中同时消失，各处计数相应减 1；历史忽略记录不进入任何查询参数；dismissed=only&status=resolved 为空；dismissed=only&foldTaskTypes=… 无 groups
+  - id: R8
+    statement: 所有写入只经 tenant 客户端，其他组织或不属于该组织的成员无法写入或恢复
+    source: ["§6"]
+    suiteId: S-dismiss-int
+    oracle: 跨组织 dismiss 404 且无新行；跨组织或他人 key 的 restore 返回 restored:false；同组织其他成员的记录不被 restore 删除
+  - id: R9
+    statement: 来源声明：首版可忽略 billing.cash_reconciliation_required 与 billing.daily_cash_missing / daily_tips_missing / daily_waste_missing；其余（含折叠行类型）不可忽略；canDismiss 与声明一致，所有 DTO 生产者字段语义一致
+    source: ["§1", "§2", "§4"]
+    suiteId: S-source-unit
+    oracle: 每个 taskType 的声明结果与 DTO 字段；“今天没填”类现有行为不退化；有效期逻辑不套到其他类型
+  - id: R10
+    statement: 对账待办的关闭条件不因忽略改变，忽略后责任人记录原样保留，他人仍看到
+    source: ["§6"]
+    suiteId: S-dismiss-int
+    oracle: 忽略后期初更正 / 已核对仍可使事项关闭；分配记录不变；B 仍看到责任人
+  - id: R11
+    statement: 未分配责任人的待办行不显示“负责人”行；已分配（含提醒型本人）显示；可分配且有管理权限显示分配按钮；canDismiss 为真显示“忽略”
+    source: ["§3"]
+    suiteId: S-web-todos
+    oracle: 行渲染断言（未分配 / 已分配 / 提醒型本人 / 无管理权限已分配 / 可忽略且可分配共存）
+  - id: R12
+    statement: 折叠行外层为“批量处理”，月份行带“处理”按钮，任何位置不显示“忽略”
+    source: ["§3"]
+    suiteId: S-web-todos
+    oracle: 渲染断言（已有改动补测试）
+  - id: R13
+    statement: 视图下拉选项为“活跃中”（原“正式”）、“已忽略”、“后台处理中”；“已忽略”视图请求 dismissed=only&status=open&assignmentFilter=all，行有勾选框与单条“恢复”，顶部有“全选（当前页）”“恢复所选”，无项目汇总导航，翻页只清空勾选，切换视图才清空勾选并重置分页与分组缓存；忽略 / 恢复（含批量）成功后刷新相关缓存
+    source: ["§3"]
+    suiteId: S-web-todos
+    oracle: 视图下拉的选项文案（中、德）；视图切换后的请求参数与渲染；多选后“恢复所选”逐条调用 restore 的次数与参数，点击时固定选中集合、执行期间重复点击与翻页 / 切换视图 / 勾选不可用、全部失败 / 部分失败 / 全部成功三种提示，刷新后仅保留仍在当前已忽略列表中的失败项的勾选，没有勾选时按钮不可点，全选只含当前页；整批结束后缓存只统一刷新一次
+  - id: R14
+    statement: 已确认日结的营业日完成页入口文案为“查看当日做账详情”，链接为 /billing/documents/daily-cash/<businessDate>?unitId=<unitId>
+    source: ["§3"]
+    suiteId: S-web-cash
+    oracle: 渲染断言文案与链接地址：完成页两条渲染分支（有 / 无下一步跳过入口）、当天与历史日期、实际门店 ID 均使用同一文案与链接构造；无权限成员的拒绝沿用既有守卫的既有测试；目标日期无记录时沿用既有提示
+  - id: R15
+    statement: 端到端：J1–J4
+    source: ["§7"]
+    suiteId: S-journey
+    oracle: 浏览器走查截图与观察
+suites:
+  - id: S-dismiss-unit
+    kind: rule
+    scope: ticket
+    entry: 新增 apps/api/src/action-center/action-item-dismissal.service.spec.ts（幂等、状态与有效期分支）
+    environment: vitest 单元（无数据库）
+    covers: [apps/api/src/action-center]
+  - id: S-source-unit
+    kind: rule
+    scope: ticket
+    entry: 新增 apps/api/src/action-center/action-item-dismissal-declaration.spec.ts（各来源 isTaskTypeDismissible 声明与 DTO canDismiss）；不往已登记超限的 action-center.sources.spec.ts 里加用例
+    environment: vitest 单元（无数据库）
+    covers: [apps/api/src/action-center]
+  - id: S-dismiss-int
+    kind: safety
+    scope: package
+    entry: 新增 apps/api/src/action-center/action-item-dismissal.integration.spec.ts（沿用 action-center-sync.service.spec.ts、daily-missing-source.integration.spec.ts 的夹具）
+    environment: vitest 集成，local-test 本地 Postgres
+    covers: [apps/api/src/action-center]
+  - id: S-web-todos
+    kind: rule
+    scope: ticket
+    entry: apps/web/components/workspace/*.spec.tsx（行、折叠行、视图、缓存刷新）
+    environment: vitest，服务端渲染 / jsdom
+    covers: [apps/web/components/workspace]
+  - id: S-web-cash
+    kind: rule
+    scope: ticket
+    entry: 新增 apps/web/components/billing/daily-cash-center.done-entry.spec.tsx；不往已登记超限的 daily-cash-center.spec.tsx 里加用例
+    environment: vitest，服务端渲染 / jsdom
+    covers: [apps/web/components/billing]
+  - id: S-journey
+    kind: rule
+    scope: package
+    entry: pnpm qa:journey 浏览器走查 J1–J4
+    environment: local-test 全栈，浏览器
+unacceptedSections: ["§8"]
+safetyRationale: 触及租户隔离（成员 / 组织复合外键、跨组织拒绝）、可见性（忽略只作用于本人可读事项）、并发（来源锁内串行）与数据完整性（生命周期清除），由 S-dismiss-int 作为包级 safety 套件覆盖
+ruleChanges:
+  mode: none
+  changes: []

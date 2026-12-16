@@ -25,7 +25,6 @@ def init_text(result):
         f"  Docs: {', '.join(state['docs']) if state['docs'] else '(无)'}",
         "  环节开关: "
         f"discover={'on' if switches['discover'] else 'off'}, "
-        f"pe={'on' if switches['pe'] else 'off'}, "
         f"plan={'on' if switches['plan'] else 'off'}",
         "  落点: " + (
             f"已绑定 pkg_dir  {state['pkg_dir']}"
@@ -78,7 +77,7 @@ def round_text(result):
     upstream_tag = " [touched-upstream]" if result["touched_upstream"] else ""
     lines = [
         f"[round] {result['stage']} #{entry['round']} [{entry['verdict']}]{upstream_tag}: "
-        f"added={counts['added']} cut={counts['cut']} pe={counts['pe']} rejected={counts['rejected']} "
+        f"added={counts['added']} cut={counts['cut']} owner={counts.get('owner', 0)} rejected={counts['rejected']} "
         f"— {entry['summary']}"
     ]
     if result["touched_upstream"]:
@@ -89,7 +88,7 @@ def round_text(result):
     if result["convergence_warning"]:
         lines.append(
             f"\n[收敛警告] 同一阶段连续 {result['convergence_limit']} 轮都在新增分支，停止继续加分支。\n"
-            "  回看原型（若有），过 PE 判断能否从根部裁剪，而不是往下钻补条条框框。"
+            "  回看原型（若有），判断能否从根部裁剪，而不是往下钻补条条框框。"
         )
     if result["high_round_reminder"]:
         lines.append(
@@ -138,7 +137,7 @@ def status_text(result):
         lines.append(f"  Docs: {', '.join(state['docs'])}")
     lines.append(
         f"  环节开关: discover={'on' if switches['discover'] else 'off'} "
-        f"pe={'on' if switches['pe'] else 'off'} plan={'on' if switches['plan'] else 'off'}"
+        f"plan={'on' if switches['plan'] else 'off'}"
     )
 
     agents = state.get("agents", {})
@@ -152,8 +151,7 @@ def status_text(result):
         else "(未登记)"
     )
     lines.append(
-        f"  角色: pe={agents.get('pe') or '(未登记)'}  "
-        f"reviewer={agents.get('reviewer') or '(未登记)'}  "
+        f"  角色: reviewer={agents.get('reviewer') or '(未登记)'}  "
         f"plan-reviewer={plan_reviewer_text}"
     )
     if result["skills"]:
@@ -176,7 +174,7 @@ def status_text(result):
                 upstream_tag = " [touched-upstream]" if round_.get("touched_upstream") else ""
                 lines.append(
                     f"      #{round_['round']} [{verdict}]{upstream_tag} "
-                    f"added={counts['added']} cut={counts['cut']} pe={counts['pe']} "
+                    f"added={counts['added']} cut={counts['cut']} owner={counts.get('owner', 0)} "
                     f"rejected={counts['rejected']} — {round_['summary']}"
                 )
 

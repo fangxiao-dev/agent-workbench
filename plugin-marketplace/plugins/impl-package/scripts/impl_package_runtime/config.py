@@ -16,6 +16,5 @@ CONFIG = {
         "taskStatePattern": r"(?m)^-\s*状态[：:]\s*([A-Z_-]+)",
         "ticketStatePattern": r"(?m)^-\s*值[：:]\s*\[?([^]\n]+)",
         "dagArtifactPatterns": ["dag.md", "*.patch-dag.md"],
-        "ticketArtifactPatterns": ["tickets/*.md"],
     },
 }

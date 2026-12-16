@@ -44,3 +44,6 @@ skills-local/
 # browser snapshots and session-derived research data
 /.playwright-mcp/
 /docs/research/skill-usage-*
+
+# 本地 fixture（真实任务包快照，不提交）
+.fixtures/

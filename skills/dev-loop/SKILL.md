@@ -1,6 +1,6 @@
 ---
 name: dev-loop
-description: 开发任务的统一闭环：普通任务走“写方案 → 单人审 → 实施 → 同人复审 → 收尾”的轻量循环；实施包（Impl-Package）走由本 Skill 目录下 `scripts/dev_loop.py` 驱动的开发 Pipeline（包级主线、Ticket 概览、审阅轮次、agent 与模型路由）。开工时、任何“改完要审一下”的场景，或用户输入 /dev-loop、说“按 loop 来”时使用。
+description: 开发任务的统一闭环：普通任务走“写方案 → 单人审 → 实施 → 同人复审 → 收尾”的轻量循环；实施包（Impl-Package）走由本 Skill 目录下 `scripts/dev_loop.py` 驱动的开发 Pipeline（包级主线、Ticket 概览、审阅轮次、agent 池与在途提醒）。开工时、任何“改完要审一下”的场景，或用户输入 /dev-loop、说“按 loop 来”时使用。
 ---
 
 # Dev Loop
@@ -63,20 +63,14 @@ description: 开发任务的统一闭环：普通任务走“写方案 → 单�
 
 ```bash
 DEV_LOOP status  --package <pkg> [--json]
-DEV_LOOP config  show|set-route --package <pkg> ...
-DEV_LOOP agent   register|update|replace|list --package <pkg> ...
-DEV_LOOP batch   register|update|close|list --package <pkg> ...   # 可选，常规流程不需要
 DEV_LOOP diagram [--sync-md <file> [--check]]
 DEV_LOOP view    --package <pkg> | --json <status.json> [--out <file.html>]
 ```
 
-- `status`：包级主线（接入 / 恢复 → Ticket 推进 → 包级终审 → 最终验证 → Gate → 收尾）、Ticket 概览、审阅目录中的 ledger 与轮次、未派审 return、可续用 agent 与模型路由提示、下一步推荐命令。审阅批次直接从审阅目录的 ledger 读取：票号取 ledger 头 `Tickets`，被审版本取轮次记录，不需要手工 `batch register`。只读现有权威事实自动推导，不要求手动 `advance`。已有实施 return 但审阅轮次为 0 时标【重要】“未走 do-review”；终审未闭合时提示收口顺序“终审闭合 → 冻结 HEAD → Journey 走查 → 全量门禁”。
+- `status`：包级主线（接入 / 恢复 → Ticket 推进 → 包级终审 → 最终验证 → Gate → 收尾）、Ticket 概览、审阅目录中的 ledger 与隐式审阅批次、未派审 return、从 trail 推导的 agent 池与续用推荐、下一步推荐命令。审阅批次直接从审阅目录的 ledger 推导：票号取 ledger 头 `Tickets`，被审版本取轮次记录。只读现有权威事实自动推导，不要求手动 `advance`。trail 有派发但缺宿主回执时显示“待补登记”，需在 trail 补齐；派发超过 60 分钟仍无返回时标【重要】。已有实施 return 但审阅轮次为 0 时标【重要】“未走 do-review”；终审未闭合时提示收口顺序“终审闭合 → 冻结 HEAD → Journey 走查 → 全量门禁”。
 - `view`：看板读取包外审阅目录（`review_ledger.py create --package` 的推算目录，`IMPL_PACKAGE_REVIEW_HOME` 优先）与旧 Attempt 的包内 `execution/<attempt>/reviews/`；Ticket 归属取 ledger 头 `Tickets`，finding 归属仍看 `--ticket`。读不到审阅目录而 state 已有 review 证据时，告警区会写明当前审阅根与原因。把当前状态生成一个离线单文件 HTML 看板（Ticket 依赖图为主体，下方是终审 → Journey 走查 → Gate；点卡片看审阅组与 finding），默认写到系统 temp 并打印路径；只读，不实时刷新。
-- `config`：查看 / 设置本包按职责的模型路由建议（`implementer`、`reviewer`、`fixer` 等），只影响后续推荐，不改写已有 agent 记录；`set-inflight-timeout` 设置在途无返回的提醒阈值（默认 60 分钟）。
-- `agent`：agent 池由 trail 里的真实派发自动推导（宿主无关）；`agent register|update|replace` 只补充 trail 没有的信息：宿主 agent ID、自填模型 / 强度、主题、替代关系。trail 有派发但缺宿主 ID 的显示“待补登记”；未走 trail 的临时派发可手工登记兜底。派发超过阈值仍无返回时出现 `【重要】`，先核对代理是否在运行、消息是否送达，再续派或替换。
-- `batch`：可选。仅在确有 ledger 之外的额外信息（逐票备注、隔离快照说明、替代关系）时登记 / 更新 / 关闭批次；常规流程不登记，未纳入手工批次的 return 按 ledger 头 Tickets 自动归属。
 
-本包只额外保存 `.impl-package/development-pipeline.json`（routing、agents、可选 batches）；Ticket、Evidence、Gate 与审阅轮次仍读原处。写入成功后直接输出刷新后的状态。
+dev-loop 不写任何包文件；Ticket、Evidence、Gate 与审阅轮次仍读原处。
 
 ### 主链
 
@@ -157,14 +151,14 @@ flowchart TD
 
 - 新包从已批准的 Plan 和初始化后的 package 状态接入。
 - 进行中的包直接按只读视图恢复：Attempt、Ticket、trail、审阅与证据能可靠关联的沿用，无法证明的部分标 `unconfirmed`，允许主控核对后补录。
-- 没有 `.impl-package/development-pipeline.json` 是正常情况，不阻断接入。
+- 只读现有事实，不写任何包文件；缺失的推导信息标 `unconfirmed`，不阻断接入。
 - 读取失败、`.rounds.json` 缺失或损坏时只降级对应对象，不崩溃、不阻断无关 Ticket。
 
 ### 职责边界
 
 - **`dev-with-track`**：业务裁决、Ticket readiness、语义取舍、State / Evidence / Gate 的合同与写入。
 - **`do-review`**：审阅方法、审阅轨选择、轮次与 finding 收敛规则；pipeline 只读 `.rounds.json`，不改写轮次状态。它在实施包外仍可独立用于 PR 或代码审阅。
-- **package engine（`impl_package_state.py` / `situation.py`）**：Ticket、依赖、Evidence、Gate 的权威状态与校验；pipeline 不复制、不重算验收条件。
+- **package engine（`impl_package_state.py status` / `dev-loop status`）**：Ticket、依赖、Evidence、Gate 的权威状态与校验，以及合并后的下一步引擎；pipeline 不复制、不重算验收条件。
 - **`dev-loop`**：流程状态聚合、缺失标注与下一步命令指引；是否推进、派谁、如何分诊仍由主控决定。
 
 ### 执行循环
@@ -175,7 +169,7 @@ flowchart TD
 
 1. `status` 给出可行动作、对象、应调用的 skill 和理由。标有 `【重要】` 的是当前事实下容易走错的一步，先处理它。
 2. 正式审阅（Ticket 要求或主控判定 material risk）走 `/impl-package:do-review`：先固定 ReviewRun、开轮登记轨道，再派 reviewer；普通代码增量的 delta review 走 Dispatcher。直接派出的 reviewer 回复没有正式轮次关联时，不算正式审阅完成。
-3. 返回后登记 return；正式审阅由 do-review 在审阅目录写 ledger（头里登记 Tickets），dev-loop 直接据此关联，不需要手工 `batch register`。return 归入 ledger 需票号在 `Tickets` 内且 return head 是该 ledger 最新代码轮 reviewed-head 的祖先或相等，否则仍算待审。只有确有额外信息时才补批次备注。
+3. 返回后登记 return；正式审阅由 do-review 在审阅目录写 ledger（头里登记 Tickets），dev-loop 直接据此关联。return 归入 ledger 需票号在 `Tickets` 内且 return head 是该 ledger 最新代码轮 reviewed-head 的祖先或相等，否则仍算待审。
 4. 本轮轨道收齐并关轮后再统一分诊：按报告 `## Findings` 索引逐条 `triage add --candidate N --severity …`，候选不成立时一条 `triage done --reason` 结束；修复交回原执行者，复验交原审阅组。组收敛且所有已关闭非 PASS 代码轮都有分诊记录后，`review_rounds.py export --ledger L --apply` 整批写入 review 证据。`UNCERTAIN` / `INCOMPLETE` 或缺有效 verdict 时标未收敛，不以“无 finding”冒充 PASS。
 5. `isolated` 快照或 `reviewed_head` 与当前 HEAD 不一致时，先核对影响范围、确认等价后处理：等价用 `evidence carry-forward` 承接旧证据，否则按核对结果重新登记。
 6. 记录缺失或事实不可推导时标 `unconfirmed`，只限制受影响的收口，可补登记。

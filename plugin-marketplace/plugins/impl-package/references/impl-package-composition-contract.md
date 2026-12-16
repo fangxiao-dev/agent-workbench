@@ -1,114 +1,97 @@
 # Impl-Package Composition Contract
 
+本文件定义 3.7 任务包各合同文件的职责、交接与验收语义。运行状态 schema、命令、evidence 记录与校验细节见 [current-state](impl-package-current-state.md)；文件字段以 `references/schemas/3.7/*.schema.json` 与 `scripts/impl_package_runtime/package_model.py` 为准。
+
 ## 1. 权威边界
 
-- Decision 与 Spec contract ensemble 定义要交付的行为、跨模块数据/API 合同与验收语义。每个新建或被修订的 Spec ensemble 同时包含 `spec.md` 与从属 `contract-design.md`；未触及的既有 Spec 在下次修订该 Spec 时补齐。
-- Plan 定义一个 attempt 的执行策略、验证、Composition 和显式 Predecessors 声明。
-- Ticket 定义纵向验收切片，是 package 唯一持久实施与验收单元。
-- `.impl-package/state.json` 只保存当前执行状态与恢复入口。
-- `progress.md` 是 current Attempt 的统一恢复投影；Execution Record 保存公共执行判断，active checkpoint 是跨 session 的正常恢复入口。
-- `gate.md` 保存当前 gate 判决；历史由 Git 保存。
+| 文件 | 格式 | 写入者 | 唯一职责 |
+| --- | --- | --- | --- |
+| `decision.md` | Markdown | LLM（主线程） | Owner 可读的方向、完整 Focused PRD 或精简 Decision、Decision 门记录 |
+| `spec.md` | Markdown | LLM（主线程） | 行为合同正文 §1–§6、§8；§7 保留标题并写一行指向 `acceptance.yaml` 的引用 |
+| `package.yaml` | YAML | LLM（主线程） | 任务触发事实：`assessment.surfaces`、`assessment.riskSignals`、`assessment.decision`、`assessment.contractDesign`、`specGate` |
+| `acceptance.yaml` | YAML | LLM（主线程） | Journeys、Journey 变体、规则、套件、无需验收章节、safety 理由、长期规则变更 |
+| `contract-design.yaml` | YAML | LLM（主线程） | 仅 `contractDesign.disposition = detailed` 时存在；精确 API/DTO、persistence model、seam、public read model |
+| `plan.yaml` / `<attempt>.patch-plan.yaml` | YAML | LLM（主线程） | 一个 Attempt 的执行策略、Predecessors、harness、release order、执行边界、Planned Verification、额外 Gate 判据、bundle review |
+| `tickets/<slug>.yaml` | YAML | LLM（主线程）；`publicationStatus` 只由 CLI 翻转 | Ticket scope、AC、batch estimate、contract references、Coverage、typed dependencies、arrival paths、Required review |
+| `execution-findings.yaml` | YAML | LLM（主线程） | 已确认的跨 Ticket/Attempt 执行发现；不含 Gate 或 progress 投影 |
+| `.impl-package/state.json` | JSON | 仅 CLI | 唯一运行状态 |
+| `execution/<attempt>/execution-record.jsonl` | JSONL | 仅 CLI（append） | 追加式 agent judgment / 历史记录 |
 
-D/S/P 仅是可选的人类可读别名，不是新 artifact 的必填字段，也不绑定文件内容。不要为了小改动升级别名；需要固定比较点时只使用 Git commit ID。
-
-`contract-design.md` 从属 `spec.md` 并共用 Status、审批和 Spec Gate；它没有独立 alias、revision、状态或生命周期。默认 `Disposition: detailed`；只有精确语义已由 `spec.md` 完整承担时才使用 `Disposition: not-required`，并写明理由。Plan 可以引用其中稳定章节，但不得复制或补设计另一套 DTO/schema。
-
-Ticket 与 Task 引用 Decision/Spec/contract-design/Plan 中的合同或验收语义时，必须使用仓库相对路径并定位到具体一级或二级大章节（Markdown heading/anchor 或 `§章节名`）；引用 `contract-design.md` 时，因其体量大，必须在章节定位之外再命名具体 entry point（Operation/Aggregate/DTO/Seam/Projection 名称，或函数/类名），格式为 `path#section-anchor · <entry point 名>`；不得只裸指整份文档或整节，也不使用易漂移的行号。恢复、派发和验收默认按 section + entry point 定点检索，而不是把整节或整份合同文档作为无差别上下文。
+- Decision 与 Spec contract ensemble 定义要交付的行为、跨模块数据/API 合同与验收语义。`package.yaml`、`acceptance.yaml` 与（`detailed` 时的）`contract-design.yaml` 从属 `spec.md`，共用审批与 Spec Gate，没有独立 alias、revision、状态或生命周期。
+- Plan 定义一个 attempt 的执行策略、验证、Composition 与显式 Predecessors 声明；Ticket 定义纵向验收切片，是 package 唯一持久实施与验收单元。
+- `progress.md`、`gate.md`、`execution-record.md`、`tickets/*.md`、`plan.md`、`contract-design.md` 已退役，不再是 3.7 包内提交文件；需要阅读时用 `package render` 输出到 stdout（见 current-state）。
+- D/S/P 仅是可选的人类可读别名，不是必填字段；固定比较点只使用 Git commit ID。
+- 所有合同 YAML 顶层 `schemaVersion: "3.7"`；`state.json` 顶层 `formatVersion: "3.7"`。单文件类型与枚举由 schema 校验，跨文件引用、章节覆盖与组合矛盾由 `package_model` 校验；合同文件由 owning skill 的 LLM 直接编辑后运行 `package check-spec` / `package validate`，不提供逐字段 CLI 写入器。
+- Contract references 写在 Ticket 的 `contractReferences[]`：`file` 只允许 `decision.md | spec.md | contract-design.yaml`（schema 枚举），`section` 为能唯一解析到 `spec.md` H2/H3 的章节引用（`decision.md` 同理定位到章节），`contract-design.yaml` 必须用 `entryPoint` 命中该文件某个对象 ID；不得只裸指整份文档或使用行号。恢复、派发和验收按章节与 entry point 定点检索。
 
 ## 2. Composition
 
-每个 Attempt 由 Ticket 组成，依赖写在 Ticket 上。
+每个 Attempt 由 Ticket 组成，依赖写在 Ticket 的 `blockingDependencies[]`（`kind` 为 `implementation`、`acceptance` 或 `release`、`ticketId`、可选 `note`）；依赖图拒绝未知 Ticket ID 与 cycle。Ticket ID 是交叉引用主键，全包唯一；`attemptId` 不属于当前 Attempt 的 Ticket 文件由 loader 忽略。
 
 ## 3. 固定位置
 
-- initial plan：`plan.md`
-- patch plan：`<attempt-id>.patch-plan.md`
-- Tickets：`tickets/` 的直接 Markdown 子文件
-- current state：`.impl-package/state.json`
-- current progress：`progress.md`
-- Attempt Execution Record：`execution/<attempt-id>/execution-record.md`
-- current gate：`gate.md`
+- initial plan：`plan.yaml`；patch plan：`<attempt-id>.patch-plan.yaml`
+- Tickets：`tickets/<slug>.yaml`
+- current state：`.impl-package/state.json`；Attempt 快照：`.impl-package/attempts/<attempt>.json`
+- Execution Record：`execution/<attempt>/execution-record.jsonl`
+- 执行发现：`execution-findings.yaml`
+- Trail 与其余 runtime 记录：`.impl-package/` 下既有位置
 
-外部引用一律保存为仓库相对路径。现役流程只访问这些固定位置和显式路径。
+外部引用一律保存为仓库相对路径。现役流程只访问这些固定位置与显式路径。
 
 ## 4. 生命周期
 
-1. Decision 和 Spec 阶段分别起草并取得适用的批准；`req-align` 负责合同影响判断、包生命周期与规划交接。
-2. impl-planning 创建 plan 并选择 Composition。
-3. Plan 冻结后只创建 Draft Ticket；联合检查 coverage、typed dependency、证据可行性与集成顺序后取得一次 bundle approval。
-4. `init` 发布当前 Attempt 的 Ticket，初始化 state 和完整 Progress 层，进入执行。
-5. 执行与恢复都从 `dev-loop status` 开始：它读取 `progress.md`、active checkpoint、Ticket canonical dependency 与审阅事实，列出可行动作；主控选择后到对应工具执行，dev-with-track 负责业务判断，通过 CAS 更新状态并写 checkpoint/judgment。
+1. `decision` 写定方向与业务承诺（`decision.md` 与 `package.yaml.assessment.decision`），通过 Decision Gate。
+2. `spec` 写 `spec.md`、`package.yaml`、`acceptance.yaml`、（`detailed` 时）`contract-design.yaml`，运行 `package check-spec`，在 `package.yaml.specGate` 记录 Spec Gate。
+3. `impl-planning` 创建 `plan.yaml` 与 Draft Ticket YAML；联合检查 coverage、typed dependency、证据可行性与集成顺序，调用 `/impl-package:plan-review`，将 verdict 与 owner approval 写入 `plan.yaml.bundleReview`。
+4. `package init` 发布当前 Attempt 的 Ticket（`publicationStatus: approved`）、初始化 state 与 `acceptance.contractBaseline`，进入执行。
+5. 执行与恢复都从 `dev-loop status` 开始：它读取 package model、state、trail 与审阅事实，列出可行动作；主控选择后到对应工具执行，dev-with-track 负责业务判断，通过 CAS 更新状态并写 checkpoint/judgment。
 6. dev-with-track 的 Verify and Gate 审计 completion claim。
-7. gate 写入当前判决；`pass` 才支持默认的 merge-ready 结论。
+7. Gate 记录写入 state `attemptHistory[].gate`；`pass` 才支持默认的 merge-ready 结论。terminal verdict 冻结整个 Attempt，后续实现进入 patch Attempt，不改写旧记录。
 8. durable delta 按需回刷稳定文档。
 
-owner approval 绑定当时明确展示的 bundle；跨 session 恢复时用批准所在的 Git commit 加当前 diff 判断是否仍适用，不创建额外 receipt。
-
-Plan、Ticket 或 DAG 的语义变化只使受影响范围的 approval/validation 失效；修正后只重审受影响部分。terminal Gate 冻结整个 Attempt，后续实现进入 patch Attempt，不改写旧记录。
+owner approval 绑定当时明确展示的 bundle；跨 session 恢复时用批准所在的 Git commit 加当前 diff 判断是否仍适用，不创建额外 receipt。Plan、Ticket 的语义变化只使受影响范围的 approval/validation 失效；修正后只重审受影响部分。
 
 ## 5. Readiness
 
-- 新 package 的 readiness 只由 Ticket typed dependency 与 Ticket state 判断。
-- Ticket acceptance 由 Ticket AC、typed dependency 和 Ticket state 判断。
+- 新 package 的 readiness 只由 Ticket `blockingDependencies[]` 与 state 中的 Ticket state 判断。
+- Ticket acceptance 由 Ticket AC、typed dependency、Ticket state 与 evidence 判断（满足条件见 current-state）。
 - `BLOCKED` 必须有直接原因和 evidence；checkpoint 只提供恢复上下文，不释放依赖。
 - terminal gate 后若继续实现，创建新 patch attempt；不要改写旧 commit 来伪装原判决仍适用。
-- Ticket dependency 必须拒绝未知 dependency 和 cycle，只允许 `implementation | acceptance | release`。
+- Ticket dependency 必须拒绝未知 dependency 与 cycle，只允许 `implementation | acceptance | release`。
 
 ## 6. Ticket 运行边界
 
 - Ticket barrier：未释放 `implementation` 边的 Ticket 不进入 `readyTickets`；`acceptance` 边允许实施但阻止最终 `SATISFIED`；`release` 边只在发布/Gate 前复核。
 - early evidence 只能索引真实产物，不能把 Ticket 推进到中间 acceptance 状态。
 - 第一条可执行路径必须保持 tenant、RBAC、privacy、幂等和数据完整性不变量；早期路径可以窄，但不能薄。
-- 跨 session 续接沿用既有默认：交接前写 active checkpoint，长期判断写 ER judgment；compact 只作异常兜底，不是正常恢复权威。
-- package task session 主线程是 `state.json` 唯一 writer；worker 只返回结构化 evidence。未来 broker 的协调 ledger 不属于本阶段。
+- 跨 session 续接沿用既有默认：交接前写 active checkpoint，长期判断写 execution-record judgment；compact 只作异常兜底。
+- package session 主线程是 `state.json` 唯一 writer；worker 只返回结构化 evidence。
+- `RETIRED/superseded` 的 successor 默认是同 Attempt 的 Ticket ID，也可写 `<attempt>/<ticket>` 指向另一个 Attempt 的 Ticket（视为已释放）。`RETIRED` 是原 `WAIVED`/`SUPERSEDED` 的统一 terminal 状态，必须带 `disposition: waived | superseded`。
 
-`RETIRED/superseded` 的 successor 默认是同 Attempt 的 Ticket ID，也可写 `<attempt>/<ticket>` 指向另一个 Attempt 的 Ticket（视为已释放）。`RETIRED` 是新合同中原 `WAIVED`/`SUPERSEDED` 的统一 terminal 状态，必须带 `disposition: waived | superseded`。3.6 runtime 只接受 Ticket/evidence/checkpoint 状态。
+## 7. Journey 验收合同
 
-## 7. 3.6 Journey 验收合同
+**验收对象由 `acceptance.yaml` 定义，归属由 Ticket YAML 声明。** `spec.md` 的 §7 只保留标题与一行指向 `acceptance.yaml` 的引用，不点名 Ticket；字段形状见 `references/schemas/3.7/acceptance.schema.json` 与 `skills/spec/references/acceptance-contract.md`。
 
-plan 必须写 `Acceptance: journey`（缺失即拒绝），生成 `formatVersion: "3.6"`；`Release order: required | none` 可选，缺省为 `none`。字段、record 与命令见 [current-state](impl-package-current-state.md)。
+| 对象 | 关键约束 |
+| --- | --- |
+| `journeys[]` | `id` 形如 `J<n>`；`title` 写终态；`preparation` 写由 harness 预置的前置条件或 `null`；`steps[]` 写 `id`（`<J>-S<m>` 连续递增）、`role`、`entryType: page \| file \| record`、`control`、`operationEntry`、`observationSurface`、`expected`、`handoff` 与可选 `covers[]`。第 1 步不能是 `record`，不能全是 `record`；`page` 的 `control` 必填，其余为 `null`；第 1 步 `handoff` 为 `null` |
+| `journeys[].evidence` | `mode: browser \| playwright`；`playwright` 时必填 `playwrightReason`（点名 step 与测量量）和 `playwrightSteps[]`（本 Journey 的 step ID） |
+| `journeyVariants[]` | 每个 `stepId` 引用已存在 step 且不重复；每项写 `dataToRead` + `variants[]`（`actor`、`precondition`、`expected: complete \| partial \| reject`、`observable`、`mustVerify`），或写 `notApplicableReason` |
+| `rules[]` | `id` 形如 `R<n>`；`source[]` 是 `spec.md` 章节引用（`§N`、`§N.M` 或标题原文）；`suiteId` 必须是 `suites[].id`；写 `statement` 与 `oracle` |
+| `suites[]` | `id`、`kind: rule \| safety`、`scope: ticket \| package`、`entry`、`environment`（evidence 按字符串精确匹配）、可选 `covers[]`（显式影响路径） |
+| `unacceptedSections[]` | 无需验收的 `spec.md` 章节引用，可为空数组 |
+| `safetyRationale` | 无 `kind: safety, scope: package` 套件时必填非空 |
+| `ruleChanges` | `mode: skip \| none \| changes`；`changes[]` 为 `{id, action: add \| modify \| remove, collection}` |
 
-**验收对象由 Spec 定义，归属由 Ticket 声明。** `spec.md §7` 用三张固定列表承载合同，Spec 只写 Journey、step 与套件，不点名 Ticket：
+- **章节覆盖**：除 §7 外，`spec.md` 每个 H2/H3 标题都要被某条规则的 `source[]` 引用（引用父章节覆盖子章节；只含子节的父标题在其全部子节已分类时自动视为已分类），或列入 `unacceptedSections[]`；§7 标题保留供 `source: ["§7"]` 等引用但不参与覆盖。`package check-spec` / `package validate` 列出遗漏标题。
+- **包级 safety 套件**：`package.yaml` 的 `assessment.riskSignals` 命中 `permission-tenant-privacy` 或 `idempotency-data-integrity` 时必须至少有一个 `kind: safety, scope: package` 套件；未命中且无包级 safety 套件时 `safetyRationale` 必须写明理由。套件清单是随 Spec Gate 审批的合同，Plan 与 Gate 不临时补造。
+- **Ticket 归属**：Ticket 的 `coverage.journeySteps[]`、`coverage.suites[]`、`coverage.rules[]` 分别引用 `acceptance.yaml` 的 step ID、suite ID、rule ID；`journeySteps` 与 `suites` 不得同时为空；每个 step 与每个 `scope = ticket` 的套件至少被一张 Ticket 认领；`coverage.requiredReview` 写 `required` 与 `reason`。
+- **Ticket `SATISFIED`**：`--revision` 已合入（当前 HEAD 的 ancestor）、Coverage 里负责的套件都有有效 evidence、Required review 有有效结果，且 implementation/acceptance 入边已释放。Journey step 不是 Ticket 的满足条件，它归 Gate，下游因此不必等上游走通整条旅程。
+- **Journey 走通**：用 `journey-step` evidence 登记，每条带 `surface`（`page | file | log | api`）。面向客户的端到端验收是页面级（或用户实际收到的文件）；API 跑 Journey 是早期预演，在 UI 出现前让进度可见。`reach` 从第 1 步起按 `acceptance.yaml` 的 `entryType` 与声明的 surface 一致计算，Gate 只认它；`rehearsalReach` 不限 surface。取证方式取自 `journeys[].evidence`；页面步默认截图加 `manualBy`，Playwright 步录 trace 且动作须含对该步 `control` 的 click/press/fill。记录字段、有效性与沿用规则见 current-state。
+- **Harness 与 run 隔离**：`plan.yaml` 的 `harness.setup/precheck/cleanup/isolation/firstVisibleStep` 声明验证 harness，`isolation` 恒为 `per-run`；`firstVisibleStep.step` 必须引用 `entryType = page | file` 的 step，`firstVisibleStep.ticketId` 必须引用当前 Attempt 的 Ticket。缺失或无效时 `package init/validate` 拒绝。每个 run 先登记 `run-setup` evidence（setup 与 precheck 输出），该 run 的 `journey-step` 才被接受；第 1 步的 `outputRef` 不得出现在其他 run。方法见 `validation-harness`。
+- **Gate 分两层核对**：产品层（Journey，取自 `acceptance.yaml`）与规则/安全层（Required Suites）；其余是 Ticket 与合入、最终 HEAD 的 terminal-final review、Amendment、发布顺序和既有终态条件。任一必需事实 unknown 即不放行。
 
-| 表 | 列 | 要点 |
-| --- | --- | --- |
-| `### Journeys` 下每条 `#### J<n> <终态>` | `Step \| 角色 \| 入口类型 \| 控件 \| 操作入口 \| 观察表面 \| 预期 \| 承接` | step id 为 `J<n>-S<m>`，顺序固定；角色是执行该步的人（页面步用该角色自己的账号）；入口类型为 `页面 \| 文件 \| 记录`，页面步的控件写触发该步的可见控件名，文件与记录步写 `—`；`记录` 核对页面无法呈现的运行记录，不替代页面/文件步，不能是第 1 步；Journey 标题下可有 `准备：` 行写账号、权限、种子账套等由 harness 预置的前置条件，它不是 step；Journey 只含用户亲手做或亲自收到的步骤，用户看不到的行为（并发、幂等、回滚、租户隔离）归 Rule Matrix 与套件；承接是上一步交给本步的业务对象（如 `账单 ID`），无则 `—`，第 1 步恒为 `—` |
-| `### Rule Matrix` | `Rule \| Source \| Suite \| Oracle` | 每条规则有 oracle，并指向一个已登记套件；Source 是 spec.md 内的章节引用（`§N`、`§N.M` 或标题原文，逗号分隔） |
-| `### Required Suites` | `Suite \| Kind \| Scope \| Entry \| Environment` | Kind 为 `rule \| safety`，Scope 为 `ticket \| package`；Environment 写明确字符串，记录按字符串精确匹配 |
+**Amendment** 登记批准后改变用户可见结果的合同修订，Owner 确认绑定具体修订版本；待确认或漏登的 Amendment 只阻止 `gate pass`，已授权且不依赖该语义的工作继续。`affected[]` 白名单、blob 匹配、supersede/withdraw/post-gate 的登记流程与命令见 current-state；终版 Gate pass 后的纯文字更正不得改变 Journey 步骤、Required Suites 或 Rule→Suite 绑定，否则开新 Attempt。
 
-§7 可另有与 `### Journeys` 同级的 `### Journey 变体` 小节（语义见 Spec 阶段的[验收合同](../skills/spec/references/acceptance-contract.md)），runtime 不解析；放进 `### Journeys` 内会被当作 Journey 解析并报错。
-
-表后固定一行 `- 无需验收的章节：<章节引用 | none>`。除 §7 外，spec.md 每个二、三级标题都要被某条 Source 引用（引用父章节覆盖子章节；只含子节的父标题在其全部子节都已分类时自动视为已分类）或列在该行，否则 `package validate`/`package init`/`package check-spec` 失败并列出章节。
-
-包级 safety 套件按风险声明：触及 tenant、RBAC/privacy、幂等或数据完整性时必须有，未触及时在 Spec 写明理由。套件清单是随 Spec Gate 审批的合同，Plan 与 Gate 不临时补造。
-
-Ticket 的 `## Coverage` 是归属的唯一来源：
-
-```text
-- Journey steps: J1-S1, J1-S2 | none
-- Suites: <suite id>[, ...] | none
-- Required review: none | <review 范围与原因>
-```
-
-steps 与 suites 不同时为 `none`，harness、migration、加固类 Ticket 因负责套件而合法；每个 step 与每个 ticket 级套件至少被一张 Ticket 认领。依赖仍写在 `## Blocking Dependencies`，三类 typed edge 不变。
-
-**Ticket `SATISFIED`** 的依据是：`--revision` 已合入（当前 HEAD 的 ancestor）、Coverage 里负责的套件都有有效 evidence、Required review 有有效结果，且 implementation/acceptance 入边已释放。Journey step 不是 Ticket 的满足条件，它归 Gate，下游因此不必等上游走通整条旅程。
-
-**取证方式**是 Spec 合同的一部分：每条 Journey 在 `准备：` 下有 `取证：浏览器走查` 或 `取证：Playwright（理由：…）` 一行，建 Journey 时定，`package check-spec` 不解析它，由 Spec Gate 与 plan-review 核对。
-
-**Journey 走通** 用 `journey-step` evidence 登记，每条带 `surface`（`page | file | log | api`）。面向客户的端到端验收是页面级（或用户实际收到的文件）；API 跑 Journey 是早期预演，在 UI 出现前让进度可见。
-
-- `page`：默认是 package 内每步截图加 `manualBy`（走查人：Owner 或执行 agent 的标识，字段名沿用），走查方法见 `run-acceptance`。Playwright trace `.zip` 只用于 Spec 的 `取证：` 行声明了 Playwright 的步骤，其记录的动作须含对该步声明控件的 click/press/fill（runtime 解析 trace，不符即拒绝）。
-- `file`：用户实际收到的文件（不接受 .md/.txt/.log），runtime 记录其 sha256。
-- `log`：对应 `记录` 步，artifact 为 package 内文件。
-- `api`：恒被接受，只计入预演。
-
-两个进度数：`reach` 是从第 1 步起、surface 与声明的入口类型一致的连续有效步数，Gate 只认它；`rehearsalReach` 不限 surface。只按同一 run 计，不跨 run 合并。Gate 要求每条 Journey 在最终版本上 reach 覆盖全部 step。承接为 `—` 的步骤可追加到已有 run 补走；运行时改动后未受影响步骤（连同其 run 的 `run-setup`）用 `evidence carry-forward` 沿用，受影响的承接链须在一个从第 1 步起的 run 内走通；改动波及前置数据或全局行为（夹具、迁移、权限模型、时钟），或合同明确要求整条连续验证时，必须整条在最终 HEAD 上从第 1 步重走（由 agent 判断，引擎不替判）。证据版本漂移按实际判断：包外只有非运行时路径改动时自动沿用；有运行时改动时由 agent 看 diff 决定重走，或用 `evidence carry-forward` 登记沿用并写明理由与判断人（Owner Summary 单列）。runtime 还核对 `entry` 与 Spec 一致、顺序与有效期；“上一步输出是下一步输入”由执行者在 artifact 中记录，由 review 与 Owner 抽查。
-
-**Harness 与 run 隔离**：3.6 plan 用固定行 `Harness setup/precheck/cleanup`、`Harness isolation: per-run` 与 `First visible step: <StepId> @ <TicketId>` 声明验证 harness（命令来自项目 QA 入口，性质见 `validation-harness`），缺失或无效时 `package init/validate` 拒绝。每个 run 先登记 `run-setup` evidence（setup 与 precheck 输出），该 run 的 `journey-step` 才被接受；第 1 步的 `outputRef` 不得出现在其他 run，即每个 run 使用自己创建的对象。声明的 Ticket 已 `SATISFIED` 而声明的 step 仍无匹配的 page/file record 时，触发 `attempt.walking_skeleton_overdue`，进入 situation 与 Owner Summary。
-
-**Gate 分两层核对**：产品层（Journey）与规则/安全层（Required Suites）；其余是 Ticket 与合入、最终 HEAD 的 terminal-final review、Amendment、发布顺序和既有终态条件。任一必需事实 unknown 即不放行。
-
-**Amendment** 登记批准后改变用户可见结果的合同修订，Owner 确认绑定具体修订版本，内容再变化用新 ID；合同再次变化时，先登记覆盖旧条目合同文件的新条目，再用 `package amendment supersede --id <旧> --by <新>` 取代仍 PENDING 的旧条目，被取代者不再阻止 Gate；（新条目须覆盖旧条目的合同文件），修订已不适用时用 `package amendment withdraw --id <id> --reason <原因>`（状态 WITHDRAWN，保留在 state 与 trail 中，不阻止 Gate）。同一文件多条修订只需最后一条与当前文件匹配，其余用 supersede 收口。待确认或漏登的 Amendment 只阻止 `gate pass`，已授权且不依赖该语义的工作继续。终版 Gate pass 冻结 Attempt 后，Owner 同意的纯文字更正用 `package amendment add --post-gate` 登记（仅 Gate pass；Journey 步骤的非预期列、Required Suites、Rule→Suite 绑定必须与 Gate 时的 spec 一致，否则开新 Attempt），再 `confirm`；Gate 结论与证据不变，trail 记 `postGate`，未确认前 `package validate` 报 `post-gate-amendment-pending`。
-
-**发布顺序** `Release order: required` 时是一条 `release` evidence，artifact 为 package 内的发布顺序表（合入、fixture/backfill、开关/发布、清理），不逐条记录 worker dispatch。
+**发布顺序** `plan.yaml` 的 `releaseOrder: required` 时是一条 `release` evidence，artifact 为 package 内的发布顺序表（合入、fixture/backfill、开关/发布、清理），不逐条记录 worker dispatch。

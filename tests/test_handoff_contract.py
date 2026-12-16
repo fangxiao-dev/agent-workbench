@@ -58,11 +58,3 @@ def test_retired_protocol_is_not_an_active_dependency():
             text = path.read_text(encoding="utf-8")
             assert "$handoff-to-new-session" not in text, path
             assert "references/task-execution.md" not in text, path
-
-
-def test_session_delivery_signals_are_retired_from_the_situation_table():
-    text = (ROOT / "plugin-marketplace/plugins/impl-package/skills/dev-with-track/situations.yaml").read_text(encoding="utf-8")
-    assert "attempt.record.handoff-recovery-needed" not in text
-    assert "attempt.record.handoff-target-corrected" not in text
-    assert "attempt.record.anchor-mismatch" in text
-    assert "dev-with-track Restore" in text

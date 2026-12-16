@@ -14,7 +14,7 @@ findings:
 report: <review report artifact path>
 ```
 
-Use `findings: none` when no candidate exists. Each finding line must contain the slug, file and line, severity, and one sentence; leaf output is candidate evidence, not a ledger decision. Track C adds a `rule-coverage:` line after `coverage:` (3.6 packages report traced behaviors and gaps, others `n/a`); a missing line from a 3.6 Track C leaf makes that track incomplete.
+Use `findings: none` when no candidate exists. Each finding line must contain the slug, file and line, severity, and one sentence; leaf output is candidate evidence, not a ledger decision. Track C adds a `rule-coverage:` line after `coverage:` (3.7 packages report traced rules from `acceptance.yaml` and gaps, other targets `n/a`); a missing line from a 3.7 package Track C leaf makes that track incomplete.
 
 Impl-Package 的 leaf report 存在 parent 指定的包外审阅目录（ledger 同目录）独占路径，完整正文前写明以下四行；`record --report` 在这里当场读取并校验 verdict/track/head，Gate 对 `review-home:` 只做语法校验：
 
@@ -43,7 +43,7 @@ Use `## Findings` with `findings: none` when no candidate exists. A `finding-clo
 
 ## Terminal coverage record
 
-terminal-final 的 canonical ledger 更新且所需结果已返回后，parent 用 `trail append` 落盘下列 `review.terminal_summary` fact。它复用已有 trail，不创建第二份 ledger。新审阅的 artifact 和 reuseEvidence 写成 `review-home:<相对审阅根的路径>`（旧包内相对路径继续有效）；Gate 对 `review-home:` 只做语法校验（相对、无 `..`），不要求文件存在。report 前四行必须含上面的真实 verdict/head/run/track，各 track 使用独占 artifact。A/C required；Safety 适用时追加 Track D；Track B 为可选 architecture checkpoint；旧 trail 的 Track B 结果仍可读。A 在最终 HEAD 重审，C/Safety 可在同一 ReviewRun 内复用旧 PASS，parent 在 reuseEvidence 中记录旧/新 SHA、该轨输入的 delta 与不受影响的依据。所有 results（含复用）报告前四行的 `review-run` 都必须等于 summary 的 `reviewRunId`，所以复用的 C/Safety PASS 必须来自同一个 ReviewRun：修复后不要为最终 HEAD 新建 ledger/ReviewRun，把最终轮作为原 ReviewRun 的下一轮记录。`trail append` 报 `progress projection mismatch` 时先跑 `package refresh-progress` 再重试。
+terminal-final 的 canonical ledger 更新且所需结果已返回后，parent 用 `trail append` 落盘下列 `review.terminal_summary` fact。它复用已有 trail，不创建第二份 ledger。新审阅的 artifact 和 reuseEvidence 写成 `review-home:<相对审阅根的路径>`（旧包内相对路径继续有效）；Gate 对 `review-home:` 只做语法校验（相对、无 `..`），不要求文件存在。report 前四行必须含上面的真实 verdict/head/run/track，各 track 使用独占 artifact。A/C required；Safety 适用时追加 Track D；Track B 按 Track B admission 适用时追加；ledger 与 `terminal_summary` 都要记录 Safety 和 Track B 是否适用及依据，适用的 Track B 未列入时 coverage 为 `INCOMPLETE`；旧 trail 的 Track B 结果仍可读。A 在最终 HEAD 重审，B/C/Safety 可在同一 ReviewRun 内复用旧 PASS，parent 在 reuseEvidence 中记录旧/新 SHA、该轨输入的 delta 与不受影响的依据。所有 results（含复用）报告前四行的 `review-run` 都必须等于 summary 的 `reviewRunId`，所以复用的 B/C/Safety PASS 必须来自同一个 ReviewRun：修复后不要为最终 HEAD 新建 ledger/ReviewRun，把最终轮作为原 ReviewRun 的下一轮记录。`trail append` 被拒时按报错信息处理。
 
 ```json
 {
@@ -54,6 +54,7 @@ terminal-final 的 canonical ledger 更新且所需结果已返回后，parent �
     "reviewRunId": "<ReviewRun ID>",
     "comparisonHead": "<最终 implementation HEAD>",
     "safetyApplicable": false,
+    "architectureApplicable": false,
     "results": [
       {"track": "Track A", "verdict": "PASS", "reviewedHead": "<最终 HEAD>", "artifact": "execution/initial/review-a.md"},
       {"track": "Track C", "verdict": "PASS", "reviewedHead": "<旧 PASS HEAD>", "artifact": "execution/initial/review-c.md", "reused": true, "reuseEvidence": "execution/initial/review-reuse.md"}
@@ -62,7 +63,7 @@ terminal-final 的 canonical ledger 更新且所需结果已返回后，parent �
 }
 ```
 
-新结果、comparison HEAD 或 Safety applicability 变化后记录完整新 summary；单独的 dispatch 或旧布尔 coverage 声明不证明终审结果。terminal metadata commit 后如行为与合同未变，parent 复核 metadata delta，沿用实际 implementation HEAD 的结论时仍须更新相应的完成声明依据。
+新结果、comparison HEAD 或 Safety / Architecture applicability 变化后记录完整新 summary；单独的 dispatch 或旧布尔 coverage 声明不证明终审结果。terminal metadata commit 后如行为与合同未变，parent 复核 metadata delta，沿用实际 implementation HEAD 的结论时仍须更新相应的完成声明依据。
 
 ## Canonical ledger and classification
 
@@ -76,35 +77,6 @@ Default classification: blocker risks business data, money, inventory, order/cus
 
 The ledger context must preserve the broken invariant/failure mode, best evidence, parent decision/status, and covered/open boundary. Large detail may live in a readable artifact without changing the canonical ledger owner.
 
-## Canonical Finding Summary
-
-For an Impl-Package target, after atomically updating the Markdown ledger, send one complete machine-readable summary to `review_track_stats.py record`. Only accepted `blocker` and `follow-up` findings appear here; candidates, duplicates, disputed, backlog, out-of-scope, and unsupported entries remain in the human ledger and are not counted as bugs.
-
-Each finding requires `impact`: `seam` breaks a cross-Ticket interface or data promise; `safety` breaks a safety invariant; `local` is any other finding; `unknown` means impact cannot be determined.
-
-```json
-{
-  "schemaVersion": 1,
-  "reviewRunId": "<stable ReviewRun id>",
-  "phase": "initial | topic | finding-closure | terminal-final",
-  "resolvedHead": "<40-character commit SHA>",
-  "findings": [
-    {
-      "findingKey": "<package-stable broken-invariant key>",
-      "id": "F-001",
-      "title": "Short title",
-      "ticketIds": ["TKT-01"],
-      "tracks": ["Track A", "Track C"],
-      "impact": "local",
-      "classification": "blocker | follow-up",
-      "lifecycle": "open | closed"
-    }
-  ]
-}
-```
-
-Every summary is the complete latest accepted finding set for that ReviewRun, not a delta. Reuse `findingKey` when a later phase or ReviewRun rechecks the same broken invariant; the latest trail record owns lifecycle and track attribution. An empty `tracks` list is reserved for explicit legacy backfill and is rejected by normal `record`.
-
 ## Normal Review Report
 
 ```markdown
@@ -117,6 +89,7 @@ Every summary is the complete latest accepted finding set for that ReviewRun, no
 | Mode |  |
 | Review phase | initial / topic / finding-closure / terminal-final |
 | Safety applicability / coverage | not applicable / selected / omitted applicable risk |
+| Architecture applicability / coverage | not applicable / selected / omitted applicable risk |
 | Rounds |  |
 | Audit record | retained internally |
 | Stop reason |  |
@@ -150,7 +123,7 @@ Every summary is the complete latest accepted finding set for that ReviewRun, no
 3.
 ```
 
-For a custom full-review selection, replace the rows with exactly the selected Track label/skill pairs; retain one verdict row per selected reviewer and the same fail-closed aggregation rule. For `finding-closure`, use one `Independent closure reviewer` row covering all named findings; report any relevant Safety implication as scoped closure coverage, not as a separate track. When conditional Safety is selected for a full review, append its assigned track row. When applicable Safety is omitted from an explicit full-review list, keep the list exact and record the omitted boundary in the summary; a `terminal-final` report marks coverage `INCOMPLETE`.
+For a custom full-review selection, replace the rows with exactly the selected Track label/skill pairs; retain one verdict row per selected reviewer and the same fail-closed aggregation rule. For `finding-closure`, use one `Independent closure reviewer` row covering all named findings; report any relevant Safety implication as scoped closure coverage, not as a separate track. When conditional Safety is selected for a full review, append its assigned track row. When applicable Safety or Track B is omitted from an explicit full-review list, keep the list exact and record the omitted boundary in the summary; a `terminal-final` report marks coverage `INCOMPLETE`.
 
 当 `Mode` 为 `Loop` 时，在 `Track Verdicts` 后补充每个审阅组的 `review_rounds.py status --group` 结果：
 
@@ -170,6 +143,7 @@ For a custom full-review selection, replace the rows with exactly the selected T
 | --- | --- |
 | Review phase | finding-closure |
 | Safety applicability / coverage | not applicable / selected / omitted applicable risk |
+| Architecture applicability / coverage | not applicable / selected / omitted applicable risk |
 
 | Reviewer | Verdict | Coverage / note |
 | --- | --- | --- |

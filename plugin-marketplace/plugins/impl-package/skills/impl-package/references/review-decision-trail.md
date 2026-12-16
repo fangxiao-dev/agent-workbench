@@ -12,7 +12,7 @@
 | 缺省推导 | `open` 不带参数时由状态推出 group、phase、succeeds、tracks；`triage add/done` 推出 group、round | `review_commands.py:122-189,328` |
 | 事件编号 | `next_seq` 只给 open、close、fixed、triageDone 编号，其余动作不编号 | `review_state.py:130` |
 | 包 trail | `execution/<attempt>/trail.jsonl`，带锁、`seq`、`head`；手动 `trail append` 只接受 `dispatch / escape / fact / worker-return` | `attempt_store.py:69-160`、`state_core.py:33` |
-| 现有“偏离”记录 | `escape`（`deviation` + `reason`），由主控手动追加；dev-with-track 规定偏离 `dev-loop status` 建议时使用；`situation.py` 读取时跳过 | `cmd_trail.py:283`、`dev-with-track/SKILL.md:36`、`situation.py:1349` |
+| 现有“偏离”记录 | `escape`（`deviation` + `reason`），由主控手动追加；dev-with-track 规定偏离 `dev-loop status` 建议时使用；next-step 引擎读取时跳过 | `cmd_trail.py`、`dev-with-track/SKILL.md:36`、`impl_package_runtime/next_engine/trail_gate.py` |
 | 审阅与包 | 审阅命令不写包 trail；目录推导和校验读取包当前 Attempt；`export --apply` 调用包状态 CLI | `review_ledger.py:90` |
 
 结论：审阅层不留“主控怎么选的”痕迹；`escape` 要主控记得手写，且只记偏离。

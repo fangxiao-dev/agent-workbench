@@ -328,6 +328,7 @@ def create(args: argparse.Namespace) -> int:
 - Round cap: `{args.round_cap or '5'}`
 - Review phase: `pending`
 - Safety applicability / evidence / coverage: `pending`
+- Architecture applicability / evidence / coverage: `pending`
 - Owner: `main-session`
 - Status: `in-progress`
 

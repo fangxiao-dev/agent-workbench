@@ -1,0 +1,47 @@
+schemaVersion: "3.7"
+id: aci-02
+attemptId: initial
+title: 完成页入口与 Journey 造数
+publicationStatus: draft
+scope: |-
+  - 现金日账已确认营业日的完成页，把既有“查看记录 / 更正”入口文案改为“查看当日做账详情”（非当天为“查看 {date} 做账详情”），链接为 /billing/documents/daily-cash/<businessDate>?unitId=<unitId>。完成页两条渲染分支共用同一个新文件里的文案与链接构造，不往已登记超限的 daily-cash-center.tsx 里加功能。
+  - 为本包 Journey 建 ac-j1 旅程：按现有 dcd-j* 旅程的模式接入 scripts/qa/journey-dispatch.ts 与 journey.ts（启动前参数校验、造数、precheck、qa:journey:check、cleanup、失败补偿、凭据交付），补分派测试。
+batchEstimate:
+  batches: 2
+  rationale: 先建旅程接线与造数，再改完成页入口文案
+  cutPoints:
+    - ac-j1 旅程接线、造数与 precheck / cleanup，可单独跑通 qa:journey 与 qa:journey:check
+    - 完成页入口文案与共享链接构造，含新测试文件
+contractReferences:
+  - file: spec.md
+    section: "§3"
+    note: 现金日账页完成页入口文案与链接
+  - file: spec.md
+    section: "§7"
+    note: J4 与 J1 造数前置（Journeys 的准备行）与 J4 变体
+acceptanceCriteria:
+  - id: AC-1
+    statement: 已确认日结的营业日完成页入口文案为“查看当日做账详情”（非当天为“查看 {date} 做账详情”），两条渲染分支、当天与历史日期使用同一文案与链接，链接为 /billing/documents/daily-cash/<businessDate>?unitId=<实际门店 ID>，沿用既有 DailyRecordLinkGuard 的门店与权限检查（R14）
+    rules: [R14]
+    evidence: S-web-cash（新文件）；目标日期无记录与无权限成员的提示沿用既有守卫 / 详情页测试
+  - id: AC-2
+    statement: pnpm qa:journey --journey ac-j1 --run <runId> --isolated 能造出 Spec J1 / J4 的准备所述数据，qa:journey:check 通过实际日账 day view 与待办查询断言：两笔正式结算、2026-12-01 已确认且对账待办开着、账号 A / B / C 的权限；cleanup 可重复执行并保留证据，同一 runId 清理后可重新造数；造数只通过现有 local-auth 与测试入口，不绕过外键（R15）
+    rules: [R15]
+    evidence: precheck 输出、cleanup 后再次造数成功、分派测试；由 Required review 的 code 轨核对接线
+arrivalPaths:
+  - id: AP-1
+    acceptanceCriterionId: AC-1
+    entry: /workspace/todos 的“处理”
+    nodes:
+      - {kind: EXISTS, symbol: DailyNextSteps}
+      - {kind: EXISTS, symbol: DailyRecordDone}
+      - {kind: EXISTS, symbol: dailyCashViewRecordLabel}
+    arrival: 日期详情页 /billing/documents/daily-cash/[businessDate]
+coverage:
+  journeySteps: [J4-S1, J4-S2]
+  suites: [S-web-cash]
+  rules: [R14, R15]
+  requiredReview:
+    required: true
+    reason: 命中 harness 体量与接线信号 → do-review code 轨核对 ac-j1 的 dispatcher 接线、造数与 cleanup
+blockingDependencies: []

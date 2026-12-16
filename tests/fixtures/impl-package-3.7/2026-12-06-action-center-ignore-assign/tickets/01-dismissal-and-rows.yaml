@@ -1,0 +1,126 @@
+schemaVersion: "3.7"
+id: aci-01
+attemptId: initial
+title: 忽略机制与待办页界面
+publicationStatus: draft
+scope: |-
+  让成员能在待办页忽略 / 恢复“每日现金账需要对账”与“今天没填”三类待办，并让待办行只在有责任人时显示“负责人”：
+
+  - 来源声明 isTaskTypeDismissible；dismiss 在来源锁内判定，新增 restore、dismissed=only 查询与 ActionItemDto.canDismiss；同步在创建 / 重开 / 关闭时同事务清除忽略记录；默认列表、项目汇总、概览待办列表与用户 MCP 清单共用同一过滤。
+  - 待办页“已忽略”视图（平铺，逐条或多选批量恢复）、行上的“忽略”按钮、未分配时不显示“负责人”行、忽略 / 恢复后的缓存刷新。
+  - 折叠行“批量处理 / 月份处理按钮”（当前工作区已有未提交改动）补测试后随本票提交。
+batchEstimate:
+  batches: 4
+  rationale: 机械搬运先于行为改动；后端、前端、Journey 扩充分切
+  cutPoints:
+    - 补特征测试并机械搬运，独立提交、纯移动
+    - 后端来源声明、dismiss 持来源锁、restore、dismissed 查询、canDismiss、同步清除、审计
+    - 前端行与按钮、已忽略视图、负责人行、缓存刷新、折叠行测试
+    - 在 aci-02 的造数上扩充折叠账单待办与 precheck，走 J1–J3
+contractReferences:
+  - file: spec.md
+    section: "§3"
+    note: 忽略、恢复、生命周期清除、列表过滤、前端行与视图的全部动作
+  - file: spec.md
+    section: "§2"
+    note: 不变量 I1–I3、本次出现与来源锁
+  - file: spec.md
+    section: "§5"
+    note: 并发三种结果、清除失败回滚、声明取消后忽略失效
+  - file: spec.md
+    section: "§6"
+    note: 禁止行为、权限与审计字段
+  - file: contract-design.yaml
+    entryPoint: DismissActionItem
+    note: DismissActionItem、RestoreActionItem、ListActionItems（扩展）
+  - file: contract-design.yaml
+    entryPoint: ActionItemDismissal
+    note: Canonical persistence model
+acceptanceCriteria:
+  - id: AC-1
+    statement: 忽略与恢复只对本人生效：忽略后本人默认列表与项目汇总不含该事项、他人不变；重复忽略不重复写、不重复审计；restore 只删本人记录，无记录返回 restored:false，重复恢复不再写审计，来源取消某类型的可忽略声明后该类型已有忽略失效、事项回到活跃中列表，删除与审计同事务（R1–R4）
+    rules: [R1, R3, R4]
+    evidence: S-dismiss-int（真实事务与权限）、S-dismiss-unit（幂等与分支）
+  - id: AC-2
+    statement: 本次出现隔离与并发：首次创建、非开放到开放前清除，离开开放状态后清除，普通更新与 in_progress 往返不清除；清除失败时同步事务整体回滚；忽略与关闭 / 重开在来源锁内串行（R5、R6）
+    rules: [R5, R6]
+    evidence: S-dismiss-int（含失败注入与交错执行）
+  - id: AC-3
+    statement: 过滤同源且有界：在同一适用范围内，被忽略的同一事项从默认列表、项目汇总、概览待办列表和用户 MCP 清单同时消失，计数相应减 1；非 open 状态不应用忽略排除；dismissed=only 只含已忽略且 open，忽略 foldTaskTypes、无 groups；历史忽略记录不进入任何查询参数（R7）
+    rules: [R7]
+    evidence: S-dismiss-int；首页与概览的渲染与缓存刷新由 S-web-todos
+  - id: AC-4
+    statement: 租户与权限：跨组织 dismiss 404 且无新行；跨组织或他人 key 的 restore 返回 restored:false；同组织无读取权（含其他门店）404；非用户成员 403；订阅不可用沿用既有（R2、R8）
+    rules: [R2, R8]
+    evidence: S-dismiss-int（包级 safety）
+  - id: AC-5
+    statement: 来源声明：首版只有 billing.cash_reconciliation_required 与 billing.daily_cash_missing / daily_tips_missing / daily_waste_missing 可忽略，其余（含折叠行类型）不可忽略；canDismiss 在三类 DTO 生产者取值一致；“今天没填”现有行为与当天有效期不退化（R9）
+    rules: [R9]
+    evidence: S-source-unit（新文件 action-item-dismissal-declaration.spec.ts）
+  - id: AC-6
+    statement: 对账待办的关闭条件不因忽略改变，忽略后责任人记录原样保留、他人仍看到（R10）
+    rules: [R10]
+    evidence: S-dismiss-int
+  - id: AC-7
+    statement: 待办行：未分配不显示“负责人”行；已分配（含提醒型本人）显示；可分配且有管理权限显示分配按钮；canDismiss 为真显示“忽略”；折叠行外层为“批量处理”、月份行带“处理”、任何位置没有“忽略”（R11、R12）
+    rules: [R11, R12]
+    evidence: S-web-todos
+  - id: AC-8
+    statement: 待办页视图下拉的选项为“活跃中”（原“正式”，德文改为“Aktiv”）、“已忽略”（新）、“后台处理中”（不变），默认“活跃中”；“已忽略”视图请求 dismissed=only&status=open&assignmentFilter=all，行为“恢复”，无负责人筛选、业务状态筛选与项目汇总导航，支持全选当前页与批量恢复，刷新后只保留失败项勾选；忽略 / 恢复成功后刷新相关缓存（R13）
+    rules: [R13]
+    evidence: S-web-todos
+  - id: AC-9
+    statement: 机械搬运结果：action-items-workspace.tsx 低于 800 行并已从 tooling/file-size-baseline.json 移除、max-lines 对它生效并通过；搬运提交为纯移动，既有相关 spec 不改断言通过；名单未新增文件
+    rules: []
+    evidence: lint、既有 spec 通过、git diff --color-moved；由 Required review 的 code 轨核对
+arrivalPaths:
+  - id: AP-1
+    acceptanceCriterionId: AC-1
+    entry: POST /api/v1/action-items/:id/dismiss
+    nodes:
+      - {kind: EXISTS, symbol: dismissActionItem}
+      - {kind: NEW, symbol: ActionItemDismissalService}
+    arrival: action_item_dismissals 一行与审计
+  - id: AP-2
+    acceptanceCriterionId: AC-1
+    entry: POST /api/v1/action-items/:id/restore
+    nodes:
+      - {kind: NEW, symbol: restoreActionItem}
+      - {kind: NEW, symbol: ActionItemDismissalService}
+    arrival: 本人记录被删除并写审计，或返回 restored:false
+  - id: AP-3
+    acceptanceCriterionId: AC-2
+    entry: 同步任务
+    nodes:
+      - {kind: EXISTS, symbol: upsertDraft}
+      - {kind: NEW, symbol: clearForDedupeKey}
+    arrival: 事项在忽略成员默认列表中重新出现
+  - id: AP-4
+    acceptanceCriterionId: AC-2
+    entry: dismiss 请求
+    nodes:
+      - {kind: EXISTS, symbol: lockActionCenterSource}
+      - {kind: NEW, symbol: ActionItemDismissalService}
+    arrival: 与同步事务串行
+  - id: AP-5
+    acceptanceCriterionId: AC-3
+    entry: GET /api/v1/action-items
+    nodes:
+      - {kind: EXISTS, symbol: buildCommonFilters}
+      - {kind: NEW, symbol: 忽略排除条件}
+    arrival: 列表、汇总与 MCP 清单
+  - id: AP-6
+    acceptanceCriterionId: AC-8
+    entry: 待办页视图下拉
+    nodes:
+      - {kind: EXISTS, symbol: WorkspaceActionItemsPage}
+      - {kind: NEW, symbol: restoreActionItem}
+    arrival: POST /api/v1/action-items/:id/restore
+coverage:
+  journeySteps: [J1-S1, J1-S2, J1-S3, J1-S4, J1-S5, J1-S6, J2-S1, J2-S2, J2-S3, J3-S1, J3-S2, J3-S3]
+  suites: [S-dismiss-unit, S-source-unit, S-dismiss-int, S-web-todos]
+  rules: [R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13]
+  requiredReview:
+    required: true
+    reason: 命中 material risk：租户隔离、来源锁并发与生命周期清除、数据完整性、机械搬运等价性 → do-review 的 safety 轨 + code 轨
+blockingDependencies: []

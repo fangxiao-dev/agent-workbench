@@ -1,4 +1,4 @@
-"""The single grouped CLI registry for the Ticket-first runtime (format 3.6)."""
+"""The single grouped CLI registry for the Ticket-first runtime (format 3.7)."""
 
 from __future__ import annotations
 
@@ -7,80 +7,32 @@ import json
 import os
 import sys
 from collections.abc import Callable
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 from pathlib import Path
 from typing import Any
 
-import situation
-
 from . import cmd_freeze, cmd_gate, engine, impact, usage_log, walkthrough
-
-
-def _text(value: Any, missing: str = "?") -> str:
-    if value is None:
-        return missing
-    if isinstance(value, bool):
-        return str(value).lower()
-    return str(value)
-
-
-def _count(value: Any) -> int:
-    if isinstance(value, list):
-        return len(value)
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    return 1 if value else 0
-
+from .admission import REVIEW_PHASE_VALUES, REVIEW_TRACK_VALUES
 
 def _situation_footer(package: Path) -> str | None:
-    stdout = StringIO()
-    stderr = StringIO()
     try:
-        with redirect_stdout(stdout), redirect_stderr(stderr):
-            code = situation.main(["render", "--package", str(package), "--json"])
-        if code != 0:
-            return None
-        rendered = json.loads(stdout.getvalue())
-        if not isinstance(rendered, dict):
-            return None
-        if "runnable" in rendered:
-            lines = ["[处境]"]
-            for partition in ("blocking", "runnable", "withheld", "in_flight"):
-                lines.append(f"{partition}:")
-                items = rendered.get(partition, [])
-                lines.extend("  " + json.dumps(item, ensure_ascii=False, separators=(",", ":")) for item in items)
-                if not items:
-                    lines.append("  none")
-            return "\n".join(lines)
-        selected = rendered.get("selected")
-        if not isinstance(selected, dict):
-            selected = {}
-        slug = selected.get("slug") or rendered.get("unmatched") or "（无）"
-        lines = [
-            f"[处境] {_text(slug, '（无）')} · "
-            f"basis={_text(selected.get('basis'))} · judgment={_text(selected.get('judgment'))}",
-        ]
-        actions = selected.get("actions")
-        if isinstance(actions, list) and actions:
-            lines.append("动作:")
-            for action in actions:
-                if not isinstance(action, dict):
-                    continue
-                marker = "（默认）" if action.get("default") else ""
-                lines.append(
-                    f"  - {_text(action.get('id'), '')}{marker}: "
-                    f"{_text(action.get('do'), '')} — {_text(action.get('effect'), '')}"
-                )
-        lines.append(
-            f"并列匹配: {_count(rendered.get('parallel_matches'))} | "
-            f"未判定: {_count(rendered.get('undetermined'))} | "
-            f"未匹配: {_count(rendered.get('unmatched'))}"
-        )
-        lines.append(f"协议: {_text(selected.get('protocol'), '')}")
-        return "\n".join(lines)
+        from .next_engine.engine import status_view
+
+        rendered = status_view(package)
     except Exception:
         return None
+    lines = ["[处境]"]
+    for partition, key in (("blocking", "blocking"), ("next", "next"),
+                           ("alternatives", "alternatives"), ("reminders", "reminders")):
+        value = rendered.get(key)
+        items = value if isinstance(value, list) else ([value] if isinstance(value, dict) else [])
+        lines.append(f"{partition}:")
+        lines.extend("  " + json.dumps(item, ensure_ascii=False, separators=(",", ":")) for item in items)
+        if not items:
+            lines.append("  none")
+    stages = rendered.get("stages") or []
+    if isinstance(stages, list):
+        lines.append("stages: " + " ".join(f"{stage.get('id')}={stage.get('status')}" for stage in stages if isinstance(stage, dict)))
+    return "\n".join(lines)
 
 
 def _emit(
@@ -112,6 +64,7 @@ def _emit(
 def _emit_report(package: Path, group: str, args: argparse.Namespace) -> int:
     """Read-only reports with a text/JSON choice and (for preflight) a meaningful exit code."""
     try:
+        _resolve_commit_arguments(package, args)
         engine.require_current_format(package)
         if group == "evidence":
             result = impact.evidence_impact(package, args.to, args.judged_by)
@@ -131,7 +84,7 @@ def _emit_report(package: Path, group: str, args: argparse.Namespace) -> int:
 
 
 def _expect(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--expect", required=True)
+    parser.add_argument("--expect", help="current Ticket state for CAS; default: read the current state")
 
 
 def _ticket_transition(package: Path, args: argparse.Namespace, target: str) -> dict[str, Any]:
@@ -166,13 +119,14 @@ TRAIL_APPEND_TERMINAL_SUMMARY = """
 Terminal review coverage (written once the final terminal-final review has returned; comparisonHead must be the full current HEAD SHA):
   {"kind":"fact","subject":"attempt","key":"review.terminal_summary","value":{
      "reviewRunId":"<ReviewRun id>","comparisonHead":"<HEAD full SHA>","safetyApplicable":false,
+     "architectureApplicable":false,
      "results":[
        {"track":"Track A","verdict":"PASS","reviewedHead":"<HEAD full SHA>","artifact":"review-home:<report>"},
        {"track":"Track C","verdict":"PASS","reviewedHead":"<SHA>","artifact":"review-home:<report>"}]}}
   External artifacts use `review-home:<path relative to the review root>` (state/trail never store absolute paths); legacy package-relative artifacts still validate.
   Gate syntax-checks `review-home:` (relative, no `..`) only and does not require the file; the first four lines below are validated by `record --report` when the round is recorded.
-  Each report's first four lines: verdict: PASS / reviewed-head: <SHA> / review-run: <id> / review-track: Track A|C|D.
-  safetyApplicable=true additionally needs a Track D result. A track reviewed at an older head needs "reused":true and "reuseEvidence":"review-home:<file>" (never Track A)."""
+  Each report's first four lines: verdict: PASS / reviewed-head: <SHA> / review-run: <id> / review-track: Track A|B|C|D.
+  safetyApplicable=true additionally needs a Track D result; architectureApplicable=true additionally needs a Track B result. Both flags are required booleans. A track reviewed at an older head needs "reused":true and "reuseEvidence":"review-home:<file>" (never Track A)."""
 
 
 FREEZE_REASON_HELP = "required when runtime files changed after `gate freeze`; say why the frozen head is being moved past"
@@ -182,24 +136,25 @@ def _parser(group: str) -> argparse.ArgumentParser:
     parser = usage_log.UsageArgumentParser(prog=f"impl_package_state.py --package <package> {group}")
     commands = parser.add_subparsers(dest="command", required=True)
     if group == "package":
-        check_spec = commands.add_parser("check-spec", help="validate the 3.6 Spec contract before package initialization")
+        check_spec = commands.add_parser("check-spec", help="validate the 3.7 contract bundle before package initialization")
         check_spec.add_argument("--spec", help="repository-relative Spec path (default: <package>/spec.md)")
+        check_spec.add_argument("--acceptance", help="repository-relative acceptance.yaml path (default: same directory as spec.md)")
         commands.add_parser("sync-predecessors", help="re-read 前置包（Predecessors） from the current Plan into state")
-        init = commands.add_parser("init", help="initialize a 3.6 Journey package from the Plan")
+        init = commands.add_parser("init", help="initialize a 3.7 package from plan.yaml")
         init.add_argument("--attempt", required=True)
         init.add_argument(
             "--plan", required=True,
-            help="plan path relative to the repository root (not the package dir), e.g. docs/.../<package>/p1.patch-plan.md",
+            help="plan path relative to the repository root (not the package dir), e.g. docs/.../<package>/plan.yaml",
         )
         archive = commands.add_parser("archive-attempt", help="backfill a frozen Attempt Ticket snapshot")
         archive.add_argument("--attempt", required=True)
         archive.add_argument("--from-revision", required=True)
         status = commands.add_parser(
             "status",
-            help="read-only snapshot of the current Attempt: lifecycle, Tickets, evidence coverage, projection drift",
+            help="read-only snapshot of the current Attempt: lifecycle, Tickets, evidence coverage",
             description=(
                 "Print the current Attempt's validated state as JSON without writing anything. "
-                "Use it to see where a package stands or to confirm progress.md / the Execution Record still match state.json. "
+                "Use it to see where a package stands. "
                 "Unlike `validate`, it skips the contract, Plan and arrival-path findings."
             ),
             epilog="Example:\n  python impl_package_state.py --package docs/implementations/<package> package status",
@@ -208,7 +163,10 @@ def _parser(group: str) -> argparse.ArgumentParser:
         status.add_argument("--commit", help="commit to resolve and report (default: none)")
         validate = commands.add_parser("validate", help="validate state and report contract / arrival-path findings")
         validate.add_argument("--commit")
-        commands.add_parser("refresh-progress", help="refresh machine-owned projections")
+        commands.add_parser("refresh-progress", help="retired: use `package render --view progress`")
+        render = commands.add_parser("render", help="render progress/gate/execution-record Markdown to stdout (read-only)")
+        render.add_argument("--view", required=True, choices=["progress", "gate", "execution-record"])
+        render.add_argument("--attempt", help="Attempt ID (default: current Attempt)")
         amendment = commands.add_parser("amendment", help="register or confirm a contract amendment")
         amendment_commands = amendment.add_subparsers(dest="amendment_action", required=True)
         add = amendment_commands.add_parser("add", help="register a pending amendment")
@@ -216,7 +174,7 @@ def _parser(group: str) -> argparse.ArgumentParser:
         add.add_argument("--summary", required=True)
         add.add_argument(
             "--affected", action="append", required=True,
-            help="changed contract file: decision.md, spec.md or contract-design.md; repeat once per file",
+            help="changed contract file: decision.md, spec.md, package.yaml, acceptance.yaml or contract-design.yaml; repeat once per file",
         )
         add.add_argument("--artifact", help="package-relative artifact describing the change (default: first --affected)")
         add.add_argument("--tickets", action="append", default=[], help="impacted Ticket ID; repeat once per Ticket")
@@ -317,8 +275,8 @@ def _parser(group: str) -> argparse.ArgumentParser:
             help="read-only: which evidence needs a rerun vs can be carried forward up to --to",
             description=(
                 "For every Required Suite and Journey run, intersect the runtime files changed since the evidence revision with the paths it covers. "
-                "Suite coverage: `covers: a/, b/` in the Spec Entry cell, else the directory of each `--spec <file>`. "
-                "Journey coverage is judged per step: `covers:` in any step cell, else path/route tokens in 操作入口/观察表面; a step with neither is listed under 'undecided' for you to judge, not counted as affected. "
+                "Suite coverage: acceptance.yaml suites[].covers[]. "
+                "Journey coverage is read from steps[].covers[]. "
                 "Prints rerun commands and one ready `evidence carry-forward` batch."
             ),
         )
@@ -374,8 +332,8 @@ def _parser(group: str) -> argparse.ArgumentParser:
             ),
             formatter_class=argparse.RawDescriptionHelpFormatter,
         )
-        append.add_argument("--review-phase", choices=situation.REVIEW_PHASE_VALUES)
-        append.add_argument("--review-track", choices=situation.REVIEW_TRACK_VALUES)
+        append.add_argument("--review-phase", choices=REVIEW_PHASE_VALUES)
+        append.add_argument("--review-track", choices=REVIEW_TRACK_VALUES)
         append.add_argument("--review-recheck", action="store_true", default=None)
     elif group == "gate":
         for verdict in sorted(engine.VERDICTS):
@@ -448,11 +406,12 @@ def _normalize_gate_argv(argv: list[str]) -> list[str]:
 
 
 def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
+    _resolve_commit_arguments(package, args)
     if not (group == "package" and args.command == "check-spec"):
         engine.require_current_format(package)
     if group == "package":
         if args.command == "check-spec":
-            return engine.command_check_spec(package, args.spec)
+            return engine.command_check_spec(package, args.spec, args.acceptance)
         if args.command == "init":
             return engine.command_init(package, args.attempt, args.plan)
         if args.command == "sync-predecessors":
@@ -515,12 +474,36 @@ def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
                                args.durable_delta, args.no_durable_delta_reason, args.environment, args.commit)
 
 
+COMMIT_ARGUMENTS = (
+    "commit", "from_revision", "confirmed_revision", "revision", "rev", "to", "comparison_commit", "head",
+)
+
+
+def _resolve_commit_arguments(package: Path, args: argparse.Namespace) -> None:
+    names = [name for name in COMMIT_ARGUMENTS if isinstance(getattr(args, name, None), str)]
+    if not names:
+        return
+    repo = engine._repo_root(package)
+    for name in names:
+        setattr(args, name, engine._resolve_commit_argument(repo, getattr(args, name)))
+
+
 def _main(package: Path, group: str, argv: list[str], *, no_situation: bool = False) -> int:
     no_situation = no_situation or "--no-situation" in argv or os.environ.get("IMPL_PACKAGE_NO_SITUATION") == "1"
     argv = [value for value in argv if value != "--no-situation"]
     args = _parser(group).parse_args(_normalize_gate_argv(argv) if group == "gate" else argv)
     trigger = group in {"ticket", "evidence", "recovery", "gate", "trail"}
     validate = group == "package" and args.command == "validate"
+    if group == "package" and args.command == "render":
+        try:
+            engine.require_current_format(package.resolve())
+            text = engine.command_render(package.resolve(), args.view, args.attempt)
+        except (engine.StateError, OSError) as exc:
+            usage_log.note_error(type(exc).__name__, str(exc))
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(text, end="")
+        return 0
     if (group, args.command) in {("evidence", "impact"), ("gate", "preflight")}:
         return _emit_report(package.resolve(), group, args)
     return _emit(

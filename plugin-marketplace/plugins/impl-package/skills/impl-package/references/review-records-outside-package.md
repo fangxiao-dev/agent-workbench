@@ -70,7 +70,7 @@ do-review `SKILL.md`、`references/review-topology.md`、`references/output-temp
 - 登记 `review-home:` 证据后，改 `IMPL_PACKAGE_REVIEW_HOME`，`package status` 和 `gate preflight` 仍能读 state。
 - 旧包内 review evidence 与 Gate 行为不变。
 
-跑：`plugin-marketplace/plugins/impl-package` 下全部 tests、`skills/dev-loop/tests`、根目录 `tests/test_impl_package*.py` 与 `tests/test_situation_render.py`。测试全部用临时 `IMPL_PACKAGE_REVIEW_HOME`。
+跑：`plugin-marketplace/plugins/impl-package` 下全部 tests、`skills/dev-loop/tests`、根目录 `tests/test_impl_package*.py` 与 `tests/test_next_engine.py`。测试全部用临时 `IMPL_PACKAGE_REVIEW_HOME`。
 
 ## 第二轮修订（包一副本验证后，Owner 2026-11-29）
 
@@ -80,7 +80,7 @@ do-review `SKILL.md`、`references/review-topology.md`、`references/output-temp
 
 调用者只关心三件事：**当前状态、下一步做什么（给出完整可执行命令）、出错时的原因**。每条命令的输出都必须带这三项；复杂逻辑放在内部，不让调用者感知。一个步骤只需一条命令，不要求调用者组合多条命令或手填能从已有记录推出的字段。
 
-- 审阅批次不再需要手工 `batch register`：dev-loop 直接读审阅目录里的 ledger，票号取 ledger 头的 `Tickets`，被审版本取轮次记录。`batch register` 只保留给确有额外信息时可选使用，不出现在常规流程里。
+- 审阅批次由 dev-loop 直接读审阅目录里的 ledger 推导：票号取 ledger 头的 `Tickets`，被审版本取轮次记录；无需手工登记批次。
 - `review_rounds.py` 的 `open / record / triage / export / status` 输出统一带 `state`、`next`（下一条完整命令）字段；报错写明原因和改正命令。
 - `view` 读不到审阅目录（例如 `IMPL_PACKAGE_REVIEW_HOME` 与建 ledger 时不同）时，在页面告警区写明当前审阅根和原因，不静默显示空。
 

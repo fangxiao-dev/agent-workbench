@@ -2,11 +2,15 @@
 
 Read this reference when an earned `decision.md` needs a Focused PRD, when revising one, or when evaluating the Focused-need Decision Gate criterion. It does not apply to a passed lightweight correction that only points to an existing product definition, nor to the `contract impact=none` fast path.
 
+## When a full Focused PRD is required
+
+触发事实记录在 `package.yaml` 的 `assessment.decision`：`route=initial` 默认需要完整 Focused PRD；`viableDirections` 有真实方向比较（≥2 项）、`directionChanged=true` 或 `productPromiseDelta != none` 时也需要完整 Focused PRD。`route=spec-only` 且无方向或承诺变化时为轻量修正：在 `decision.md` 写精简块并指向现有产品定义，或由 `currentProductDefinition` 指向已存在的产品定义文件；`no-contract` 不产生包，不进入 Decision。
+
 ## Definition and boundary
 
 A Focused PRD explains why one concrete change is worth making, who benefits in which situation, how the user or business will perceive the change, what is and is not promised, and how the product result will be recognized. “Focused” means focused on this change; it does not mean short, abstract, or a summary of system capabilities.
 
-It is not a field contract, state machine, error-code catalog, implementation design, test procedure, or task breakdown. Put normative behavior and cross-module data/API contracts in the Spec-stage artifact ensemble (`spec.md` plus its subordinate `contract-design.md` disposition), and implementation choices in `plan.md`. Do not decide the layer by asking whether a field is mentioned; decide it by the question being answered.
+It is not a field contract, state machine, error-code catalog, implementation design, test procedure, or task breakdown. Put normative behavior and cross-module data/API contracts in the Spec-stage artifact ensemble (`spec.md`、`acceptance.yaml`，以及 `disposition = detailed` 时的 `contract-design.yaml`), and implementation choices in `plan.yaml` / `tickets/*.yaml`. Do not decide the layer by asking whether a field is mentioned; decide it by the question being answered.
 
 ## Six stable questions
 

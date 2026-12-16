@@ -30,9 +30,9 @@ behavior | risk | test level | oracle | failure mode
 
 只判断语义链路是否稳定可定位，不要求统一 case/invariant ID、固定矩阵或每条 edge 单独建档；已有 AC anchor、场景名、测试名或清晰引用足以消除歧义时直接复用。缺少行为边界或 Acceptance Semantics 时路由 `/impl-package:req-align`，缺少验证选择、入口、oracle 或 evidence owner 时路由 `/impl-package:impl-planning`；reviewer 不替 owning skill 补写第二套合同。
 
-## Journey 与套件（`Acceptance: journey` 的新 package）
+## Journey 与套件（`acceptance.yaml`）
 
-Journey 的 oracle 是每一步的预期加上上一步输出确实成为下一步输入；检查走通（含按影响范围复测、同一 run 内补走）能否在计划的环境和入口里执行（登录、fixture、种子数据从哪来），每条 Journey 在 `准备：` 下有 `取证：` 行（`浏览器走查` 或 `Playwright（理由：…）`），Playwright 的理由是点名 step 的精确测量（响应时间、延迟阈值、动画时长），理由缺失或不是测量就退回 Spec。必需套件逐个核对 Entry 与 Environment 可执行、结果能区分正确与常见错误实现；Entry 是反引号包裹的具体路径，参数类别符合项目门禁限制（见 impl-planning 流程第 1 步），项目有门禁解析入口时确认 plan 提交评审前已跑过。计划里每条 Journey 应有独立 runId（CLI 拒绝同一 runId 登记两条 Journey）。再看两个场景是否有计划：合同修订出现（Amendment 待确认）时哪些工作继续、Gate 以 `blocked` 记录缺口；代码变化后哪些走通记录需要重跑。review 按 material risk 选择，不为每个 Journey step 另设 review 批次。
+`acceptance.yaml` 中 Journey 的 oracle 是每一步的 `expected` 加上上一步输出确实成为下一步输入；检查走通（含按影响范围复测、同一 run 内补走）能否在计划的环境和入口里执行（登录、fixture、种子数据从哪来，`preparation` 与 `journeys[].steps[]`），`journeys[].evidence.mode` 为 `playwright` 时 `playwrightReason` 是否点名 step 与精确测量（响应时间、延迟阈值、动画时长），理由缺失或不是测量就退回 Spec。必需套件逐个核对 `suites[].entry` 与 `suites[].environment` 可执行、结果能区分正确与常见错误实现；`entry` 是具体路径，参数类别符合项目门禁限制（见 impl-planning 流程第 1 步），项目有门禁解析入口时确认 plan 提交评审前已跑过。计划里每条 Journey 应有独立 runId（CLI 拒绝同一 runId 登记两条 Journey）。再看两个场景是否有计划：合同修订出现（Amendment 待确认）时哪些工作继续、Gate 以 `blocked` 记录缺口；代码变化后哪些走通记录需要重跑。review 按 material risk 选择，不为每个 Journey step 另设 review 批次。
 
 ## Failure Modes
 

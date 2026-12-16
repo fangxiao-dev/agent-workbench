@@ -14,9 +14,9 @@ Codex manifest 加载 `hooks/codex-hooks.json`，提供两项可选的宿主能�
 python <plugin-root>/hooks/impl_package_hooks.py activate --package <package>
 ```
 
-绑定按 Codex session 与 Git worktree 隔离，保存在 worktree 本地 Git metadata，不进入仓库或 package artifact。绑定后，`SessionStart(startup|resume|compact)` 使用只读 situation render 注入 `Impl-Package Resume Capsule v1`；Capsule 是导航事实，不是 Evidence、Acceptance、Gate、closure 或 dispatch credential。
+绑定按 Codex session 与 Git worktree 隔离，保存在 worktree 本地 Git metadata，不进入仓库或 package artifact。绑定后，`SessionStart(startup|resume|compact)` 使用只读 `impl_package_state.py status --json` 注入 `Impl-Package Resume Capsule v1`；Capsule 是导航事实，不是 Evidence、Acceptance、Gate、closure 或 dispatch credential。
 
-Capsule 展示 blocking、runnable、withheld 与 in_flight。投影只包含 renderer 派生的业务动作，不保证覆盖主控可发现的全部工作；主控仍按当前 dependency、授权、资源与 in-flight 判断。完整内容超过宿主预算时，改为明确标记 `projection-complete: false` 的计数摘要与完整只读投影入口，保持整个恢复提示在预算内。
+Capsule 展示 blocking、next、stages 摘要，以及 inFlight 与 pendingReturns。引擎输出不保证覆盖主控可发现的全部工作；主控仍按当前 dependency、授权、资源与 in-flight 判断。完整内容超过宿主预算时，改为明确标记 `projection-complete: false` 的计数摘要与完整只读状态入口（`impl_package_state.py status --package <package> --json`），保持整个恢复提示在预算内。
 
 显式离开 package 工作时执行：
 

@@ -4,7 +4,7 @@ Gate Durable Deltas 和 pending 只含已经登记的增量。audit 对象是一
 
 ## 清扫项
 
-1. **合同修订的最终口径**（先做，后面各项以它为基准）。以 `.impl-package/state.json` 的 `acceptance.amendments` 为索引，按时间线读每条的 artifact（amendment 文件、`spec.md`、`contract-design.md`、`decision.md`），把同一口径的多轮修改合并成一条现行结论，再比对 stable docs 与当前代码。状态只是线索：只有 `PENDING` 能被 supersede / withdraw 标记，已 `CONFIRMED` 的修订被后条改了口径不留标记。
+1. **合同修订的最终口径**（先做，后面各项以它为基准）。以 `.impl-package/state.json` 的 `acceptance.amendments` 为索引，按时间线读每条的 artifact（amendment 文件、`spec.md`、`contract-design.yaml`、`acceptance.yaml`、`package.yaml`、`decision.md`），把同一口径的多轮修改合并成一条现行结论，再比对 stable docs 与当前代码。状态只是线索：只有 `PENDING` 能被 supersede / withdraw 标记，已 `CONFIRMED` 的修订被后条改了口径不留标记。
 2. **没修就关掉的项**：审阅降级、已知缺口、登记后续、裁定不改。逐条对当前代码核对是否仍成立。来源：
    - 包外 review home 里本包各 Attempt 的轮次账本（`*.rounds.json`）和审阅上下文（`g*-common.md`）；根目录由 `do-review/scripts/review_ledger.py` 的 `review_home()` 决定，包目录名出现在子目录名里；
    - 包内旧审阅报告、走查记录（含界面瑕疵一类的节）、`execution/acceptance/`、`tickets/` 的 Coverage 与已知缺口、`decision.md` 的已知缺口。

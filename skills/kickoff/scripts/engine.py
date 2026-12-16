@@ -6,7 +6,6 @@ import os
 from .store import (
     DEFAULT_STAGING_DIR,
     STATE_FILENAME,
-    add_history,
     load_state,
     now,
     resolve_state_path,
@@ -67,9 +66,6 @@ def _check_gate(gate, state, src_stage):
     elif gate == "pkg_bound":
         if not state.get("pkg_dir"):
             return "包目录未绑定：先运行 bind-pkg 或在 init 时用 --pkg"
-    elif gate == "role:pe?":
-        if state["switches"].get("pe") and not state.get("agents", {}).get("pe"):
-            return "PE 未登记：先运行 register --role pe"
     elif gate == "role:reviewer":
         if not state.get("agents", {}).get("reviewer"):
             return "未登记 reviewer：先运行 register --role reviewer"
@@ -117,8 +113,6 @@ def next_command(state, state_path, script_path=CLI_SCRIPT_PATH):
             return f"{command} confirm {location}"
         if gate == "pkg_bound" and not package:
             return f"{command} bind-pkg --state {os.path.abspath(state_path)} --pkg <包目录>"
-        if gate == "role:pe?" and switches.get("pe") and not state.get("agents", {}).get("pe"):
-            return f"{command} register {location} --role pe --agent-id <pe-agent-id>"
         if gate == "role:reviewer" and not state.get("agents", {}).get("reviewer"):
             return f"{command} register {location} --role reviewer --agent-id <reviewer-agent-id>"
         if gate == "role:plan-reviewer" and not state.get("agents", {}).get("plan_reviewers"):
@@ -192,7 +186,6 @@ def init(args):
 
     switches = {
         "discover": args.discover == "on",
-        "pe": args.pe == "on",
         "plan": args.plan == "on",
     }
     if args.pkg:
@@ -200,10 +193,8 @@ def init(args):
         state_path = os.path.join(base_dir, STATE_FILENAME)
         pkg_dir = base_dir
         staging_path = None
-        slug = None
     else:
-        slug = args.slug
-        state_path = os.path.join(args.staging_dir, f"{slug}.json")
+        state_path = os.path.join(args.staging_dir, f"{args.slug}.json")
         pkg_dir = None
         staging_path = os.path.abspath(state_path)
 
@@ -211,7 +202,6 @@ def init(args):
         raise KickoffError(f"状态文件已存在: {state_path}（用 --force 覆盖）")
 
     state = {
-        "slug": slug,
         "goal": args.goal or "",
         "docs": args.docs or [],
         "inputs": {"research": research, "prototype": prototype},
@@ -221,11 +211,9 @@ def init(args):
         "confirmed_at": None,
         "pkg_dir": pkg_dir,
         "staging_path": staging_path,
-        "agents": {"pe": None, "reviewer": None, "plan_reviewers": []},
+        "agents": {"reviewer": None, "plan_reviewers": []},
         "rounds": [],
-        "history": [],
     }
-    add_history(state, "init", pkg_dir=pkg_dir, staging_path=staging_path)
     save_state(state_path, state)
     return {
         "path": os.path.abspath(state_path),
@@ -244,7 +232,6 @@ def confirm(args):
     if not already_confirmed:
         state["owner_confirmed"] = True
         state["confirmed_at"] = now()
-        add_history(state, "confirm", note=args.note or "")
         save_state(path, state)
     return {
         "already_confirmed": already_confirmed,
@@ -267,7 +254,6 @@ def register(args):
         if existing is not None:
             if label:
                 existing["label"] = label
-            add_history(state, "register", role=role, agent_id=agent_id, label=label or None)
             save_state(path, state)
             return {
                 "kind": "plan-reviewer-existing",
@@ -279,7 +265,6 @@ def register(args):
         if label:
             entry["label"] = label
         pool.append(entry)
-        add_history(state, "register", role=role, agent_id=agent_id, label=label or None)
         save_state(path, state)
         return {
             "kind": "plan-reviewer-added",
@@ -291,7 +276,6 @@ def register(args):
     agents = state.setdefault("agents", {})
     previous = agents.get(role)
     agents[role] = agent_id
-    add_history(state, "register", role=role, agent_id=agent_id, previous=previous or None)
     save_state(path, state)
     return {"kind": "role", "role": role, "agent_id": agent_id, "previous": previous}
 
@@ -306,7 +290,6 @@ def bind_pkg(args):
         raise KickoffError(f"目标状态已存在: {destination}（用 --force 覆盖）")
     state["pkg_dir"] = package
     state["staging_path"] = None
-    add_history(state, "bind", source=os.path.abspath(source), target=destination)
     save_state(destination, state)
     if os.path.abspath(source) != os.path.abspath(destination) and os.path.exists(source):
         os.remove(source)
@@ -335,7 +318,7 @@ def record_round(args):
     summary = (args.summary or "").strip()
     if not summary:
         raise KickoffError("--summary 不能为空，请记录本轮分诊摘要")
-    for name in ("added", "cut", "pe", "rejected"):
+    for name in ("added", "cut", "owner", "rejected"):
         if getattr(args, name) < 0:
             raise KickoffError(f"--{name} 必须是非负整数")
 
@@ -348,7 +331,7 @@ def record_round(args):
         "counts": {
             "added": args.added,
             "cut": args.cut,
-            "pe": args.pe,
+            "owner": args.owner,
             "rejected": args.rejected,
         },
         "summary": summary,
@@ -359,15 +342,6 @@ def record_round(args):
     if args.touched_upstream:
         entry["touched_upstream"] = True
     state.setdefault("rounds", []).append(entry)
-    add_history(
-        state,
-        "round",
-        stage=stage,
-        round=number,
-        verdict=args.verdict,
-        backfill=args.backfill or None,
-        touched_upstream=args.touched_upstream or None,
-    )
     save_state(path, state)
 
     limit = PIPELINE["convergence_limit"]
@@ -398,7 +372,6 @@ def advance(args):
     state["stage"] = target
     if artifacts:
         state.setdefault("artifacts", {})[previous] = [os.path.abspath(item) for item in artifacts]
-    add_history(state, "advance", source=previous, target=target, artifacts=artifacts or None)
     save_state(path, state)
     return {
         "previous": previous,

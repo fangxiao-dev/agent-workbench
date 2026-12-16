@@ -7,7 +7,9 @@
 任务包 ID（Package ID）：
 规范任务包路径（Canonical package）：`docs/implementations/<package-id>/`
 
-本文是任务包活动期间“聚焦需求定义 + 当前方案决策与理由”的事实源：回答为什么做、要达到什么结果、为什么选择该方向。系统必须如何表现、字段与状态合同、错误处理和 Acceptance Semantics 属于 Spec 阶段，由 `spec.md` 与从属 `contract-design.md` disposition 共同承载；如何拆解、实现和验证只属于 `plan.md`。当前正文只保留最新需求与选择，历史由 Git 保存。Decision 被阻塞时使用本文件，不创建 `spec.md`。`Status: Decision Gate Passed` 必须对应 `Result: PASSED`；`Status: Decision Gate Blocked` 必须对应 `Result: BLOCKED`。若引用 `investigations/<topic>.md`，本文件仍必须自足说明当前需求与决定；investigation 默认无 authority，且不维护 backlink 或采用状态。
+<!-- 方向事实同时登记在 package.yaml 的 assessment.decision；本文承载 Owner 可读的方向与业务承诺正文。完整 Focused PRD 与精简块的触发条件见 decision SKILL.md。 -->
+
+本文是任务包活动期间“聚焦需求定义 + 当前方案决策与理由”的事实源：回答为什么做、要达到什么结果、为什么选择该方向。系统必须如何表现、字段与状态合同、错误处理和 Acceptance Semantics 属于 Spec 阶段，由 `spec.md`、`acceptance.yaml` 与从属 `contract-design.yaml` 共同承载；如何拆解、实现和验证只属于 `plan.yaml` 与 `tickets/*.yaml`。当前正文只保留最新需求与选择，历史由 Git 保存。Decision 被阻塞时使用本文件，不创建 `spec.md`。`Status: Decision Gate Passed` 必须对应 `Result: PASSED`；`Status: Decision Gate Blocked` 必须对应 `Result: BLOCKED`。若引用 `investigations/<topic>.md`，本文件仍必须自足说明当前需求与决定；investigation 默认无 authority，且不维护 backlink 或采用状态。
 
 ## 1. 需求定义（Focused PRD）
 
@@ -31,7 +33,7 @@
 - Core / Capability 边界与 owner：
 - 当前 Capability、调用者与延后暴露：
 - 交给 Spec 阶段定义的行为与 canonical contract 范围：
-- 交给 `plan.md` 解决的实施范围：
+- 交给 `plan.yaml` 解决的实施范围：
 
 ## 3. 知识来源 / 当前状态
 
@@ -80,7 +82,7 @@
 
 ## 8. Backfill 候选
 
-<!-- 这里只记录非约束性的研究提示，不是 durable-delta capture，也不授权修改稳定文档。规范捕获发生在 gate Durable Deltas -> `_pending.md`。 -->
+<!-- 这里只记录非约束性的研究提示，不是 durable-delta capture，也不授权修改稳定文档。规范捕获走 Gate 的 durable delta 记录 -> `_pending.md`。 -->
 
 | 可能的目标位置 | 候选洞见 | 可能长期有效的原因 |
 | --- | --- | --- |

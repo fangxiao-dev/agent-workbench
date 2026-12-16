@@ -7,13 +7,12 @@
   "gate_labels": {
     "owner_confirmed": "owner_confirmed",
     "pkg_bound": "pkg_bound",
-    "role:pe?": "pe(if on)",
     "role:reviewer": "reviewer",
     "role:plan-reviewer": "plan-reviewer",
     "rounds>=1": "rounds>=1",
     "last_round_clean": "last=clean"
   },
-  "flow_help": "流程：\n  init -> confirm -> discover(可选,默认on) -> bind-pkg -> align -> plan(可选,默认on) -> ready\n\n职责分工：\n  - kickoff       管编排与输入契约：状态机、角色池(pe/reviewer/plan-reviewer)、分诊轮次、阶段门禁、阶段 Skill 与原则。\n  - 下游 Skill    管单阶段方法：req-discover、/impl-package:req-align、/impl-package:impl-planning + /impl-package:plan-review。\n  - 审阅者        负责挑全漏洞（只读、独立），不替 Owner 做业务取舍；align（Decision+Spec 合并审阅）续用 reviewer，plan 登记独立 plan-reviewer 池。\n  - 主控 + PE     负责四类分诊与根部裁剪，把业务取舍升级给 Owner。\n\n两段式落点：\n  - init --slug 先写暂存 <staging-dir>/<slug>.json；\n  - bind-pkg 再迁到 <pkg>/kickoff-state.json 并绑定 pkg_dir。\n",
+  "flow_help": "流程：\n  init -> confirm -> discover(可选,默认on) -> bind-pkg -> align -> plan(可选,默认on) -> ready\n\n职责分工：\n  - kickoff       管编排与输入契约：状态机、角色池(reviewer/plan-reviewer)、分诊轮次、阶段门禁、阶段 Skill 与原则。\n  - 下游 Skill    管单阶段方法：req-discover、/impl-package:req-align、/impl-package:impl-planning + /impl-package:plan-review。\n  - 审阅者        负责挑全漏洞（只读、独立），不替 Owner 做业务取舍；align（Decision+Spec 合并审阅）续用 reviewer，plan 登记独立 plan-reviewer 池。\n  - 主控          负责四类分诊与根部裁剪，把业务取舍升级给 Owner。\n\n两段式落点：\n  - init --slug 先写暂存 <staging-dir>/<slug>.json；\n  - bind-pkg 再迁到 <pkg>/kickoff-state.json 并绑定 pkg_dir。\n",
   "stages": [
     {
       "id": "init",
@@ -40,7 +39,7 @@
       ],
       "principles": [
         "先读材料与原型梳理未知项；本阶段不建包、不写 Decision/Spec。",
-        "有 PE 时未知项先交 PE 收敛，仅业务取舍升级 Owner。",
+        "未知项先由主控查清，业务取舍交 Owner。",
         "记录冲突与缺口，产出可供 align 阶段直接使用的依据。",
         "既有大模块二次迭代时，先摸底模块内是否已存在平行视图或重复入口，决定‘借机合并’还是‘继续叠加’。"
       ],
@@ -65,14 +64,13 @@
         "Decision 与 Spec 作为一份整体送同一个 reviewer 同轮审阅，不分两次过门；由 req-align 先调用 /impl-package:decision，再调用 /impl-package:spec，两者都定稿后再送审。",
         "有原型时先按主题写“原型基线”，再逐条写差异与理由。",
         "角色=权限集合，不把“某角色能否操作”当独立业务分支。",
-        "交 Owner 裁定的事项必须已有 PE 判定。",
-        "审阅意见先四类分诊（往下钻 / 根部裁剪+人工兜底 / 交 PE / 驳回），不照单全收。",
+        "审阅意见先四类分诊（往下钻 / 根部裁剪+人工兜底 / 交 Owner / 驳回），不照单全收。",
         "外部/合规确认（如税务师书面确认）做成上线前门控开关，不阻塞 Decision/Spec。",
         "Spec 严格对齐 Decision 与原型，不新增 Decision 未覆盖的行为合同。",
         "改动现行规则、接口、表约束或测试入口前，先核现行代码与规则分册，不凭记忆写。",
-        "每次修订同步核对 spec.md（正文 / Rule Matrix / Journeys）与 contract-design.md 口径一致，先过 check-spec 等确定性校验再交 reviewer 复验。",
+        "每次修订同步核对 spec.md 行为正文、package.yaml 触发事实、acceptance.yaml（Journeys / 规则 / 套件）与 contract-design.yaml 口径一致，先过 package check-spec 等确定性校验再交 reviewer 复验。",
         "续用同一 reviewer；审阅回来先分诊再改。",
-        "连续两轮都在加分支，就停下来回看原型并过 PE，判断能否从根部裁剪。",
+        "连续两轮都在加分支，就停下来回看原型，判断能否从根部裁剪。",
         "不为单权限/单角色另造平行视图或平行发现接口，默认在原入口做服务端字段投影与能力位裁剪，除非给出不可复用的硬理由。"
       ],
       "optional_tools": [
@@ -96,7 +94,7 @@
       "principles": [
         "写 Plan 前先核实上游合同与代码/工具链现实（首稿写法与防线见 impl-planning）。",
         "送审前先在隔离环境跑通确定性校验（如 check-spec / package init / package validate），清零格式与覆盖错误再进审阅。",
-        "按 plan-review 派发独立 plan-reviewer（大包可分轨并行），并保持 PE 参与根部裁剪；审阅意见先四类分诊再批量修订。",
+        "按 plan-review 派发独立 plan-reviewer（大包可分轨并行）；审阅意见先四类分诊再批量修订。",
         "每张 Ticket 的 Coverage 写明 Required review：命中 material risk 时写要求与原因，否则写 none；实施阶段由 dev-loop 据此把正式审阅路由到 do-review。",
         "拆票时若发现上游合同导致双轨页面或重复组件，优先走 --touched-upstream 退回简化；多入口共享能力须声明复用的共享组件。",
         "若修订回改了上游合同（Decision / Spec / contract-design），记轮次时加 --touched-upstream，并重跑确定性校验与受影响合同复验。",
@@ -112,7 +110,7 @@
       "skills": [],
       "principles": [
         "用人话向 Owner 汇报：做什么 / 不做什么。",
-        "标出关键决定，PE 拍板项单独标注。",
+        "标出关键决定，Owner 拍板项单独标注。",
         "给出计划分块与顺序。",
         "列出仍待 Owner 定事项（在哪 / 现状 / 为什么 / 建议），一句话结论：可以开工 / 还差什么。",
         "交接实施主控时标明干净基线分支、单票局部 vs 包级门禁边界，以及票据是否保持 Draft 由实施主控初始化；实施从 `dev-loop status` 开始，按其列出的动作推进。"
@@ -139,8 +137,7 @@
       },
       "gates": [
         "owner_confirmed",
-        "pkg_bound",
-        "role:pe?"
+        "pkg_bound"
       ],
       "style": "dashed"
     },
@@ -152,8 +149,7 @@
       },
       "gates": [
         "owner_confirmed",
-        "pkg_bound",
-        "role:pe?"
+        "pkg_bound"
       ],
       "style": "solid"
     },

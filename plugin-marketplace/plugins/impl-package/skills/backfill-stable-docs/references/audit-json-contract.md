@@ -8,7 +8,7 @@
     {
       "id": "docs/implementations/example::DD-1",
       "origin": "gap-catching",
-      "source": "docs/implementations/example/gate.md#durable-deltas",
+      "source": "docs/implementations/example/.impl-package/state.json#/attemptHistory/0/gate/durableDeltas",
       "destination": "docs/module-knowledge/example.md",
       "statement": "<durable fact>",
       "comparisonCommit": "<Git commit>",

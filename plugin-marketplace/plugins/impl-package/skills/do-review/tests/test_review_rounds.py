@@ -11,6 +11,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -425,8 +426,15 @@ class ReviewRoundsTests(unittest.TestCase):
         with mock.patch.object(sys, "path", [str(runtime_scripts), *sys.path]):
             from impl_package_runtime import cmd_trail
             with mock.patch.object(cmd_trail, "dispatch_admission", return_value=[]):
+                summary = {
+                    "_lifecycle": SimpleNamespace(frozen=False),
+                    "_documents": [
+                        {"id": "T01", "publicationStatus": "approved"},
+                        {"id": "T02", "publicationStatus": "approved"},
+                    ],
+                }
                 with self.assertRaisesRegex(cmd_trail.StateError, "requires a matching plan"):
-                    cmd_trail._validate_actual_dispatch(self.package, event, [])
+                    cmd_trail._validate_actual_dispatch(self.package, event, [], summary)
         plan_guard.validate_dispatch(self.package, {"mode": "fix", "subject": "ticket:T02"})
         ledger_text = self.ledger.read_text(encoding="utf-8")
         self.ledger.write_text(ledger_text.replace("`T01`", "`TYPO`"), encoding="utf-8")

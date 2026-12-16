@@ -1,0 +1,74 @@
+schemaVersion: "3.7"
+apiOperations:
+  - id: ListActionItems
+    caller: 已登录成员；权限与范围沿用既有列表
+    permission: 沿用既有列表读取权限
+    scope: 当前成员可读范围与既有筛选
+    transport: GET /api/v1/action-items
+    request: '新增查询参数 dismissed?: "exclude" | "only"（缺省 exclude）'
+    response: ListActionItemsResponseDto；items[] 为 ActionItemDto；dismissed=only 时无 groups
+    idempotencyConcurrency: 只读
+    errors: 沿用既有；非法 dismissed 值走 DTO 校验的统一拒绝
+  - id: ProjectSummary
+    caller: 同既有
+    permission: 沿用既有
+    scope: 同既有
+    transport: GET /api/v1/action-items/project-summary
+    request: 同既有
+    response: 同既有；数量已排除本人忽略项
+    idempotencyConcurrency: 只读
+    errors: 同既有
+  - id: DismissActionItem
+    caller: 已登录用户成员（actorType=user）；订阅可用；本人可读该事项（canReadActionItem）；不新增 permission key
+    permission: 沿用既有；不新增 permission key
+    scope: 事项所属来源锁内
+    transport: POST /api/v1/action-items/:id/dismiss，:id 为 URL 编码 dedupeKey
+    request: 无 body
+    response: 'DismissActionItemResponseDto { dedupeKey: string; dismissed: true }（既有）'
+    idempotencyConcurrency: 天然幂等；createMany skipDuplicates；仅首次插入写审计；在事项来源锁内重读事项状态并判定
+    errors: 404 ACTION_ITEM_NOT_FOUND；409 ACTION_ITEM_DISMISS_NOT_ALLOWED；403 ACTION_ITEM_DISMISS_FORBIDDEN；订阅不可用沿用既有
+  - id: RestoreActionItem
+    caller: 已登录用户成员；仅删除本人记录，不检查事项可读性，不查询事项内容
+    permission: 沿用既有；不新增 permission key
+    scope: 本人成员记录
+    transport: POST /api/v1/action-items/:id/restore
+    request: 无 body
+    response: 'RestoreActionItemResponseDto { dedupeKey: string; restored: boolean }'
+    idempotencyConcurrency: 幂等；按 (org, 本人成员, dedupeKey) 删除；无记录返回 restored:false 且不写审计；实际删除时同事务写审计
+    errors: 403 ACTION_ITEM_DISMISS_FORBIDDEN（非用户成员）；订阅不可用沿用既有
+persistenceModels:
+  - id: ActionItemDismissal
+    identity: 表 action_item_dismissals；主键 id；唯一 (organizationId, membershipId, dedupeKey)、(organizationId, id)
+    fields:
+      - {name: id, type: text, nullable: false, note: 主键}
+      - {name: organizationId, type: text, nullable: false, note: 租户}
+      - {name: membershipId, type: text, nullable: false, note: 忽略的成员}
+      - {name: dedupeKey, type: text, nullable: false, note: 对应 action_items.dedupe_key}
+      - {name: businessDate, type: date, nullable: false, note: 仅作信息，不再用于过期判断}
+      - {name: createdAt, type: timestamp, nullable: false, note: 忽略时间}
+    nullability: 字段均非空
+    relations: 外键组织、(organizationId, membershipId) → 成员；不引用 action_items
+    uniqueness: (organizationId, membershipId, dedupeKey)；(organizationId, id)
+    lifecycle: dismiss 插入；restore 删除本人记录；同步在创建 / 重开前与关闭后按 (organizationId, dedupeKey) 清除；普通更新不清除；记录不可更新
+    retention: 历史“今天没填”忽略行保留；AuditLog 不物理删除
+crossModuleSeams:
+  - id: ActionItemSource.isTaskTypeDismissible
+    producer: 来源模块实现（现金日账来源对 billing.cash_reconciliation_required 返回 true；每日缺失来源对三类 billing.daily_*_missing 返回 true）
+    consumer: Action Center 消费；注册表按事项 sourceType 找到来源再询问其类型
+    payload: '类型级布尔 ActionItemSource.isTaskTypeDismissible?(taskType: string): boolean；缺省或未实现 = 不可忽略'
+    delivery: 每次响应与每次 dismiss 现算，不落库
+    ordering: 与 DISMISSIBLE_TASK_TYPES（“今天没填”的当天有效期过滤）互不依赖
+    failureRecovery: 来源模块；新来源默认不可忽略，不破坏既有来源
+publicReadModels:
+  - id: ActionItemDto.canDismiss
+    fields: [canDismiss]
+    visibility: 所有 DTO 生产者字段语义一致；企业端税务顾问财务详情恒为 false
+    freshness: 按当前调用者与事项状态现算
+  - id: PendingListDismissFilter
+    fields: [dismissed, dedupeKey, status, groups]
+    visibility: 默认列表、项目汇总、工作台首页待办、概览与用户 MCP 清单共用有效忽略排除
+    freshness: 忽略后列表与计数立即反映（同请求读取）
+  - id: TodoViewRowRule
+    fields: [assigneeLine, assignButton, dismissButton, ignoredView]
+    visibility: 负责人行与按钮显示规则、已忽略视图、折叠行批量处理
+    freshness: 忽略 / 恢复成功后刷新待办列表、项目汇总、工作台首页与概览缓存

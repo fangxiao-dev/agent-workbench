@@ -119,6 +119,31 @@ def _chapter_label(heading: dict[str, Any]) -> str:
     return f"“{heading['title']}”"
 
 
+def chapter_coverage_findings(
+    headings: list[dict[str, Any]],
+    covered: set[int],
+    not_required: set[int],
+    spec_label: str = "spec.md",
+) -> list[str]:
+    """Unclassified section headings under the parent/child coverage rules (3.7 §5)."""
+    findings: list[str] = []
+    for heading in headings:
+        if heading["sectionSeven"]:
+            continue
+        is_covered = heading["index"] in covered or heading["index"] in not_required
+        if not is_covered and heading["level"] == 3 and heading["parent"] is not None:
+            is_covered = heading["parent"] in covered or heading["parent"] in not_required
+        if not is_covered and heading["level"] == 2:
+            # 只有子节的父标题：所有子节都已分类即视为已分类
+            children = [item for item in headings if item["parent"] == heading["index"]]
+            is_covered = bool(children) and all(item["index"] in covered or item["index"] in not_required for item in children)
+        if not is_covered:
+            findings.append(
+                f"{spec_label} {_chapter_label(heading)} 未分类；请在 acceptance.yaml 的 rules[].source[] 引用该章节，或加入 unacceptedSections[]。"
+            )
+    return findings
+
+
 def _spec_coverage_findings(
     text: str,
     rule_rows: list[dict[str, str]],
@@ -156,22 +181,7 @@ def _spec_coverage_findings(
         heading["index"]
         for heading in resolve_references(no_acceptance_value, no_acceptance_label, allow_none=True)
     )
-
-    excluded_titles = {"Journeys", "Rule Matrix", "Required Suites"}
-    for heading in headings:
-        if heading["sectionSeven"] or heading["title"] in excluded_titles or heading["plainTitle"] in excluded_titles:
-            continue
-        is_covered = heading["index"] in covered or heading["index"] in not_required
-        if not is_covered and heading["level"] == 3 and heading["parent"] is not None:
-            is_covered = heading["parent"] in covered or heading["parent"] in not_required
-        if not is_covered and heading["level"] == 2:
-            # 只有子节的父标题：所有子节都已分类即视为已分类
-            children = [item for item in headings if item["parent"] == heading["index"]]
-            is_covered = bool(children) and all(item["index"] in covered or item["index"] in not_required for item in children)
-        if not is_covered:
-            findings.append(
-                f"{spec_label} {_chapter_label(heading)} 未分类；请在 §7 Rule Matrix 增加引用该章节的规则行，或加入‘无需验收的章节’行。"
-            )
+    findings.extend(chapter_coverage_findings(headings, covered, not_required, spec_label))
     return findings
 
 

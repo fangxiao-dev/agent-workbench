@@ -212,6 +212,7 @@ def main() -> int:
         return 1
     print(json.dumps({"kind": "fact", "subject": "attempt", "key": "review.terminal_summary", "value": {
         "reviewRunId": args.run, "comparisonHead": head, "safetyApplicable": "Track D" in verdicts,
+        "architectureApplicable": "Track B" in verdicts,
         "results": [{"track": t, "verdict": "PASS", "reviewedHead": head, "artifact": references[k]}
                     for k, t in tracks.items()]}}, ensure_ascii=False))
     return 0

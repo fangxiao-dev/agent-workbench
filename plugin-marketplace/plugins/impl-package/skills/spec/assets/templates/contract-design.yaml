@@ -1,0 +1,36 @@
+schemaVersion: "3.7"
+# 仅当 package.yaml 的 assessment.contractDesign.disposition = detailed 时存在。
+# 四类数组的 id 集合必须分别与 package.yaml 的 assessment.surfaces 同类别集合逐一相等。
+apiOperations: []
+# - id: ExampleOperation
+#   caller: 调用者（谁、在什么条件下可调用）
+#   permission: 需要的能力与资源范围
+#   scope: 资源作用域
+#   transport: 传输路径（HTTP 写 method/route）
+#   request: 请求 DTO 字段、类型、可空性
+#   response: 响应 DTO 字段、类型、可空性
+#   idempotencyConcurrency: 幂等键、CAS/并发边界、重复与 stale 请求结果
+#   errors: 稳定错误码与状态映射
+persistenceModels: []
+# - id: ExampleModel
+#   identity: 主键、租户/所有权键与业务唯一性
+#   fields:
+#     - {name: id, type: text, nullable: false, note: 主键}
+#   nullability: 可空字段说明
+#   relations: 关系、基数、lineage 与跨 owner 引用边界
+#   uniqueness: 唯一约束
+#   lifecycle: 生命周期、可变/不可变边界、CAS 与清理
+#   retention: 保留、删除与兼容语义
+crossModuleSeams: []
+# - id: ExampleSeam
+#   producer: 产出方
+#   consumer: 消费方
+#   payload: typed payload 与 authority
+#   delivery: 同步/异步、顺序与去重保证
+#   ordering: 顺序要求
+#   failureRecovery: 失败表面、重试与恢复 owner
+publicReadModels: []
+# - id: ExampleReadModel
+#   fields: [字段名或字段对象]
+#   visibility: 可见范围、权限与敏感字段排除
+#   freshness: 新鲜度、兼容行为与部分状态语义

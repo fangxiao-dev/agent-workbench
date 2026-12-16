@@ -140,10 +140,6 @@ def expand_roots(project_root: Path, paths: list[str]) -> list[Path]:
     return [resolve_project_path(project_root, value) for value in paths if resolve_project_path(project_root, value).is_dir()]
 
 
-def expand_targets(project_root: Path, paths: list[str]) -> list[Path]:
-    return [resolve_project_path(project_root, value) for value in paths if resolve_project_path(project_root, value).exists()]
-
-
 def path_matches_ignore(relative_path: str, ignored: list[dict[str, str]]) -> dict[str, str] | None:
     candidate = relative_path.replace("\\", "/")
     return next((item for item in ignored if candidate == item["path"] or candidate.startswith(item["path"].rstrip("/") + "/")), None)

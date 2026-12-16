@@ -8,10 +8,9 @@ updated: 2026-09-07
 - [待验证] 初始 Decision Gate 前需要关闭会改变 Decision、Spec、authority、delivery path 或 Acceptance Semantics 的未知项；同一 package 的后续更新直接沿用 initial approval。（证据: R2）
 - [待验证] Focused PRD 只固化跨场景的产品问题与业务可读性标准；UI、多角色、自动决策、外部交接、MVP/POC 等案例结构按需求信号条件触发，不因单一成功案例升级为通用必填模板。（证据: R3）
 - [待验证] 初版把已确认的口头/文档产品承诺固化进当前 D/S；后续请求默认是 current D/S 的 delta，未再次提及不构成删除，只有显式替换、修改或废弃才改变现行承诺。（证据: R4）
-- [已确认] 每个新建或被修订的 Spec 都生成从属 `contract-design.md`；默认 `detailed`，只有 `spec.md` 已完整承担精确语义时才使用 `not-required` 并写明理由。文件不新增独立 revision、approval 或生命周期。（证据: R5, R7）
+- [已确认] 每个新建或被修订的 Spec 都声明 `assessment.contractDesign.disposition`；默认 `detailed` 并提交 `contract-design.yaml`，只有 `spec.md` 已完整承担精确语义时才使用 `not-required` 并写明理由。文件不新增独立 revision、approval 或生命周期。（证据: R5, R7）
 - [待验证] Contract 漏检优化先收敛在 Spec 阶段，不因单次事故同时扩张 Plan、Task 验收或其他下游流程。（证据: R6）
 - [待验证] Spec Gate 规则表达跨业务场景成立的 contract invariant；具体事故只作为 eval，不进入正式流程规则。（证据: R6）
-- [已确认 · 2026-09-07] `常见误判`按真重复、执行提醒、纯回归测试价值三分：真重复只保留一个权威定义并用指针承接，执行提醒下沉到按需读取的 reference，只有不需要主控预先知道的内容进入 evals。（证据: R8）
 
 ## 决策记录（滚动，最近 ≤5 轮）
 
@@ -21,7 +20,7 @@ updated: 2026-09-07
 
 ### R5 · 2026-08-11
 
-- 待验证「前置合同设计与实时范围」— 每次 Spec 创建或更新首先整体重建当前 API、persistence、seam 与 public read-model 范围，只保存 current truth；设计中新发现 surface 立即更新范围。精确结构是否拆出由 `contract-design.md` disposition 表达；Gate 不把首次设计 DTO/schema 当作常规职责。
+- 待验证「前置合同设计与实时范围」— 每次 Spec 创建或更新首先整体重建当前 API、persistence、seam 与 public read-model 范围，只保存 current truth；设计中新发现 surface 立即更新范围。精确结构是否拆出由 `contract-design.yaml` disposition 表达；Gate 不把首次设计 DTO/schema 当作常规职责。
 
 ### R6 · 2026-08-13
 
@@ -30,11 +29,11 @@ updated: 2026-09-07
 
 ### R7 · 2026-08-14
 
-- 采纳 `contract-design.md` 作为每个新建或被触及 Spec 的强制从属产物；允许 `not-required`，但理由必须证明精确语义已由 `spec.md` 完整承担。
+- 采纳 `contract-design.yaml` / `not-required` 作为每个新建或被触及 Spec 的从属合同声明；允许 `not-required`，但理由必须证明精确语义已由 `spec.md` 完整承担。
 - 采纳 touch-time backfill；未触及的旧 package 不做批量迁移。
 - 明确额外 independent review 只由 accepted Track C / Spec fidelity finding 触发，不加入初始 Spec Gate。
 - [已确认 · 2026-09-05] owning-stage 主 thread 直接更新业务文档并裁决语义，运行状态仍由主 thread 调用语义 CLI 更新；不引入记账 subagent 作为第二个 writer。
 
 ### R8 · 2026-09-07
 
-- 采纳 T7 的三分机制：`req-align` 主路径不逐步重复结构性误判提示；已有规则由对应 reference 承载，主路径只保留按需读取指针，纯回归价值由 evals 覆盖。
+- `req-align` 主路径不逐步重复结构性提示；已有规则由对应 reference 承载，主路径只保留按需读取指针。

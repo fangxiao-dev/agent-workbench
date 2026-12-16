@@ -1,0 +1,49 @@
+schemaVersion: "3.7"
+# 与包目录名一致
+packageId: 2026-01-01-topic-slug
+slug: topic-slug
+created: 2026-01-01
+assessment:
+  # 四类 surface 数组均可为空；对象 id 在包内全局唯一，详细合同存在时
+  # contract-design.yaml 同类别 id 集合必须与这里逐一相等。
+  surfaces:
+    apiOperations: []
+    # - id: ExampleOperation
+    #   summary: 业务动作、写入哪些状态/字段、允许执行的状态
+    persistenceModels: []
+    # - id: ExampleModel
+    #   summary: 身份、所有权与生命周期要点
+    crossModuleSeams: []
+    # - id: ExampleSeam
+    #   summary: producer 与 consumer、payload 与失败恢复
+    publicReadModels: []
+    # - id: ExampleReadModel
+    #   summary: 可见范围、字段语义与新鲜度
+  # 只登记包自身事实，可多选：
+  # cross-scope-or-module-write | permission-tenant-privacy | idempotency-data-integrity |
+  # external-side-effect | cross-package-shared-file | concurrency-timing-retry-recovery |
+  # migration-compatibility
+  riskSignals: []
+  decision:
+    # initial | follow-up | spec-only
+    route: initial
+    # 存在真实方向比较时逐项列出；0 或 1 项表示没有真实比较
+    viableDirections: []
+    directionChanged: false
+    # none | add | modify | remove
+    productPromiseDelta: none
+    # 轻量 Decision 必填：仓库相对路径，或 decision.md 内锚点
+    currentProductDefinition: null
+  contractDesign:
+    # detailed | not-required
+    disposition: detailed
+    # not-required 时必填
+    reason: null
+    # not-required 时必填非空：spec.md 承担精确语义的章节引用
+    specSections: []
+specGate:
+  # draft | passed | blocked
+  status: draft
+  approvedBy: null
+  approvedAt: null
+  blockers: []

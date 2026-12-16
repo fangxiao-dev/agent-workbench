@@ -4,14 +4,14 @@
 2. **Planned**：当前 attempt 的 plan 与 Composition 已批准。
 3. **Active**：`.impl-package/state.json` 已初始化并有下一动作。
 4. **Gate open**：实施/验证仍未形成 terminal verdict。
-5. **Terminal**：`gate.md` 为 `pass | fail | defer`。
+5. **Terminal**：当前 Attempt 的 state `attemptHistory[].gate.verdict` 为 `pass | fail | defer`（`lifecycle` 由该记录推导，不单独持久化）。
 6. **Backfilled/retired**：durable delta 已处理，且 package 不再提供未消费的稳定知识。
 
 生命周期从当前 artifact 和状态派生，不保存独立 Status/version registry。`blocked` 是可恢复状态，不是 terminal。terminal 后继续实现必须创建 patch attempt。
 
 D/S/P 只是可选的可读别名；initial Decision/Spec/Plan bundle 只保留一次最终 owner approval，普通编辑和后续 package 更新均直接沿用该 approval。Git commit 是跨 session 比较和历史审计的唯一版本锚点。
 
-`contract-design.md` 是当前 `spec.md` 的从属 artifact：与 `spec.md` 共用 Status、审批与 Spec Gate，没有独立 alias、revision、状态或生命周期。每个新建或被修订的 Spec 都生成该文件；默认 `Disposition: detailed`，精确语义已由 `spec.md` 完整承担时使用 `Disposition: not-required` 并写明理由。未触及的既有 Spec 在下次修订时补齐。
+`package.yaml`、`acceptance.yaml` 与（`disposition = detailed` 时的）`contract-design.yaml` 是当前 `spec.md` 的从属合同文件：共用审批与 Spec Gate，没有独立 alias、revision、状态或生命周期。disposition 与理由写在 `package.yaml` 的 `assessment.contractDesign`；`not-required` 时不得存在 `contract-design.yaml`，并须写非空 `reason` 与可解析到 `spec.md` 标题的 `specSections[]`。旧格式包冻结、不迁移。
 
 ## 定位 package
 

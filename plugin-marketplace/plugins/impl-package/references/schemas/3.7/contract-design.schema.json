@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "impl-package/3.7/contract-design.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "apiOperations", "persistenceModels", "crossModuleSeams", "publicReadModels"],
+  "properties": {
+    "schemaVersion": { "const": "3.7" },
+    "apiOperations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "caller", "permission", "scope", "transport", "request", "response", "idempotencyConcurrency", "errors"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/slug" },
+          "caller": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "permission": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "scope": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "transport": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "request": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "response": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "idempotencyConcurrency": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "errors": { "$ref": "common.schema.json#/$defs/nonEmptyString" }
+        }
+      }
+    },
+    "persistenceModels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "identity", "fields", "nullability", "relations", "uniqueness", "lifecycle", "retention"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/slug" },
+          "identity": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "type", "nullable", "note"],
+              "properties": {
+                "name": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+                "type": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+                "nullable": { "type": "boolean" },
+                "note": { "type": "string" }
+              }
+            }
+          },
+          "nullability": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "relations": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "uniqueness": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "lifecycle": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "retention": { "$ref": "common.schema.json#/$defs/nonEmptyString" }
+        }
+      }
+    },
+    "crossModuleSeams": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "producer", "consumer", "payload", "delivery", "ordering", "failureRecovery"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/slug" },
+          "producer": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "consumer": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "payload": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "delivery": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "ordering": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "failureRecovery": { "$ref": "common.schema.json#/$defs/nonEmptyString" }
+        }
+      }
+    },
+    "publicReadModels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "fields", "visibility", "freshness"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/slug" },
+          "fields": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+                { "type": "object" }
+              ]
+            }
+          },
+          "visibility": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "freshness": { "$ref": "common.schema.json#/$defs/nonEmptyString" }
+        }
+      }
+    }
+  }
+}

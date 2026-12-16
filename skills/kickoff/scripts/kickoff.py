@@ -63,19 +63,17 @@ def build_parser():
     command.add_argument("--prototype", required=True, metavar="PATH|none",
                          help="原型路径；无原型显式传 none")
     command.add_argument("--discover", choices=["on", "off"], default="on", help="探索环节开关（默认 on）")
-    command.add_argument("--pe", choices=["on", "off"], default="on", help="常驻 PE 开关（默认 on）")
     command.add_argument("--plan", choices=["on", "off"], default="on", help="计划环节开关（默认 on）")
     command.add_argument("--force", action="store_true", help="覆盖已存在的状态文件")
 
     command = sub.add_parser("confirm", help="Owner 确认（唯一必停点）")
     command.add_argument("--pkg")
     command.add_argument("--state")
-    command.add_argument("--note", default="")
 
-    command = sub.add_parser("register", help="登记角色 PE / reviewer / plan-reviewer")
+    command = sub.add_parser("register", help="登记角色 reviewer / plan-reviewer")
     command.add_argument("--pkg")
     command.add_argument("--state")
-    command.add_argument("--role", choices=["pe", "reviewer", "plan-reviewer"], required=True)
+    command.add_argument("--role", choices=["reviewer", "plan-reviewer"], required=True)
     command.add_argument("--agent-id", required=True)
     command.add_argument(
         "--label",
@@ -94,7 +92,7 @@ def build_parser():
     command.add_argument("--stage", choices=engine.TRIAGE_STAGES, required=True)
     command.add_argument("--added", type=int, default=0)
     command.add_argument("--cut", type=int, default=0)
-    command.add_argument("--pe", type=int, default=0)
+    command.add_argument("--owner", type=int, default=0)
     command.add_argument("--rejected", type=int, default=0)
     command.add_argument(
         "--verdict",

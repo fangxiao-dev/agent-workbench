@@ -166,7 +166,7 @@ footer{margin-top:56px;font:12px var(--mono);color:var(--muted)}
       <div class="step"><div class="k">07 · do-review</div><div class="t">新组确认</div><div class="d">全范围再审一轮，收敛</div><code class="c">--succeeds</code></div>
       <div class="step"><div class="k">08 · dev-with-track</div><div class="t">导出并满足</div><div class="d">审阅证据 + 套件证据</div><code class="c">export → satisfy</code></div>
     </div>
-    <div class="loopback">↺ 复审 FAIL 回到修复 · 5 轮封顶由新组接替<span></span>所有票满足后进入终审（create --terminal，可选 Track B）</div>
+    <div class="loopback">↺ 复审 FAIL 回到修复 · 5 轮封顶由新组接替<span></span>所有票满足后进入终审（create --terminal，Track B 按合同表面条件触发）</div>
   </section>
 
   <section>
@@ -197,7 +197,7 @@ const ZONES=[
 ];
 const N=[
  // 需求对齐
- {id:'kickoff',z:'align',kind:'sm',main:1,role:'想法 → 可开工：复述、调研、PE 对齐、设计审、计划审',
+ {id:'kickoff',z:'align',kind:'sm',main:1,role:'想法 → 可开工：复述、调研、设计审、计划审',
   what:'把“从想法到可开工”的老流程串成主链，由 kickoff.py 状态机管理输入契约、角色登记、分诊轮次和阶段门禁。',when:'/kickoff，或“按老流程启动一个新需求”。',out:'可以开工的 Decision / Spec / Plan，以及一段人话汇报。'},
  {id:'req-discover',z:'align',main:1,role:'对齐前先理解材料，找出冲突与关键未知',
   what:'梳理 investigations 与调研材料，澄清探索目标，形成方向决策的依据。',when:'想法还模糊，或 req-align 缺起草依据。',out:'方向依据、待决问题清单。'},
@@ -213,7 +213,7 @@ const N=[
   what:'多方案的丢弃式原型；需要挂进真实应用外壳时用 preview-design。',when:'状态模型或 UI 形状没想清楚。',out:'选定的形状，回流到 Spec。'},
  // 设计与计划
  {id:'impl-planning',z:'plan',main:1,role:'从批准的合同生成 Plan、Ticket 与 DAG',
-  what:'按可独立验收的交付切片拆 Ticket，写依赖边（implementation / acceptance / release）与验证计划。只建合同，不维护运行状态。',when:'Decision / Spec 已批准。',out:'plan.md、tickets/、依赖图。'},
+  what:'按可独立验收的交付切片拆 Ticket，写依赖边（implementation / acceptance / release）与验证计划。只建合同，不维护运行状态。',when:'Decision / Spec 已批准。',out:'plan.yaml、tickets/*.yaml、依赖图。'},
  {id:'plan-review',z:'plan',main:1,role:'审 Plan / Ticket / DAG 的可行性与风险',
   what:'full-review 用模板简报，至少一位 fresh reviewer；命中数据完整性、跨模块写入等信号必须走 full-review。',when:'Plan 初次成形，或同一 Attempt 内重切票。',out:'approval，或受影响范围的 findings。'},
  {id:'codebase-design',z:'plan',role:'模块深度、接缝、locality 的共同语汇',
@@ -232,7 +232,7 @@ const N=[
   what:'查遗漏需求、scope creep、状态机与跨模块 seam 是否与合同一致。',when:'每个全范围轮的默认轨。',out:'verdict + findings 索引。'},
  {id:'safety-review',z:'review',kind:'agent',role:'Safety · 数据完整性、权限、并发、外部副作用',
   what:'条件触发的附加轨，不是默认第四轨。',when:'diff 触及安全信号时由主控追加。',out:'verdict + findings 索引。'},
- {id:'architecture',z:'review',kind:'agent',role:'架构设计；review mode 提供终审可选 Track B',
+ {id:'architecture',z:'review',kind:'agent',role:'架构设计；review mode 提供终审条件 Track B（触发比 Safety 更敏感）',
   what:'design mode 提出对象、职责、状态和接口的形状；review mode 按证据评估设计或实现，终审 checkpoint 只答 Q1–Q3。',when:'需要架构方案或独立审查；终审时外层（页面、接口、编排）有改动。',out:'方案与取舍；或 verdict + findings 索引。'},
  // 验证
  {id:'run-acceptance',z:'verify',main:1,role:'协调独立验收者走查 Journey',

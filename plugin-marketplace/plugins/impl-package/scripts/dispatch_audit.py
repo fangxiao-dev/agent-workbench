@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from situation import FACT_KEYS, LEGACY_FACT_KEYS, _dispatch_is_running
+from impl_package_runtime.admission import FACT_KEYS, LEGACY_FACT_KEYS, _dispatch_is_running
 
 TRAIL_ARCHIVE_RE = re.compile(r"^trail\.(\d{3})\.jsonl$")
 

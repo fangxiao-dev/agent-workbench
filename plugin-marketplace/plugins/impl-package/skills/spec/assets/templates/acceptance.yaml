@@ -1,0 +1,59 @@
+schemaVersion: "3.7"
+journeys:
+  - id: J1
+    # 用 Owner 语言写终态
+    title: 终态标题
+    # 由 harness 预置的账号、权限、种子与脚手架；无则 null
+    preparation: null
+    evidence:
+      # browser | playwright
+      mode: browser
+      # mode=playwright 时必填：点名 step 与要测量的量
+      playwrightReason: null
+      # mode=playwright 时必填非空：本 Journey 的 step ID
+      playwrightSteps: []
+    steps:
+      - id: J1-S1
+        role: 页面步执行角色
+        # page | file | record；第 1 步不能是 record
+        entryType: page
+        # page 必填可见控件名；file/record 必须为 null
+        control: 可见控件名
+        operationEntry: 操作入口
+        observationSurface: 观察表面
+        expected: 可观察预期
+        # 第 1 步必须为 null
+        handoff: null
+        # 可选：显式影响路径/文件；缺省时影响计算视为不可推出
+        covers: []
+# 涉及权限或数据范围的步骤二选一：写 variants + dataToRead，或写 notApplicableReason
+journeyVariants:
+  - stepId: J1-S1
+    notApplicableReason: 纯展示步骤，无权限或数据范围变化
+rules:
+  - id: R1
+    statement: 规则陈述
+    # spec.md 章节引用：§N、§N.M 或标题原文；每项须唯一解析到 H2/H3
+    source: ["§1"]
+    suiteId: S1
+    oracle: 可观察 oracle
+suites:
+  - id: S1
+    # rule | safety
+    kind: rule
+    # ticket | package
+    scope: ticket
+    entry: 具体入口与路径
+    environment: 明确的环境字符串
+    covers: []
+# 每项须唯一解析到 spec.md H2/H3；无则 []
+unacceptedSections: []
+# 无 kind=safety, scope=package 套件时必填非空：未触及 safety 边界的理由
+safetyRationale: 未触及 tenant、RBAC/privacy、幂等或数据完整性
+ruleChanges:
+  # skip | none | changes
+  mode: skip
+  changes: []
+  # - id: HR-001
+  #   action: add | modify | remove
+  #   collection: 分册

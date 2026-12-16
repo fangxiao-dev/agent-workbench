@@ -15,11 +15,9 @@ from .state_core import (
     ACTIVE_TRAIL_NAME,
     ATTEMPT_ARCHIVE_PATH,
     ATTEMPT_ID_RE,
-    ER_ENTRY_RE,
     EXECUTION_PATH,
-    GATE_PATH,
     Lifecycle,
-    PUBLICATION_RE,
+    STATE_PATH,
     RETIRED_DISPATCH_FIELDS,
     StateError,
     TERMINAL_VERDICTS,
@@ -237,99 +235,103 @@ def _valid_successor(package: Path, successor: Any, identifier: str, attempt: st
     return True
 
 
-def _gate_info(package: Path, repo: Path) -> dict[str, Any] | None:
-    path = package / GATE_PATH
-    if not path.exists():
+def _gate_from_state(state: Any, attempt: str) -> dict[str, Any] | None:
+    if not isinstance(state, dict):
         return None
-    text = _read(path)
-    verdict = re.search(r"(?m)^- Verdict:\s*(pass|fail|blocked|defer)\s*$", text)
-    attempt = re.search(r"(?m)^- Attempt:\s*([^\s]+)\s*$", text)
-    commit = re.search(r"(?m)^- Comparison commit:\s*([0-9a-fA-F]{7,64})\s*$", text)
-    if not verdict or not attempt or not commit:
-        raise StateError("gate.md is missing Verdict, Attempt, or Comparison commit")
-    return {"verdict": verdict.group(1), "attempt": attempt.group(1), "commit": _validate_commit(repo, commit.group(1))}
+    history = state.get("attemptHistory")
+    if not isinstance(history, list):
+        return None
+    row = next((item for item in history if isinstance(item, dict) and item.get("id") == attempt), None)
+    gate = row.get("gate") if isinstance(row, dict) else None
+    return gate if isinstance(gate, dict) else None
 
 
-def _lifecycle(package: Path, attempt: str, repo: Path) -> Lifecycle:
-    gate = _gate_info(package, repo)
-    if gate and gate["attempt"] == attempt and gate["verdict"] in TERMINAL_VERDICTS:
+def _lifecycle_from_state(state: Any, attempt: str) -> Lifecycle:
+    gate = _gate_from_state(state, attempt)
+    if gate and gate.get("verdict") in TERMINAL_VERDICTS:
         return Lifecycle(attempt, "frozen", gate)
-    return Lifecycle(attempt, "active", gate if gate and gate["attempt"] == attempt else None)
+    return Lifecycle(attempt, "active", gate)
 
 
-def _approve_ticket(document: dict[str, Any]) -> None:
-    """Publish a Draft Ticket once; runtime state never projects into it."""
-    if document["publication"] == "Approved":
+def _lifecycle(package: Path, attempt: str, repo: Path | None = None) -> Lifecycle:
+    del repo
+    path = package / STATE_PATH
+    state = _load_json(path) if path.is_file() else None
+    return _lifecycle_from_state(state, attempt)
+
+
+def _approve_ticket(package: Path, document: dict[str, Any]) -> None:
+    """Publish a Draft Ticket YAML once; runtime state never projects into it."""
+    if document.get("publicationStatus") == "approved":
         return
-    text = PUBLICATION_RE.sub(lambda match: f"{match.group(1)}Approved", document["text"], count=1)
-    _write_text(document["path"], text)
-    document.update({"text": text, "publication": "Approved"})
+    path = package / document["path"]
+    text = _read(path)
+    updated, count = re.subn(
+        r"(?m)^(publicationStatus:[ \t]*)(['\"]?)draft\2([ \t]*(?:#.*)?)$",
+        lambda match: f"{match.group(1)}{match.group(2)}approved{match.group(2)}{match.group(3)}",
+        text,
+        count=1,
+    )
+    if count != 1:
+        raise StateError(f"Ticket {document.get('id')} YAML is missing a top-level publicationStatus: draft line")
+    _write_text(path, updated)
+    document["publicationStatus"] = "approved"
 
 
 def _execution_record_path(package: Path, attempt: str) -> Path:
-    return package / EXECUTION_PATH / attempt / "execution-record.md"
-
-
-def _new_execution_record(attempt: str) -> str:
-    return f"# Execution Record · {attempt}\n\n- Attempt: {attempt}\n- Lifecycle: active\n- Gate: open\n\n> 记录执行 judgment 与审计上下文；active checkpoint 由 state.json 管理。\n"
+    return package / EXECUTION_PATH / attempt / "execution-record.jsonl"
 
 
 def _ensure_execution_record(package: Path, attempt: str) -> Path:
     path = _execution_record_path(package, attempt)
     if not path.exists():
-        _write_text(path, _new_execution_record(attempt))
-    metadata = _parse_execution_record(path, attempt, entries=False)[0]
-    if metadata["attempt"] != attempt:
-        raise StateError(f"Execution Record Attempt mismatch: {path}")
+        _write_text(path, "")
     return path
 
 
-def _entry_field(block: str, name: str, *, optional: bool = False) -> str | None:
-    match = re.search(rf"(?m)^- {re.escape(name)}:\s*(.*?)\s*$", block)
-    if match:
-        return match.group(1)
-    if optional:
-        return None
-    raise StateError(f"Execution Record entry is missing {name}")
+def _read_execution_records(package: Path, attempt: str, *, strict: bool = True) -> list[dict[str, Any]]:
+    """Read and validate execution/<attempt>/execution-record.jsonl (schema + contiguous id/seq)."""
+    from . import package_model
+
+    path = _execution_record_path(package, attempt)
+    if not path.is_file():
+        return []
+    label = f"execution/{attempt}/execution-record.jsonl"
+    records: list[dict[str, Any]] = []
+    problems: list[str] = []
+    expected_seq = 1
+    for lineno, line in enumerate(_read(path).splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            problems.append(f"{label}:{lineno}: invalid JSON: {exc.msg}")
+            expected_seq += 1
+            continue
+        messages = package_model.validate_schema(record, "execution-record.schema.json", label)
+        if messages:
+            problems.extend(f"{label}:{lineno}: {message.split(':', 1)[-1].strip()}" for message in messages)
+            expected_seq += 1
+            continue
+        if record.get("id") != f"{attempt}-ER-{expected_seq}":
+            problems.append(f"{label}:{lineno}: id: expected {attempt}-ER-{expected_seq}")
+        if record.get("seq") != expected_seq:
+            problems.append(f"{label}:{lineno}: seq: expected {expected_seq}")
+        records.append(record)
+        expected_seq += 1
+    if strict and problems:
+        raise StateError("invalid execution record:\n" + "\n".join(problems))
+    return records
 
 
-def _parse_execution_record(path: Path, expected_attempt: str | None = None, *, entries: bool = True) -> tuple[dict[str, str], list[dict[str, Any]]]:
-    text = _read(path)
-    heading = re.search(r"(?m)^# Execution Record · ([^\s]+)\s*$", text)
-    attempt = re.search(r"(?m)^- Attempt:\s*([^\s]+)\s*$", text)
-    lifecycle = re.search(r"(?m)^- Lifecycle:\s*(active|frozen)\s*$", text)
-    gate = re.search(r"(?m)^- Gate:\s*(open|pass|fail|blocked|defer)\s*$", text)
-    if not heading or not attempt or not lifecycle or not gate:
-        raise StateError(f"invalid Execution Record header: {path}")
-    if heading.group(1) != attempt.group(1) or (expected_attempt and attempt.group(1) != expected_attempt):
-        raise StateError(f"Execution Record Attempt mismatch: {path}")
-    if not entries:
-        return {"attempt": attempt.group(1), "lifecycle": lifecycle.group(1), "gate": gate.group(1)}, []
-    matches = list(ER_ENTRY_RE.finditer(text))
-    parsed: list[dict[str, Any]] = []
-    previous = 0
-    seen: set[str] = set()
-    for index, match in enumerate(matches):
-        record_id, number, purpose = match.group(1), int(match.group(2)), match.group(3)
-        if not record_id.startswith(attempt.group(1) + "-ER-") or record_id in seen or number <= previous:
-            raise StateError(f"invalid Execution Record ID sequence: {record_id}")
-        seen.add(record_id)
-        previous = number
-        block = text[match.end(): matches[index + 1].start() if index + 1 < len(matches) else len(text)]
-        sections = re.search(r"(?ms)^### Evidence\s*$\n(.*?)^### Content\s*$\n(.*)\Z", block.strip())
-        if sections is None:
-            raise StateError(f"Execution Record {record_id} is missing Evidence or Content")
-        evidence = [line[2:].strip() for line in sections.group(1).strip().splitlines() if line.strip() not in {"- none", ""} and line.startswith("- ")]
-        parsed.append({"id": record_id, "number": number, "purpose": purpose, "subject": _entry_field(block, "Subject"), "title": _entry_field(block, "Title"), "nextAction": _entry_field(block, "Next action", optional=True), "evidence": evidence, "content": sections.group(2).strip()})
-    return {"attempt": attempt.group(1), "lifecycle": lifecycle.group(1), "gate": gate.group(1)}, parsed
-
-
-def _set_execution_record_status(package: Path, attempt: str, lifecycle: str, gate: str) -> None:
+def _append_execution_record(package: Path, attempt: str, record: dict[str, Any]) -> None:
     path = _ensure_execution_record(package, attempt)
-    text = _read(path)
-    text = re.sub(r"(?m)^- Lifecycle:\s*(?:active|frozen)\s*$", f"- Lifecycle: {lifecycle}", text, count=1)
-    text = re.sub(r"(?m)^- Gate:\s*(?:open|pass|fail|blocked|defer)\s*$", f"- Gate: {gate}", text, count=1)
-    _write_text(path, text)
+    payload = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+    with path.open("a", encoding="utf-8", newline="\n") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def _trail_text_field(event: dict[str, Any], field: str, kind: str) -> None:
@@ -346,15 +348,22 @@ def _active_trail_rows(package: Path, attempt: str) -> list[dict[str, Any]]:
     for source in sources:
         if not source.is_file():
             continue
-        for line in source.read_text(encoding="utf-8-sig").splitlines():
+        for number, line in enumerate(source.read_text(encoding="utf-8-sig").splitlines(), 1):
             if not line.strip():
                 continue
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(row, dict):
-                rows.append(row)
+            except json.JSONDecodeError as exc:
+                raise StateError(
+                    f"trail 记录损坏：{source} 第 {number} 行不是合法 JSON（{exc.msg}）；"
+                    "请修复该行 JSON 或从版本备份恢复后重试，不要绕过 trail 检查直接派发"
+                ) from exc
+            if not isinstance(row, dict):
+                raise StateError(
+                    f"trail 记录损坏：{source} 第 {number} 行不是 JSON object；"
+                    "请修复该行或从版本备份恢复后重试"
+                )
+            rows.append(row)
     return rows
 
 

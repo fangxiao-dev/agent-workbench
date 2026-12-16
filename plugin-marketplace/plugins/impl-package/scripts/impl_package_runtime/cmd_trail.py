@@ -11,20 +11,16 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from situation import (
+from .admission import (
     FACT_KEYS,
     REVIEW_PHASES,
     REVIEW_PHASE_VALUES,
     REVIEW_TRACKS,
     REVIEW_TRACK_VALUES,
-    ValidationResult,
     describe_unknown_fact_keys,
     dispatch_admission,
 )
 
-from .acceptance import (
-    _validate_projections,
-)
 from .attempt_store import (
     _active_trail_rows,
     _append_trail,
@@ -337,27 +333,36 @@ def _validate_trail_event(event: dict[str, Any], *, dispatch_preflight: bool = F
     return event
 
 
-def _current_validation_result(package: Path, state: dict[str, Any], summary: dict[str, Any]) -> ValidationResult:
-    """Authoritative validation result: the same projection check `package validate` runs."""
-    try:
-        _validate_projections(package, state, summary)
-    except StateError:
-        return ValidationResult(projection_drift=True, source="engine projection validation")
-    return ValidationResult(projection_drift=False, source="engine projection validation")
+def _require_published_tickets(summary: dict[str, Any]) -> None:
+    """Active Attempt Tickets must be published (publicationStatus=approved) before dispatch."""
+    if summary["_lifecycle"].frozen:
+        return
+    model = summary.get("_model")
+    tickets = getattr(model, "tickets", None) or summary.get("_documents") or []
+    draft = sorted(
+        ticket["id"] for ticket in tickets
+        if ticket.get("publicationStatus") != "approved"
+    )
+    if draft:
+        raise StateError(
+            f"trail dispatch requires approved Tickets in the active Attempt; draft: {', '.join(draft)}；"
+            "run `package init` to publish Tickets"
+        )
 
 
 def _validate_actual_dispatch(
     package: Path,
     event: dict[str, Any],
     rows: list[dict[str, Any]],
-    validation_result: ValidationResult | None = None,
+    summary: dict[str, Any],
 ) -> None:
-    blockers = dispatch_admission(package, event, validation_result)
+    _require_published_tickets(summary)
+    blockers = dispatch_admission(package, event)
     foundation = [blocker["reason"] for blocker in blockers if blocker.get("type") == "foundation"]
     if foundation:
         raise StateError(
             f"trail dispatch is withheld by global blocking: {foundation}；"
-            "运行 situation.py render 查看详情"
+            "运行 impl_package_state.py status 查看详情"
         )
     if blockers:
         raise StateError("trail dispatch is withheld: " + "; ".join(blocker["reason"] for blocker in blockers))
@@ -474,7 +479,7 @@ def command_trail_append(
         _validate_review_pending_against_return(event, rows)
     elif event["kind"] == "dispatch" and admitted_attempt is None:
         _validate_dispatch_lease(package, summary["attempt"], event)
-        _validate_actual_dispatch(package, event, rows, _current_validation_result(package, state, summary))
+        _validate_actual_dispatch(package, event, rows, summary)
     elif event["kind"] == "worker-return":
         _validate_worker_return(event, rows)
         same = next((row for row in rows if row.get("kind") == "worker-return" and _same_event(row, event)), None)

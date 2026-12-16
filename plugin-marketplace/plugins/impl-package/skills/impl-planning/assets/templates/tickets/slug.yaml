@@ -1,0 +1,52 @@
+schemaVersion: "3.7"
+# 全包唯一的稳定 Ticket ID；交叉引用主键，文件名不参与 ID 语义
+id: TKT-01
+attemptId: initial
+title: <Ticket 标题>
+# draft | approved；只由 package init 翻转，LLM 不手改
+publicationStatus: draft
+scope: <范围窄、边界完整、用户可见的交付与验收切片>
+batchEstimate:
+  # >= 1；一个执行者一次上下文能否完成实现并自证
+  batches: 1
+  rationale: <理由>
+  # batches > 1 时必填非空：能单独跑通测试的位置
+  cutPoints: []
+contractReferences:
+  # file: decision.md | spec.md | contract-design.yaml
+  # spec.md / decision.md 写 section，不写 entryPoint；
+  # contract-design.yaml 必须写 entryPoint（命中该文件某个对象 ID），不写 section。
+  - file: spec.md
+    section: "§1"
+    note: <该章节约束本 Ticket 的内容>
+  - file: contract-design.yaml
+    entryPoint: ExampleOperation
+    note: <该 entry point 约束本 Ticket 的内容>
+acceptanceCriteria:
+  # id 形如 AC-<n> 且票内唯一
+  - id: AC-1
+    statement: <可观察结果或约束>
+    # 可选：引用 acceptance.yaml 的 rule ID
+    rules: [R1]
+    evidence: <计划证据；须 Owner 本人验的项写 owner>
+arrivalPaths:
+  # 跨模块 AC 填写；为空时 validate 返回 ticket-arrival-path-absent
+  - id: AP-1
+    acceptanceCriterionId: AC-1
+    entry: <入口>
+    nodes:
+      # kind: EXISTS | NEW；symbol 为可被 git grep 原样找到的裸标识符
+      - {kind: EXISTS, symbol: existingEntrySymbol}
+      - {kind: NEW, symbol: NewSymbol}
+    arrival: <到达结果>
+coverage:
+  # 每项引用 acceptance.yaml 的 step ID / suite ID / rule ID
+  journeySteps: [J1-S1]
+  suites: [S1]
+  rules: [R1]
+  requiredReview:
+    required: false
+    reason: none
+blockingDependencies:
+  # kind: implementation | acceptance | release；ticketId 必须是本 Attempt 的 Ticket
+  []

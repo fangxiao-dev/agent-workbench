@@ -26,40 +26,6 @@ def test_req_align_routes_to_independent_decision_and_spec_entries() -> None:
     assert "/impl-package:impl-planning" in router
 
 
-def test_spec_accepts_lightweight_direction_but_returns_direction_changes() -> None:
-    spec = read("skills/spec/SKILL.md")
-    assert "当前已通过的 `decision.md`" in spec
-    assert "Passed Decision Gate Record" in spec
-    assert "同 session 已确认" in spec
-    assert "不强制新建 Decision 文件" in spec
-    assert "不重跑初始 Gate，但仍须核对方向适用" in spec
-    assert "暂停受影响合同" in spec and "../decision/SKILL.md" in spec
-
-
-def test_spec_template_has_current_design_scope_and_required_subordinate_contract() -> None:
-    spec = read("skills/spec/assets/templates/spec.md")
-    detail = read("skills/spec/assets/templates/contract-design.md")
-
-    assert "## Spec 设计范围" in spec
-    assert all(
-        surface in spec
-        for surface in (
-            "API operations",
-            "Persistence models",
-            "Cross-module seams",
-            "Public read models",
-        )
-    )
-    assert "Spec Revision：S<n>" not in detail
-    assert "没有独立 Status、revision、approval 或 Gate" in detail
-    assert "状态（Status）：" not in detail
-    assert "Disposition: detailed | not-required" in detail
-    assert "not-required" in spec
-    assert "Reason:" in detail
-    assert all(section in spec for section in ("### Journeys", "### Rule Matrix", "### Required Suites"))
-    assert "Ticket 的 Coverage 认领 step 与套件" in spec
-
-
 def test_spec_gate_and_planning_backstop_enforce_contract_completion() -> None:
     gate = read("skills/spec/references/spec-gate.md")
     planning = read("skills/impl-planning/SKILL.md")
@@ -80,26 +46,6 @@ def test_spec_gate_and_planning_backstop_enforce_contract_completion() -> None:
     )
     assert "不得创建或更新 Plan/state" in planning
     assert "不得在 Plan 中补第二套 DTO/schema" in planning
-
-
-def test_contract_design_is_subordinate_to_one_spec_lifecycle() -> None:
-    lifecycle = read("skills/req-align/references/package-lifecycle.md")
-    composition = read("references/impl-package-composition-contract.md")
-
-    for text in (lifecycle, composition):
-        assert "contract-design.md" in text
-        assert "没有独立 alias、revision、状态" in text
-        assert "Disposition: detailed" in text
-        assert "Disposition: not-required" in text
-
-
-def test_touched_spec_requires_contract_design_but_untouched_legacy_is_not_migrated() -> None:
-    lifecycle = read("skills/req-align/references/package-lifecycle.md")
-    spec = read("skills/spec/SKILL.md")
-
-    for text in (lifecycle, spec):
-        assert "未触及的既有 Spec" in text
-    assert "本次创建或修订 Spec 时补齐从属文件" in spec
 
 
 def test_scenario_risk_and_variant_links_resolve() -> None:

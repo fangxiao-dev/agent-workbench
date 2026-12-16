@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "impl-package/3.7/plan.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "attemptId", "releaseOrder", "predecessors", "summary", "schedule", "harness", "globalExecutionBoundary", "plannedVerification", "additionalGateCriteria", "bundleReview"],
+  "properties": {
+    "schemaVersion": { "const": "3.7" },
+    "attemptId": { "$ref": "common.schema.json#/$defs/attemptId" },
+    "releaseOrder": { "enum": ["required", "none"] },
+    "predecessors": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/nonEmptyString" } },
+    "summary": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+    "schedule": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ticketId", "arrangement", "sharedResources"],
+        "properties": {
+          "ticketId": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "arrangement": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "sharedResources": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/nonEmptyString" } }
+        }
+      }
+    },
+    "harness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["setup", "precheck", "cleanup", "isolation", "firstVisibleStep"],
+      "properties": {
+        "setup": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+        "precheck": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+        "cleanup": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+        "isolation": { "const": "per-run" },
+        "firstVisibleStep": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["step", "ticketId"],
+          "properties": {
+            "step": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+            "ticketId": { "$ref": "common.schema.json#/$defs/nonEmptyString" }
+          }
+        }
+      }
+    },
+    "globalExecutionBoundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rollout", "targetBranch", "integrationOrder", "preGateIntegrationAuthorization"],
+      "properties": {
+        "rollout": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+        "targetBranch": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+        "integrationOrder": { "enum": ["gate-before-merge", "owner-approved-pre-gate-integration"] },
+        "preGateIntegrationAuthorization": { "type": ["string", "null"], "minLength": 1, "pattern": "\\S" },
+        "authorization": { "type": ["string", "null"], "minLength": 1, "pattern": "\\S" },
+        "fileSizePolicy": { "type": ["string", "null"], "minLength": 1, "pattern": "\\S" }
+      }
+    },
+    "plannedVerification": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scenario", "check", "expected", "evidenceOwners"],
+        "properties": {
+          "scenario": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "check": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "expected": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "evidenceOwners": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/nonEmptyString" } }
+        }
+      }
+    },
+    "additionalGateCriteria": {
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/nonEmptyString" }
+    },
+    "bundleReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "result", "ownerApproval"],
+      "properties": {
+        "mode": { "enum": ["admission", "full-review"] },
+        "result": { "enum": ["pending", "cleared", "revise", "owner-decision", "admitted"] },
+        "ownerApproval": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status"],
+          "properties": {
+            "status": { "enum": ["pending", "approved"] },
+            "statement": { "type": ["string", "null"], "minLength": 1, "pattern": "\\S" },
+            "commit": { "type": ["string", "null"], "pattern": "^[0-9a-fA-F]{7,64}$" }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,7 +1,7 @@
 """`evidence from-walkthrough`: turn one finished Journey walkthrough into journey-step records.
 
-走完旅程立刻登记：读 Spec 的 Journey 步骤表和 output/qa/<run>/ 里的截图，生成 run-setup + journey-step
-记录（承接链 inputRef/outputRef、runId 前缀、actor/entry 与 Spec 逐字一致都自动处理）。默认只打印，
+走完旅程立刻登记：读 3.7 acceptance model 的 Journey 步骤和 output/qa/<run>/ 里的截图，生成 run-setup + journey-step
+记录（承接链 inputRef/outputRef、runId 前缀、actor/entry 与 acceptance.yaml 逐字一致都自动处理）。默认只打印，
 打印出来的 JSON 可直接管道给 `evidence add`；`--apply` 则按 `evidence add` 同一套校验直接登记。
 """
 from __future__ import annotations
@@ -11,10 +11,9 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from situation import evidence_artifact_base
+from .evidence_facts import evidence_artifact_base
 
-from . import qa_collect
-from .spec_journey import _journey_spec
+from . import package_model, qa_collect
 from .state_core import StateError, _repo_root, _validate_commit
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -53,10 +52,11 @@ def build_records(
     package: Path, journey_id: str, run_id: str, revision: str, walker: str,
     environment: str, skip: set[str], setup_artifact: str | None = None,
 ) -> list[dict[str, Any]]:
-    journeys = {j["id"]: j for j in _journey_spec(package)["journeys"]}
+    model = package_model.check_spec(package)
+    journeys = {j["id"]: j for j in model.acceptance["journeys"]}
     journey = journeys.get(journey_id)
     if journey is None:
-        raise StateError(f"unknown Journey {journey_id}; Spec has: {', '.join(journeys)}")
+        raise StateError(f"unknown Journey {journey_id}; acceptance.yaml has: {', '.join(journeys)}")
     run_dir = _run_dir(package, run_id)
     files = sorted(p for p in run_dir.iterdir() if p.is_file())
     rel = lambda p: f"output/qa/{run_id}/{p.name}"  # noqa: E731
@@ -78,7 +78,7 @@ def build_records(
     previous: dict[str, Any] | None = None
     previous_id: str | None = None
     for step in journey["steps"]:
-        surface = {"页面": "page", "文件": "file", "记录": "log"}[step["entryType"]]
+        surface = {"page": "page", "file": "file", "record": "log"}[step["entryType"]]
         artifact = _pick_artifact(_step_files(files, journey_id, step["id"]), surface)
         if artifact is None:
             if step["id"] not in skip:
@@ -92,7 +92,7 @@ def build_records(
         }
         if surface == "page":
             record["manualBy"] = walker
-        if step["handoff"] != "—":
+        if step["handoff"] is not None:
             if previous is None and step["id"] not in skip and previous_id is not None:
                 raise StateError(f"{step['id']} 承接 {previous_id}，但 {previous_id} 没有登记（--skip 或缺产物）；承接链不能断开，请一并跳过或补齐")
             ref = f"{run_id}-{step['handoff']}"  # 业务对象标识需带 runId 前缀：每次 run 用新对象

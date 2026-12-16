@@ -9,14 +9,16 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "plugin-marketplace/plugins/impl-package/hooks/impl_package_hooks.py"
 HOOK_CONFIG = ROOT / "plugin-marketplace/plugins/impl-package/hooks/codex-hooks.json"
 CODEX_MANIFEST = ROOT / "plugin-marketplace/plugins/impl-package/.codex-plugin/plugin.json"
-FIXTURE = ROOT / "tests/fixtures/situations/p1-no-trail"
-PACKAGE_REL = Path("docs/implementations/hook-package")
+FIXTURE = ROOT / "tests/fixtures/impl-package-3.7/2026-12-06-action-center-ignore-assign"
+PACKAGE_REL = Path("docs/implementations") / FIXTURE.name
+CLI = ROOT / "plugin-marketplace/plugins/impl-package/scripts/impl_package_state.py"
 
 
 def git(repo: Path, *args: str) -> str:
@@ -32,27 +34,29 @@ def git(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def make_repo(root: Path, name: str = "repo", *, initialized: bool = False) -> tuple[Path, Path]:
+def make_repo(root: Path, name: str = "repo") -> tuple[Path, Path]:
     repo = root / name
     repo.mkdir()
     git(repo, "init")
     git(repo, "config", "user.email", "hooks@example.test")
     git(repo, "config", "user.name", "Hook tests")
-    package = repo / (Path("docs/implementations/20261028-hook-package") if initialized else PACKAGE_REL)
-    fixture = ROOT / "tests/fixtures/impl-package-journey" if initialized else FIXTURE
-    shutil.copytree(fixture, package)
-    if initialized:
-        (package.parent / "retired.json").write_text('{"packages": []}\n', encoding="utf-8")
+    package = repo / PACKAGE_REL
+    package.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(FIXTURE, package)
+    plan_path = package / "plan.yaml"
+    plan = yaml.safe_load(plan_path.read_text(encoding="utf-8"))
+    plan["bundleReview"]["ownerApproval"] = {"status": "approved", "statement": "Owner approved"}
+    plan_path.write_text(yaml.safe_dump(plan, allow_unicode=True, sort_keys=False), encoding="utf-8")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "hook fixture")
-    if initialized:
-        cli = HOOK.parents[1] / "scripts/impl_package_state.py"
-        result = subprocess.run(
-            [sys.executable, str(cli), "--package", str(package), "package", "init", "--attempt", "initial",
-             "--plan", (package.relative_to(repo) / "plan.md").as_posix()],
-            cwd=repo, capture_output=True, text=True, encoding="utf-8",
-        )
-        assert result.returncode == 0, result.stderr
+    initialized = subprocess.run(
+        [sys.executable, str(CLI), "--package", str(package), "--no-situation", "package", "init",
+         "--attempt", "initial", "--plan", f"{PACKAGE_REL.as_posix()}/plan.yaml"],
+        cwd=repo, capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+    assert initialized.returncode == 0, initialized.stderr or initialized.stdout
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "hook state")
     return repo, package
 
 
@@ -146,143 +150,6 @@ def capsule_text(result: subprocess.CompletedProcess[str]) -> str:
 
 def apply_patch(path: str, header: str = "Update File") -> str:
     return f"*** Begin Patch\n*** {header}: {path}\n@@\n+content\n*** End Patch\n"
-
-
-def agent_event(repo: Path, prompt: str, *, session_id: str = "dispatch-session") -> dict[str, object]:
-    return {
-        **pre_tool_event(repo, "", tool_name="Agent"),
-        "session_id": session_id,
-        "tool_input": {"prompt": prompt, "subagent_type": "general-purpose"},
-    }
-
-
-def dispatch_intent(repo: Path, **updates: object) -> tuple[Path, Path, str]:
-    intent = {
-        "kind": "dispatch", "subject": "attempt", "worker": "researcher", "resource_keys": [],
-        "dispatch_id": "d-hook-1", "candidate_id": "c-hook-1", "mode": "investigate", "chosen": "hook-research",
-        **updates,
-    }
-    intent_path = repo / "dispatch-intent.json"
-    intent_path.write_text(json.dumps(intent), encoding="utf-8")
-    prompt_path = repo / "dispatch-prompt.md"
-    text = "Read the approved requirements. Return a read-only summary."
-    prompt_path.write_text(text, encoding="utf-8")
-    return intent_path, prompt_path, text
-
-
-def prepare_agent(repo: Path, intent_path: Path, prompt_path: Path) -> subprocess.CompletedProcess[str]:
-    return run_hook(repo, "dispatch-prepare", "--session-id", "dispatch-session", "--intent", str(intent_path),
-                    "--prompt", str(prompt_path), "--agent-type", "general-purpose")
-
-
-def agent_guard(repo: Path, prompt: str, **kwargs: str) -> subprocess.CompletedProcess[str]:
-    return run_hook(repo, "pre-tool-use", payload=agent_event(repo, prompt, **kwargs))
-
-
-def agent_denial(result: subprocess.CompletedProcess[str]) -> str:
-    output = assert_json_success(result)["hookSpecificOutput"]
-    assert output["permissionDecision"] == "deny"
-    return output["permissionDecisionReason"]
-
-
-def test_bound_agent_requires_a_single_use_matching_permit_and_actual_receipt(tmp_path: Path) -> None:
-    repo, package = make_repo(tmp_path, initialized=True)
-    assert agent_guard(repo, "unbound agent").stdout == ""
-    assert_json_success(activate(repo, package, "default"))
-    assert agent_guard(repo, "legacy resume fallback is not a Claude Agent binding").stdout == ""
-    assert_json_success(activate(repo, package, "dispatch-session"))
-    intent, prompt, text = dispatch_intent(repo)
-    assert "requires a dispatch permit" in agent_denial(agent_guard(repo, text))
-    assert prepare_agent(repo, *dispatch_intent(repo, subject="ticket:missing")[:2]).returncode != 0
-    intent, prompt, text = dispatch_intent(repo)
-    ready = assert_json_success(prepare_agent(repo, intent, prompt))
-    token = ready["permit"]
-    with_prefix = f"{ready['prompt_prefix']}\n{text}"
-    assert "differs" in agent_denial(agent_guard(repo, with_prefix + " Extra work."))
-    assert_json_success(activate(repo, package, "other-session"))
-    assert "missing or already used" in agent_denial(agent_guard(repo, with_prefix, session_id="other-session"))
-    assert run_hook(repo, "dispatch-finish", "--session-id", "dispatch-session", "--permit", token,
-                    "--receipt", "agent-123").returncode != 0
-    assert agent_guard(repo, with_prefix).stdout == ""
-    assert "already used" in agent_denial(agent_guard(repo, with_prefix))
-    result = assert_json_success(run_hook(repo, "dispatch-finish", "--session-id", "dispatch-session",
-                                          "--permit", token, "--receipt", "agent-123"))
-    assert result["appended"] is True
-    assert '"receipt":"agent-123"' in (package / result["path"]).read_text(encoding="utf-8").replace(" ", "")
-
-
-def test_agent_permit_cannot_survive_head_drift_and_can_be_cancelled(tmp_path: Path) -> None:
-    repo, package = make_repo(tmp_path, initialized=True)
-    assert_json_success(activate(repo, package, "dispatch-session"))
-    intent, prompt, text = dispatch_intent(repo)
-    ready = assert_json_success(prepare_agent(repo, intent, prompt))
-    git(repo, "commit", "--allow-empty", "-m", "advance head")
-    assert "stale" in agent_denial(agent_guard(repo, f"{ready['prompt_prefix']}\n{text}"))
-    cancelled = assert_json_success(run_hook(repo, "dispatch-finish", "--session-id", "dispatch-session",
-                                             "--permit", ready["permit"], "--failed", "stale HEAD"))
-    assert cancelled["status"] == "failed"
-    assert prepare_agent(repo, intent, prompt).returncode == 0
-
-
-def test_agent_hook_rechecks_current_ticket_even_without_head_change(tmp_path: Path) -> None:
-    repo, package = make_repo(tmp_path, initialized=True)
-    assert_json_success(activate(repo, package, "dispatch-session"))
-    intent, prompt, text = dispatch_intent(repo, subject="ticket:TKT-02", mode="implement")
-    ready = assert_json_success(prepare_agent(repo, intent, prompt))
-    head = git(repo, "rev-parse", "HEAD")
-    cli = HOOK.parents[1] / "scripts/impl_package_state.py"
-    blocked = subprocess.run(
-        [sys.executable, str(cli), "--package", str(package), "ticket", "block", "TKT-02",
-         "--expect", "PENDING", "--evidence", (package.relative_to(repo) / "artifacts/evidence.md").as_posix()],
-        cwd=repo, capture_output=True, text=True, encoding="utf-8",
-    )
-    assert blocked.returncode == 0, blocked.stderr
-    assert git(repo, "rev-parse", "HEAD") == head
-    denied = agent_denial(agent_guard(repo, f"{ready['prompt_prefix']}\n{text}"))
-    assert "PENDING" in denied
-
-
-@pytest.mark.parametrize("launched_before_gap", (False, True))
-def test_agent_permit_does_not_bypass_a_new_plan_gap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launched_before_gap: bool,
-) -> None:
-    repo, package = make_repo(tmp_path, initialized=True)
-    monkeypatch.setenv("IMPL_PACKAGE_REVIEW_HOME", str(tmp_path / "review-home"))
-    git(repo, "add", ".")
-    git(repo, "commit", "-m", "initialize attempt")
-    assert_json_success(activate(repo, package, "dispatch-session"))
-    intent, prompt, text = dispatch_intent(repo, subject="ticket:TKT-02", mode="fix")
-    ready = assert_json_success(prepare_agent(repo, intent, prompt))
-    with_prefix = f"{ready['prompt_prefix']}\n{text}"
-    if launched_before_gap:
-        assert agent_guard(repo, with_prefix).stdout == ""
-    review_cli = HOOK.parents[1] / "skills/do-review/scripts/review_ledger.py"
-    ledger_result = subprocess.run(
-        [sys.executable, str(review_cli), "create", "--package", str(package), "--ticket", "TKT-02",
-         "--base", "HEAD^", "--head", "HEAD"],
-        cwd=repo, capture_output=True, text=True, encoding="utf-8",
-    )
-    ledger = Path(assert_json_success(ledger_result)["ledgerPath"])
-    ledger.with_suffix(".rounds.json").write_text(json.dumps({
-        "schemaVersion": 2, "rounds": [], "findings": [{
-            "id": "F1", "group": "g1", "source": "plan-gap", "status": "open", "tickets": ["TKT-02"],
-            "rootCut": {"decision": "shrink"},
-        }],
-    }), encoding="utf-8")
-    refused = prepare_agent(repo, intent, prompt)
-    assert refused.returncode != 0 and "root-cut finding F1" in refused.stderr
-    plan_intent, plan_prompt, _ = dispatch_intent(
-        repo, subject="ticket:TKT-02", mode="verify", dispatch_id="d-plan-review", candidate_id="c-plan-review",
-        chosen="verify-revised-plan",
-    )
-    assert_json_success(prepare_agent(repo, plan_intent, plan_prompt))
-    if launched_before_gap:
-        finished = assert_json_success(run_hook(repo, "dispatch-finish", "--session-id", "dispatch-session",
-                                                "--permit", ready["permit"], "--receipt", "agent-123"))
-        assert finished["appended"] is True
-    else:
-        denied = agent_denial(agent_guard(repo, with_prefix))
-        assert "root-cut finding F1" in denied
 
 
 def test_codex_manifest_and_hook_config_expose_only_the_two_approved_events() -> None:
@@ -433,63 +300,58 @@ def test_session_start_without_binding_or_with_mismatched_session_is_silent(tmp_
     assert session_start(repo, "bound-session", "unknown").stdout == ""
 
 
-@pytest.mark.parametrize("source", ["startup", "resume", "clear", "compact"])
-def test_session_start_injects_read_only_resume_capsule_for_each_supported_source(tmp_path: Path, source: str) -> None:
-    repo, package = make_repo(tmp_path)
-    assert_json_success(activate(repo, package))
-    credential = package / "execution" / "fixture-attempt" / "situation-digest.json"
-    assert not credential.exists()
-
-    context = capsule_text(session_start(repo, "hook-session", source))
-    assert f"package: {PACKAGE_REL.as_posix()}" in context
-    assert "attempt: fixture-attempt" in context
-    assert re.search(r"head: [0-9a-f]{40}", context)
-    assert "state-valid: true" in context
-    assert "gate-verdict: blocked" in context
-    assert "digest" not in context
-    assert all(f"{key}:" in context for key in ("blocking", "runnable", "withheld", "in_flight"))
-    assert re.search(r"warnings: \d+", context)
-    assert re.search(r"undetermined: \d+", context)
-    assert "not Evidence, Acceptance, Gate, or closure" in context
-    assert "no-write-credential" not in context
-    assert not credential.exists()
-
-
-def test_capsule_preserves_all_candidates_and_legacy_fallback() -> None:
-    import runpy
-
-    capsule = runpy.run_path(str(HOOK))["_resume_capsule"]
-    rendered = {
-        "selected": {"slug": "legacy.cursor", "action_ids": ["old-wait"]},
-        "blocking": [],
-        "runnable": [{"candidate_id": "A", "protocol": "run A"},
-                     {"candidate_id": "B", "protocol": "run B"}],
-        "withheld": [{"candidate_id": "C", "type": "foundation", "reason": "contract pending"}],
-        "in_flight": [{"dispatch_id": "D", "resource_keys": ["db:test"]}],
-    }
-    text = capsule({"package": "fixture"}, rendered)
-    assert all(value in text for value in ("run A", "run B", "contract pending", "db:test"))
-    assert "old-wait" not in text
-    assert "candidate-snapshot" not in text
-    legacy = capsule({"package": "fixture"}, {"selected": rendered["selected"]})
-    assert "selected: legacy.cursor" in legacy
-
-
-def test_large_capsule_requires_full_projection_before_decisions():
+def test_capsule_includes_blocking_next_stages_and_in_flight() -> None:
     import runpy
 
     hook = runpy.run_path(str(HOOK))
-    rendered = {"blocking": [], "runnable": [
-        {"candidate_id": f"candidate-{index}", "subject": "ticket:T", "protocol": "inspect this candidate and its current resource declarations"}
-        for index in range(30)
-    ], "withheld": [{"return_id": "last-code-return", "reason": "review slot unavailable"}], "in_flight": []}
+    rendered = {
+        "attempt": "initial",
+        "head": "a" * 40,
+        "blocking": [{"id": "state-missing", "reason": "bad state", "fix": "package validate"}],
+        "next": {"id": "state-missing", "subject": "package", "command": "package validate",
+                 "skill": "impl_package_state.py", "important": True, "reason": "bad state"},
+        "stages": [{"id": "intake", "status": "attention", "reason": "bad state"}],
+        "inFlight": [{"dispatch_id": "D", "subject": "ticket:T", "worker": "w"}],
+        "pending_returns": [{"return_id": "R", "subject": "ticket:T"}],
+        "reminders": [{"id": "walking-skeleton-overdue", "subject": "attempt", "text": "walk first"}],
+        "warnings": [],
+    }
+    text = hook["_resume_capsule"]({"package": "fixture"}, rendered)
+    assert all(value in text for value in (
+        "Impl-Package Resume Capsule v1", "attempt: initial", "state-valid: false",
+        "blocking: 1", "state-missing", "package validate", "intake=attention",
+        "inFlight: 1", "dispatch_id", "pendingReturns: 1", "return_id",
+        "walking-skeleton-overdue", "walk first",
+    ))
+    assert len(text.encode("utf-8")) <= hook["CAPSULE_CONTEXT_BUDGET"]
+
+
+def test_large_capsule_requires_full_status_before_decisions():
+    import runpy
+
+    hook = runpy.run_path(str(HOOK))
+    rendered = {
+        "attempt": "initial",
+        "head": "b" * 40,
+        "blocking": [],
+        "next": {"id": "no-carrier", "subject": "ticket:T", "command": "$dispatcher mode=investigate",
+                 "skill": "Dispatcher", "important": False, "reason": "no carrier"},
+        "stages": [{"id": "tickets", "status": "active", "reason": "in progress"}],
+        "inFlight": [
+            {"dispatch_id": f"dispatch-{index}", "subject": "ticket:T", "worker": f"worker-{index}",
+             "resource_keys": ["worktree:a"]}
+            for index in range(30)
+        ],
+        "pending_returns": [],
+        "reminders": [],
+    }
     text = hook["_resume_capsule"]({"package": "docs/implementations/example"}, rendered)
     assert len(text.encode("utf-8")) <= hook["CAPSULE_CONTEXT_BUDGET"] <= 1200
     assert "projection-complete: false" in text
-    assert "runnable: 30 (summary only)" in text
-    assert "withheld: 1 (summary only)" in text
-    assert "FULL projection before decisions or writes" in text
-    assert "render --package <package-above> --json" in text
+    assert "inFlight: 30 (summary only)" in text
+    assert "pendingReturns: 0 (summary only)" in text
+    assert "FULL status before decisions or writes" in text
+    assert "impl_package_state.py status --package <package-above> --json" in text
     assert "no-write-credential" not in text
 
 
@@ -503,20 +365,49 @@ def test_session_start_does_not_publish_an_unowned_gate_verdict(tmp_path: Path, 
     )
     assert_json_success(activate(repo, package, "unowned-gate"))
     context = capsule_text(session_start(repo, "unowned-gate"))
-    assert "gate-verdict: none" in context
-    assert "gate-verdict: defer" not in context
+    assert "defer" not in context
+    assert "state-valid: true" in context
 
 
-def test_session_start_reports_render_failure_as_warning_without_blocking_the_session(tmp_path: Path) -> None:
+def test_resume_capsule_reports_trail_errors_as_unknown(tmp_path: Path) -> None:
+    repo, package = make_repo(tmp_path)
+    execution = package / "execution" / "initial"
+    execution.mkdir(parents=True, exist_ok=True)
+    (execution / "trail.jsonl").write_text(
+        '{"kind":"checkpoint","subject":"attempt","seq":1}\n{"kind":"dispatch"\n',
+        encoding="utf-8",
+    )
+    assert_json_success(activate(repo, package, "trail-corrupt"))
+
+    context = capsule_text(session_start(repo, "trail-corrupt"))
+
+    assert "inFlight: unknown" in context
+    assert "pendingReturns: unknown" in context
+    assert "projection-complete: false" in context
+    assert "trail-error:" in context
+    assert "trail.jsonl" in context and "第 2 行" in context
+    assert "impl_package_state.py status --package <package-above> --json" in context
+    assert len(context.encode("utf-8")) <= 1200
+
+
+def test_session_start_reports_status_failure_as_warning_without_blocking_the_session(
+    tmp_path: Path, monkeypatch, capsys
+):
+    import importlib.util
+    import io
+
     repo, package = make_repo(tmp_path)
     assert_json_success(activate(repo, package))
-    (package / "situations.yaml").write_text("unknown: true\n", encoding="utf-8")
-
-    result = session_start(repo, "hook-session")
-    output = assert_json_success(result)
+    spec = importlib.util.spec_from_file_location("impl_package_hooks_status_failure", HOOK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.STATE_CLI = tmp_path / "missing-status-cli.py"
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(session_event(repo, "hook-session"))))
+    assert module._session_start() == 0
+    output = json.loads(capsys.readouterr().out)
     assert set(output) == {"systemMessage"}
     assert output["systemMessage"].startswith("Impl-Package Hook warning:")
-    assert "situations.yaml" in output["systemMessage"]
+    assert "status" in output["systemMessage"]
 
 
 @pytest.mark.parametrize("header", ["Add File", "Update File", "Delete File"])
@@ -562,7 +453,7 @@ def test_pre_tool_use_allows_unrelated_body_mentions_fixture_state_and_other_too
     repo, _ = make_repo(tmp_path)
     cases = [
         apply_patch("README.md") + "\n# docs mention .impl-package/state.json\n",
-        apply_patch("tests/fixtures/situations/example/.impl-package/state.json", "Update File"),
+        apply_patch("tests/fixtures/example/.impl-package/state.json", "Update File"),
         apply_patch("docs/implementations/hook-package/.impl-package/progress.md", "Update File"),
     ]
     for command in cases:
@@ -675,7 +566,7 @@ def test_edit_and_write_tool_events_deny_state_paths(tmp_path: Path) -> None:
         payload=file_edit_pre_tool_event(
             repo,
             "Edit",
-            {"file_path": "tests/fixtures/situations/example/.impl-package/state.json"},
+            {"file_path": "tests/fixtures/example/.impl-package/state.json"},
         ),
     )
     assert fixture_result.returncode == 0

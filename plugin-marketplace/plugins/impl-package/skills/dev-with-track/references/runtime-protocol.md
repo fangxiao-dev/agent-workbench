@@ -4,25 +4,25 @@
 
 ## Codex Resume Capsule
 
-Codex Hook 已激活 current package 时，`SessionStart` 可注入 `Impl-Package Resume Capsule v1`。Capsule 只提供 session/package、Attempt、HEAD、state/Gate 读取状态、situation/action；它不拥有业务裁决，也不充当 Evidence、Acceptance、Gate、closure 或 dispatch 授权。
+Codex Hook 已激活 current package 时，`SessionStart` 可注入 `Impl-Package Resume Capsule v1`。Capsule 只提供 session/package、Attempt、HEAD、state-valid、blocking/next/stages 与在途/待审摘要；它不拥有业务裁决，也不充当 Evidence、Acceptance、Gate、closure 或 dispatch 授权。
 
 Capsule 与 current package/HEAD/approval 匹配时可作为恢复入口；首次恢复缺失/失配、Hook 不可用、读取 warning、未知外部状态变化、状态更新失败（含 CAS 失败）或部分写入时执行完整恢复。已知 CLI 成功更新后按 delta 更新当前事实。
 
-Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘要；先按其中命令读取完整只读 JSON 投影，再判断候选或写入。完整投影由 `situation.py render --json` 提供。
+Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘要；先按其中命令读取完整只读 JSON 状态，再判断候选或写入。完整状态由 `python <plugin-root>/scripts/impl_package_state.py status --package <package> --json` 提供（`dev-loop status` 输出同一引擎结果）。
 
 ## 恢复顺序
 
-1. 运行 `package validate`；projection drift 时运行 `package refresh-progress`。
-2. 打开 `progress.md`，确认 current Attempt、lifecycle、Gate、blocker、active checkpoint 和恢复入口。
-3. 运行 `dev-loop status` 取得候选动作与下一步（它内部读取 `situation.py render` 投影）；Progress/checkpoint 不授权 dispatch，投影不替代主控扫描剩余工作。
-4. 只打开当前候选需要的 Plan/Ticket/Execution Record/evidence。
-5. 记录派发、返回或恢复待派审增量时，读取 [Situation Inputs](../../../references/situation-inputs.md) 的 trail 合同；取得真实 receipt 后记录 dispatch，消费结果后用语义 Ticket/evidence/recovery/trail 命令写权威事实。
+1. 运行 `package validate`；有错误时按输出定位到文件与字段修复。
+2. 用 `package render --view progress` 查看当前 Attempt、lifecycle、Gate、blocker、active checkpoint 和恢复入口；需要 Gate 或执行记录时用 `package render --view gate` / `--view execution-record`（stdout 输出，不写回包）。
+3. 运行 `dev-loop status` 或 `impl_package_state.py status --json` 取得 blocking、stages、下一步与备选（同一 next-step 引擎）；Progress/checkpoint 不授权 dispatch，引擎输出不替代主控扫描剩余工作。
+4. 只打开当前候选需要的 `plan.yaml`、`tickets/*.yaml`、`execution/<attempt>/execution-record.jsonl` 与 evidence。
+5. 记录派发、返回或恢复待派审增量时，读取 [Current State](../../../references/impl-package-current-state.md) 的 Trail 合同；取得真实 receipt 后记录 dispatch，消费结果后用语义 Ticket/evidence/recovery/trail 命令写权威事实。
 
 ## Claude 原生派发预登记
 
 已绑定实施包的 Claude Code 会话，`Agent`/`Task` 由插件的 PreToolUse hook 审批前置条件。先读 `dev-loop status` 选候选；每次派发都用同一候选的 intent 和实际 brief 预登记，即使多个 worker 可并行，也分别准备和确认。
 
-1. 按 Situation Inputs 准备现有 dispatch JSON，省略尚未发生的 `receipt`、`outcome`、`returned`；仍按既有协议先取得所需资源租约。把 intent 和原始 brief 放到临时目录。执行 `python <plugin-root>/hooks/impl_package_hooks.py dispatch-prepare --intent <json-file> --prompt <brief-file> --agent-type <subagent_type>`。宿主未导出 session id 时传入 `--session-id <当前宿主 session>`。
+1. 按 current-state 的 Trail 合同准备现有 dispatch JSON，省略尚未发生的 `receipt`、`outcome`、`returned`；仍按既有协议先取得所需资源租约。把 intent 和原始 brief 放到临时目录。执行 `python <plugin-root>/hooks/impl_package_hooks.py dispatch-prepare --intent <json-file> --prompt <brief-file> --agent-type <subagent_type>`。宿主未导出 session id 时传入 `--session-id <当前宿主 session>`。
    方案复审的 intent 用 `mode: verify`；`plan` 阶段记录在 do-review ledger，不能写成执行 trail 的 `review_phase`。
 2. 调 Agent，显式传同一个 `subagent_type`，将返回的 `prompt_prefix` 放到 prompt 第一行，下一行起完整保留 brief。Hook 重新核对 Attempt、HEAD、当前准入与方案门禁，单次消费 permit；失配或失效按拒绝原因修正后重新准备。
 3. 宿主确实接单后，用 `python <plugin-root>/hooks/impl_package_hooks.py dispatch-finish --permit <id> --receipt <真实宿主回执>` 写 canonical trail。确认未启动时用 `--failed <原因>` 取消该登记，持有租约时同时提供 `--owner-token <租约 owner token>`。已启动但无法记账时保留同一回执，按恢复流程重试；不能把它记成未启动或重新启动。
@@ -31,7 +31,7 @@ Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘
 
 ## Evidence 与 Execution Record
 
-Evidence 使用存在的仓库相对路径，可带 anchor，并足以解释状态变化；3.6 package 的 artifact 必须落在 package 内，唯一例外是 review artifact 可写 `review-home:<相对审阅根的路径>`（只做语法校验）；record 带 `kind` 与 `evidenceKey`（见 current-state）。登记多条 evidence 时一律用数组一次提交，一次登记一个 revision：bash 用 `printf '<array-json>' | python impl_package_state.py --package <package> evidence add`；PowerShell 先把整段 JSON 数组 `Set-Content` 到临时 `evidence.json`，再 `Get-Content -Raw evidence.json | python impl_package_state.py --package <package> evidence add`，不要在 shell 里现场拼 hashtable。整批合法才写入，非法批次不部分写入。checkpoint 是恢复边界；judgment 记录执行期 decision、finding disposition、failure learning 与外部证据解释。routine state change、普通 PASS 和可从 Git/state 推导的事实不重复写入 Execution Record。
+Evidence 使用存在的仓库相对路径，可带 anchor，并足以解释状态变化；3.7 package 的 artifact 必须落在 package 内，唯一例外是 review artifact 可写 `review-home:<相对审阅根的路径>`（只做语法校验）；record 带 `kind` 与 `evidenceKey`（见 current-state）。登记多条 evidence 时一律用数组一次提交，一次登记一个 revision：bash 用 `printf '<array-json>' | python impl_package_state.py --package <package> evidence add`；PowerShell 先把整段 JSON 数组 `Set-Content` 到临时 `evidence.json`，再 `Get-Content -Raw evidence.json | python impl_package_state.py --package <package> evidence add`，不要在 shell 里现场拼 hashtable。整批合法才写入，非法批次不部分写入。checkpoint 是恢复边界；judgment 记录执行期 decision、finding disposition、failure learning 与外部证据解释。routine state change、普通 PASS 和可从 Git/state 推导的事实不重复写入 Execution Record。
 
 ## Readiness、返工与调度
 
@@ -47,6 +47,6 @@ Evidence 使用存在的仓库相对路径，可带 anchor，并足以解释状�
 - current sources uniquely decide：把 finding 作为 implementation/evidence defect，保留原始意见、定位和裁决，交 Dispatcher 按影响、资源和整合成本安排 fix。
 - source missing/ambiguous/conflicting：回 req-align；多个合理业务结果请求 Owner，结论前不派 mutation。
 - 其他 accepted finding：沿用 implementation、安全、证据或知识分流；review topology 与 closure 由 do-review 拥有。
-- durable knowledge：Stage 7 登记 `_pending.md` 与 truth pointer，后续交 backfill。
+- durable knowledge：Stage 7 把 durable delta 与 truth pointer 写入 state Gate 记录，后续交 backfill。
 
-Gate 每次重写 current `gate.md`（header 后由 runtime 生成 Owner Summary，不手改）；terminal Gate 同时生成 `.impl-package/attempts/<attempt>.json` 的只读 Ticket 快照。历史快照缺失时只用明确 revision 运行 `package archive-attempt` 补录。terminal Gate 后全部 runtime mutation fail closed。
+Gate 记录写入 state 的 `attemptHistory[].gate`（verdict、comparisonCommit、reason、environment、evidence、durableDeltas、noDurableDeltaReason）；需要阅读时用 `package render --view gate`，不手写文件。terminal Gate 同时生成 `.impl-package/attempts/<attempt>.json` 的只读 Ticket 快照。历史快照缺失时只用明确 revision 运行 `package archive-attempt` 补录。terminal Gate 后全部 runtime mutation fail closed。
