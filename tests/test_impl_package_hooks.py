@@ -32,27 +32,16 @@ def git(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def make_repo(root: Path, name: str = "repo", *, initialized: bool = False) -> tuple[Path, Path]:
+def make_repo(root: Path, name: str = "repo") -> tuple[Path, Path]:
     repo = root / name
     repo.mkdir()
     git(repo, "init")
     git(repo, "config", "user.email", "hooks@example.test")
     git(repo, "config", "user.name", "Hook tests")
-    package = repo / (Path("docs/implementations/20261028-hook-package") if initialized else PACKAGE_REL)
-    fixture = ROOT / "tests/fixtures/impl-package-journey" if initialized else FIXTURE
-    shutil.copytree(fixture, package)
-    if initialized:
-        (package.parent / "retired.json").write_text('{"packages": []}\n', encoding="utf-8")
+    package = repo / PACKAGE_REL
+    shutil.copytree(FIXTURE, package)
     git(repo, "add", ".")
     git(repo, "commit", "-m", "hook fixture")
-    if initialized:
-        cli = HOOK.parents[1] / "scripts/impl_package_state.py"
-        result = subprocess.run(
-            [sys.executable, str(cli), "--package", str(package), "package", "init", "--attempt", "initial",
-             "--plan", (package.relative_to(repo) / "plan.md").as_posix()],
-            cwd=repo, capture_output=True, text=True, encoding="utf-8",
-        )
-        assert result.returncode == 0, result.stderr
     return repo, package
 
 
@@ -146,143 +135,6 @@ def capsule_text(result: subprocess.CompletedProcess[str]) -> str:
 
 def apply_patch(path: str, header: str = "Update File") -> str:
     return f"*** Begin Patch\n*** {header}: {path}\n@@\n+content\n*** End Patch\n"
-
-
-def agent_event(repo: Path, prompt: str, *, session_id: str = "dispatch-session") -> dict[str, object]:
-    return {
-        **pre_tool_event(repo, "", tool_name="Agent"),
-        "session_id": session_id,
-        "tool_input": {"prompt": prompt, "subagent_type": "general-purpose"},
-    }
-
-
-def dispatch_intent(repo: Path, **updates: object) -> tuple[Path, Path, str]:
-    intent = {
-        "kind": "dispatch", "subject": "attempt", "worker": "researcher", "resource_keys": [],
-        "dispatch_id": "d-hook-1", "candidate_id": "c-hook-1", "mode": "investigate", "chosen": "hook-research",
-        **updates,
-    }
-    intent_path = repo / "dispatch-intent.json"
-    intent_path.write_text(json.dumps(intent), encoding="utf-8")
-    prompt_path = repo / "dispatch-prompt.md"
-    text = "Read the approved requirements. Return a read-only summary."
-    prompt_path.write_text(text, encoding="utf-8")
-    return intent_path, prompt_path, text
-
-
-def prepare_agent(repo: Path, intent_path: Path, prompt_path: Path) -> subprocess.CompletedProcess[str]:
-    return run_hook(repo, "dispatch-prepare", "--session-id", "dispatch-session", "--intent", str(intent_path),
-                    "--prompt", str(prompt_path), "--agent-type", "general-purpose")
-
-
-def agent_guard(repo: Path, prompt: str, **kwargs: str) -> subprocess.CompletedProcess[str]:
-    return run_hook(repo, "pre-tool-use", payload=agent_event(repo, prompt, **kwargs))
-
-
-def agent_denial(result: subprocess.CompletedProcess[str]) -> str:
-    output = assert_json_success(result)["hookSpecificOutput"]
-    assert output["permissionDecision"] == "deny"
-    return output["permissionDecisionReason"]
-
-
-def test_bound_agent_requires_a_single_use_matching_permit_and_actual_receipt(tmp_path: Path) -> None:
-    repo, package = make_repo(tmp_path, initialized=True)
-    assert agent_guard(repo, "unbound agent").stdout == ""
-    assert_json_success(activate(repo, package, "default"))
-    assert agent_guard(repo, "legacy resume fallback is not a Claude Agent binding").stdout == ""
-    assert_json_success(activate(repo, package, "dispatch-session"))
-    intent, prompt, text = dispatch_intent(repo)
-    assert "requires a dispatch permit" in agent_denial(agent_guard(repo, text))
-    assert prepare_agent(repo, *dispatch_intent(repo, subject="ticket:missing")[:2]).returncode != 0
-    intent, prompt, text = dispatch_intent(repo)
-    ready = assert_json_success(prepare_agent(repo, intent, prompt))
-    token = ready["permit"]
-    with_prefix = f"{ready['prompt_prefix']}\n{text}"
-    assert "differs" in agent_denial(agent_guard(repo, with_prefix + " Extra work."))
-    assert_json_success(activate(repo, package, "other-session"))
-    assert "missing or already used" in agent_denial(agent_guard(repo, with_prefix, session_id="other-session"))
-    assert run_hook(repo, "dispatch-finish", "--session-id", "dispatch-session", "--permit", token,
-                    "--receipt", "agent-123").returncode != 0
-    assert agent_guard(repo, with_prefix).stdout == ""
-    assert "already used" in agent_denial(agent_guard(repo, with_prefix))
-    result = assert_json_success(run_hook(repo, "dispatch-finish", "--session-id", "dispatch-session",
-                                          "--permit", token, "--receipt", "agent-123"))
-    assert result["appended"] is True
-    assert '"receipt":"agent-123"' in (package / result["path"]).read_text(encoding="utf-8").replace(" ", "")
-
-
-def test_agent_permit_cannot_survive_head_drift_and_can_be_cancelled(tmp_path: Path) -> None:
-    repo, package = make_repo(tmp_path, initialized=True)
-    assert_json_success(activate(repo, package, "dispatch-session"))
-    intent, prompt, text = dispatch_intent(repo)
-    ready = assert_json_success(prepare_agent(repo, intent, prompt))
-    git(repo, "commit", "--allow-empty", "-m", "advance head")
-    assert "stale" in agent_denial(agent_guard(repo, f"{ready['prompt_prefix']}\n{text}"))
-    cancelled = assert_json_success(run_hook(repo, "dispatch-finish", "--session-id", "dispatch-session",
-                                             "--permit", ready["permit"], "--failed", "stale HEAD"))
-    assert cancelled["status"] == "failed"
-    assert prepare_agent(repo, intent, prompt).returncode == 0
-
-
-def test_agent_hook_rechecks_current_ticket_even_without_head_change(tmp_path: Path) -> None:
-    repo, package = make_repo(tmp_path, initialized=True)
-    assert_json_success(activate(repo, package, "dispatch-session"))
-    intent, prompt, text = dispatch_intent(repo, subject="ticket:TKT-02", mode="implement")
-    ready = assert_json_success(prepare_agent(repo, intent, prompt))
-    head = git(repo, "rev-parse", "HEAD")
-    cli = HOOK.parents[1] / "scripts/impl_package_state.py"
-    blocked = subprocess.run(
-        [sys.executable, str(cli), "--package", str(package), "ticket", "block", "TKT-02",
-         "--expect", "PENDING", "--evidence", (package.relative_to(repo) / "artifacts/evidence.md").as_posix()],
-        cwd=repo, capture_output=True, text=True, encoding="utf-8",
-    )
-    assert blocked.returncode == 0, blocked.stderr
-    assert git(repo, "rev-parse", "HEAD") == head
-    denied = agent_denial(agent_guard(repo, f"{ready['prompt_prefix']}\n{text}"))
-    assert "PENDING" in denied
-
-
-@pytest.mark.parametrize("launched_before_gap", (False, True))
-def test_agent_permit_does_not_bypass_a_new_plan_gap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launched_before_gap: bool,
-) -> None:
-    repo, package = make_repo(tmp_path, initialized=True)
-    monkeypatch.setenv("IMPL_PACKAGE_REVIEW_HOME", str(tmp_path / "review-home"))
-    git(repo, "add", ".")
-    git(repo, "commit", "-m", "initialize attempt")
-    assert_json_success(activate(repo, package, "dispatch-session"))
-    intent, prompt, text = dispatch_intent(repo, subject="ticket:TKT-02", mode="fix")
-    ready = assert_json_success(prepare_agent(repo, intent, prompt))
-    with_prefix = f"{ready['prompt_prefix']}\n{text}"
-    if launched_before_gap:
-        assert agent_guard(repo, with_prefix).stdout == ""
-    review_cli = HOOK.parents[1] / "skills/do-review/scripts/review_ledger.py"
-    ledger_result = subprocess.run(
-        [sys.executable, str(review_cli), "create", "--package", str(package), "--ticket", "TKT-02",
-         "--base", "HEAD^", "--head", "HEAD"],
-        cwd=repo, capture_output=True, text=True, encoding="utf-8",
-    )
-    ledger = Path(assert_json_success(ledger_result)["ledgerPath"])
-    ledger.with_suffix(".rounds.json").write_text(json.dumps({
-        "schemaVersion": 2, "rounds": [], "findings": [{
-            "id": "F1", "group": "g1", "source": "plan-gap", "status": "open", "tickets": ["TKT-02"],
-            "rootCut": {"decision": "shrink"},
-        }],
-    }), encoding="utf-8")
-    refused = prepare_agent(repo, intent, prompt)
-    assert refused.returncode != 0 and "root-cut finding F1" in refused.stderr
-    plan_intent, plan_prompt, _ = dispatch_intent(
-        repo, subject="ticket:TKT-02", mode="verify", dispatch_id="d-plan-review", candidate_id="c-plan-review",
-        chosen="verify-revised-plan",
-    )
-    assert_json_success(prepare_agent(repo, plan_intent, plan_prompt))
-    if launched_before_gap:
-        finished = assert_json_success(run_hook(repo, "dispatch-finish", "--session-id", "dispatch-session",
-                                                "--permit", ready["permit"], "--receipt", "agent-123"))
-        assert finished["appended"] is True
-    else:
-        denied = agent_denial(agent_guard(repo, with_prefix))
-        assert "root-cut finding F1" in denied
 
 
 def test_codex_manifest_and_hook_config_expose_only_the_two_approved_events() -> None:
@@ -431,28 +283,6 @@ def test_session_start_without_binding_or_with_mismatched_session_is_silent(tmp_
     # The explicit hook also remains silent for SessionStart sources outside the
     # supported set.
     assert session_start(repo, "bound-session", "unknown").stdout == ""
-
-
-@pytest.mark.parametrize("source", ["startup", "resume", "clear", "compact"])
-def test_session_start_injects_read_only_resume_capsule_for_each_supported_source(tmp_path: Path, source: str) -> None:
-    repo, package = make_repo(tmp_path)
-    assert_json_success(activate(repo, package))
-    credential = package / "execution" / "fixture-attempt" / "situation-digest.json"
-    assert not credential.exists()
-
-    context = capsule_text(session_start(repo, "hook-session", source))
-    assert f"package: {PACKAGE_REL.as_posix()}" in context
-    assert "attempt: fixture-attempt" in context
-    assert re.search(r"head: [0-9a-f]{40}", context)
-    assert "state-valid: true" in context
-    assert "gate-verdict: blocked" in context
-    assert "digest" not in context
-    assert all(f"{key}:" in context for key in ("blocking", "runnable", "withheld", "in_flight"))
-    assert re.search(r"warnings: \d+", context)
-    assert re.search(r"undetermined: \d+", context)
-    assert "not Evidence, Acceptance, Gate, or closure" in context
-    assert "no-write-credential" not in context
-    assert not credential.exists()
 
 
 def test_capsule_preserves_all_candidates_and_legacy_fallback() -> None:

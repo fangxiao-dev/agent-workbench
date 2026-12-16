@@ -36,8 +36,8 @@ def _add_one_evidence(
     if not idempotent:
         record["recordedAt"] = e._utc_timestamp()
         if record["kind"] == "journey-step":
-            e._validate_journey_step_order(state, summary["_journeySpec"], record)
-            e._validate_first_step_object_is_new(state, summary["_journeySpec"], record)
+            e._validate_journey_step_order(state, summary["_model"], record)
+            e._validate_first_step_object_is_new(state, summary["_model"], record)
         state["evidenceIndex"].setdefault(evidence_key, []).append(record)
         return 1
     return 0
@@ -80,7 +80,7 @@ def evidence_add(
         qa_collect.collect_missing_qa(package, [item for _, item in rows])
     items = [item for _, item in rows]
     state = e._load_json(package / e.STATE_PATH)
-    summary = e._validate_state(package, state, repair_progress=not dry_run)
+    summary = e._validate_state(package, state, projections=False)
     e._assert_mutable(summary)
     repo = e._repo_root(package)
     results: list[dict[str, Any]] = []
@@ -101,7 +101,6 @@ def evidence_add(
     if added:
         e._validate_state(package, state, projections=False)
         e._write_json(package / e.STATE_PATH, state)
-        e._refresh_projections(package, state)
     extra = {"freezeDrift": {"head": drift["head"], "files": drift["files"], "reason": drift["reason"]}} if drift else {}
     if not is_batch:
         return {**results[0], **extra}
@@ -158,7 +157,7 @@ def evidence_carry_forward(
     ):
         raise StateError("evidence carry-forward requires non-empty --key/--select, --reason and --judged-by")
     state = e._load_json(package / e.STATE_PATH)
-    summary = e._validate_state(package, state, repair_progress=not dry_run)
+    summary = e._validate_state(package, state, projections=False)
     e._assert_mutable(summary)
     repo = e._repo_root(package)
     target = e._validate_commit(repo, to)
@@ -216,7 +215,6 @@ def evidence_carry_forward(
     if changed:
         e._validate_state(package, state, projections=False)
         e._write_json(package / e.STATE_PATH, state)
-        e._refresh_projections(package, state)
     extra = {"freezeDrift": {"head": drift["head"], "files": drift["files"], "reason": drift["reason"]}} if drift else {}
     if legacy:
         carried = {"to": target, "reason": groups[0][1], "judgedBy": judged_by.strip()}

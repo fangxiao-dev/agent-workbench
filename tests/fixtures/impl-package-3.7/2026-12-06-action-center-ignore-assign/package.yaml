@@ -1,0 +1,42 @@
+schemaVersion: "3.7"
+packageId: 2026-12-06-action-center-ignore-assign
+slug: action-center-ignore-assign
+created: 2026-12-06
+assessment:
+  surfaces:
+    apiOperations:
+      - {id: ListActionItems, summary: GET /api/v1/action-items 新增 dismissed=exclude|only；ActionItemDto 增加 canDismiss；不写状态}
+      - {id: ProjectSummary, summary: GET /api/v1/action-items/project-summary 接口不变，计数沿用共用过滤}
+      - {id: DismissActionItem, summary: POST /api/v1/action-items/:id/dismiss 在来源锁内写忽略行与首次审计}
+      - {id: RestoreActionItem, summary: POST /api/v1/action-items/:id/restore 删除本人忽略记录并写审计}
+    persistenceModels:
+      - {id: ActionItemDismissal, summary: action_item_dismissals 既有表，结构不变，语义泛化}
+    crossModuleSeams:
+      - {id: ActionItemSource.isTaskTypeDismissible, summary: 来源声明某 taskType 是否可忽略，Action Center 消费}
+    publicReadModels:
+      - {id: ActionItemDto.canDismiss, summary: 所有 DTO 生产者字段语义一致}
+      - {id: PendingListDismissFilter, summary: 默认列表、项目汇总、概览与 MCP 清单共用有效忽略排除}
+      - {id: TodoViewRowRule, summary: 负责人行与按钮显示规则、已忽略视图}
+  riskSignals:
+    - permission-tenant-privacy
+    - idempotency-data-integrity
+    - concurrency-timing-retry-recovery
+    - cross-scope-or-module-write
+  decision:
+    route: initial
+    viableDirections:
+      - {id: A, summary: 按人忽略，绑定本次出现，随事项生命周期清除}
+      - {id: B, summary: 全员忽略}
+      - {id: C, summary: 来源更新就重现}
+    directionChanged: true
+    productPromiseDelta: add
+    currentProductDefinition: null
+  contractDesign:
+    disposition: detailed
+    reason: 多个 operation 与前端共享同一 DTO 字段、同一张持久化表和来源声明接口，精确形状集中在此
+    specSections: []
+specGate:
+  status: passed
+  approvedBy: 独立审阅者复验清零 + 主控
+  approvedAt: 2026-12-06
+  blockers: []

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from contract_preflight import package_paths, run_preflight
-from gate_recognition import TERMINAL_GATE_VERDICTS, resolve_gate
+from gate_recognition import GATE_VERDICTS, STATE_REL, TERMINAL_GATE_VERDICTS, resolve_gate, state_gate
 from make_item_id import make_item_id
 from stable_docs_config import (
     ConfigError,
@@ -30,10 +30,6 @@ class CollectorError(RuntimeError):
 
 
 ITEM_ID_RE = re.compile(r"(?P<source>[A-Za-z0-9][A-Za-z0-9._/-]*)::(?P<delta>[^\s`*]+)")
-DURABLE_SECTION_RE = re.compile(r"(?ms)^##\s+Durable Deltas\s*\n(.*?)(?=^##\s+|\Z)")
-DELTA_LINE_RE = re.compile(r"^- (?P<delta>[A-Za-z0-9][A-Za-z0-9._-]*)\s*:\s*(?P<text>.+?)\s*$")
-NONE_LINE_RE = re.compile(r"^- none\s*$", re.IGNORECASE)
-REASON_LINE_RE = re.compile(r"^- Reason\s*:", re.IGNORECASE)
 STRIKE_RE = re.compile(r"~~.*?~~")
 
 
@@ -76,18 +72,23 @@ def _git_path_set(project: Path, *args: str) -> set[str]:
 
 def _target_gate_matches(project: Path, package_path: str, target_commit: str, comparison_commit: str) -> bool:
     result = subprocess.run(
-        ["git", "show", f"{target_commit}:{package_path}/gate.md"],
+        ["git", "show", f"{target_commit}:{package_path}/{STATE_REL}"],
         cwd=project,
         capture_output=True,
         check=False,
     )
     if result.returncode:
         return False
-    text = result.stdout.decode("utf-8-sig", errors="replace")
-    match = re.search(r"(?m)^- Comparison commit:\s*([0-9a-fA-F]{7,64})\s*$", text)
-    if match is None:
+    try:
+        gate = state_gate(json.loads(result.stdout.decode("utf-8-sig", errors="replace")))
+    except json.JSONDecodeError:
         return False
-    recorded = _git(project, "rev-parse", "--verify", f"{match.group(1)}^{{commit}}", ok=False)
+    if gate is None or gate.get("verdict") not in GATE_VERDICTS:
+        return False
+    recorded_ref = gate.get("comparisonCommit")
+    if not isinstance(recorded_ref, str):
+        return False
+    recorded = _git(project, "rev-parse", "--verify", f"{recorded_ref}^{{commit}}", ok=False)
     return recorded.returncode == 0 and recorded.stdout.strip() == comparison_commit
 
 
@@ -113,7 +114,7 @@ def _target_reachability(project: Path, package_path: str, commit: str | None, t
 
     # shortcut: path-level evidence, since post-Gate fixes make content differ; compare patches if a false "squash" ever shows up.
     comparison_paths = _git_path_set(project, "diff", "--no-renames", "--name-only", "-z", merge_base, commit, "--")
-    candidates = _git(project, "log", "--first-parent", "--diff-merges=first-parent", "--reverse", "--format=%H", f"-S{commit}", target_commit, "--", f"{package_path}/gate.md").stdout.splitlines()
+    candidates = _git(project, "log", "--first-parent", "--diff-merges=first-parent", "--reverse", "--format=%H", f"-S{commit}", target_commit, "--", f"{package_path}/{STATE_REL}").stdout.splitlines()
     landing = next((candidate for candidate in candidates if _target_gate_matches(project, package_path, candidate, commit)), None)
     if landing is None:
         return None
@@ -126,40 +127,51 @@ def _target_reachability(project: Path, package_path: str, commit: str | None, t
     return "squash" if comparison_outside_package <= target_paths else None
 
 
-def parse_durable_deltas(gate_text: str) -> dict[str, Any]:
-    """Parse readable deltas and retain unrecognized bullets for manual review."""
-    match = DURABLE_SECTION_RE.search(gate_text)
-    if match is None:
-        return {"status": "missing", "deltas": [], "unreadableLines": [], "reason": "Durable Deltas section is absent"}
-    body = match.group(1)
+def durable_deltas_from_gate(gate: dict[str, Any] | None) -> dict[str, Any]:
+    """Read structured durable deltas from the state Gate record; flag unreadable entries."""
+    if not isinstance(gate, dict):
+        return {"status": "missing", "deltas": [], "unreadableLines": [], "reason": "state Gate record is absent"}
+    entries = gate.get("durableDeltas")
+    if not isinstance(entries, list):
+        return {
+            "status": "empty",
+            "deltas": [],
+            "unreadableLines": [],
+            "reason": "Gate durableDeltas is not a list",
+        }
     deltas: list[dict[str, str]] = []
-    saw_none_or_reason = False
     unreadable_lines: list[str] = []
-    for raw in body.splitlines():
-        line = raw.strip()
-        if not line or not line.startswith("-"):
-            continue
-        if NONE_LINE_RE.match(line):
-            saw_none_or_reason = True
-            continue
-        if REASON_LINE_RE.match(line):
-            saw_none_or_reason = True
-            continue
-        found = DELTA_LINE_RE.match(line)
-        if found is None:
-            unreadable_lines.append(line)
-            continue
-        delta_id = found.group("delta")
-        text = found.group("text").strip()
-        if delta_id.lower() == "none":
-            saw_none_or_reason = True
-            continue
-        deltas.append({"deltaId": delta_id, "statement": text})
-    if not deltas and not unreadable_lines and saw_none_or_reason:
+    for item in entries:
+        delta_id = item.get("deltaId") if isinstance(item, dict) else None
+        statement = item.get("statement") if isinstance(item, dict) else None
+        if (
+            isinstance(delta_id, str)
+            and isinstance(statement, str)
+            and delta_id.strip()
+            and not any(character.isspace() for character in delta_id.strip())
+            and statement.strip()
+        ):
+            deltas.append({"deltaId": delta_id.strip(), "statement": statement.strip()})
+        else:
+            unreadable_lines.append(json.dumps(item, ensure_ascii=False, sort_keys=True))
+    if deltas:
+        return {"status": "ok", "deltas": deltas, "unreadableLines": unreadable_lines, "reason": None}
+    if unreadable_lines:
+        return {
+            "status": "empty",
+            "deltas": [],
+            "unreadableLines": unreadable_lines,
+            "reason": "Gate durableDeltas has no readable delta entries",
+        }
+    no_reason = gate.get("noDurableDeltaReason")
+    if isinstance(no_reason, str) and no_reason.strip():
         return {"status": "none", "deltas": [], "unreadableLines": [], "reason": "Gate Durable Deltas is none"}
-    if not deltas:
-        return {"status": "empty", "deltas": [], "unreadableLines": unreadable_lines, "reason": "Durable Deltas has no readable delta-id lines"}
-    return {"status": "ok", "deltas": deltas, "unreadableLines": unreadable_lines, "reason": None}
+    return {
+        "status": "empty",
+        "deltas": [],
+        "unreadableLines": [],
+        "reason": "Gate records no durable deltas and no noDurableDeltaReason",
+    }
 
 
 def parse_pending_items(project: Path, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -242,10 +254,7 @@ def collect_inventory(project_root: Path | str, config_path: Path | str | None =
         terminal = gate["recognition"] == "current" and gate["verdict"] in TERMINAL_GATE_VERDICTS
         target_reachable_by = _target_reachability(project, relative, gate["comparisonCommit"], target_commit) if terminal else None
         target_reachable = target_reachable_by is not None if terminal and gate["comparisonCommit"] is not None else None
-        gate_text = (package / "gate.md").read_text(encoding="utf-8-sig") if (package / "gate.md").is_file() else ""
-        durable = parse_durable_deltas(gate_text) if gate_text else {
-            "status": "missing", "deltas": [], "unreadableLines": [], "reason": "gate.md is absent",
-        }
+        durable = durable_deltas_from_gate(gate.get("gate"))
         package_row = {
             "packageId": package.name,
             "path": relative,

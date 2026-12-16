@@ -1,0 +1,15 @@
+schemaVersion: "3.7"
+# active | paused | closed
+status: active
+created: 2026-01-01
+findings:
+  # 已确认的跨 Ticket/Attempt 执行发现；不含 Gate 或 progress 投影
+  - id: F-1
+    date: 2026-01-01
+    attempt: initial
+    summary: <已确认的发现、风险、方法性经验或跨 task 发现>
+    # decision | spec | execution-record | durable-delta | none
+    promotion: none
+    # 可选：Track A | Track B | Track C | Track D
+    # reviewTrack: Track A
+    # 可选布尔：triagePending / sourceRecheckPending / gradingPending

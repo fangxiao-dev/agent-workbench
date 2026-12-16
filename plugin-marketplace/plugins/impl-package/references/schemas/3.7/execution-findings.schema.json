@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "impl-package/3.7/execution-findings.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "status", "created", "findings"],
+  "properties": {
+    "schemaVersion": { "const": "3.7" },
+    "status": { "enum": ["active", "paused", "closed"] },
+    "created": { "$ref": "common.schema.json#/$defs/date" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "date", "attempt", "summary", "promotion"],
+        "properties": {
+          "id": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "date": { "$ref": "common.schema.json#/$defs/date" },
+          "attempt": { "$ref": "common.schema.json#/$defs/attemptId" },
+          "summary": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+          "promotion": { "enum": ["decision", "spec", "execution-record", "durable-delta", "none"] },
+          "reviewTrack": { "enum": ["Track A", "Track B", "Track C", "Track D"] },
+          "triagePending": { "type": "boolean" },
+          "sourceRecheckPending": { "type": "boolean" },
+          "gradingPending": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

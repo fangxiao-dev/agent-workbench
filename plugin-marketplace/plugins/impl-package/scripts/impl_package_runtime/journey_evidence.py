@@ -1,4 +1,4 @@
-"""Journey evidence normalisation and validation."""
+"""Journey evidence normalisation and validation (format 3.7)."""
 
 from __future__ import annotations
 
@@ -16,21 +16,26 @@ from situation import (
     review_home_relative,
 )
 
-from .spec_journey import (
-    _journey_expected_surface,
-)
 from .state_core import (
     CONCLUSIONS,
+    COMMIT_RE,
+    TERMINAL_VERDICTS,
     StateError,
     TIMINGS,
     _is_ancestor,
     _validate_commit,
     _validate_iso_timestamp,
+    _run_git_result,
 )
 
 
 # 复验路由：R1 文案/格式，R2 状态显隐，R3 因果链（见 run-acceptance）。
 REVERIFY_ROUTES = ("R1", "R2", "R3")
+ENTRY_SURFACES = {"page": "page", "file": "file", "record": "log"}
+
+
+def _expected_surface(step: dict[str, Any]) -> str:
+    return ENTRY_SURFACES[step["entryType"]]
 
 
 def _evidence_artifact(package: Path, value: Any, field: str, *, must_exist: bool, local_ok: bool = False, allow_review_home: bool = False) -> str:
@@ -153,7 +158,7 @@ def _validate_journey_surface_evidence(
             raise StateError("API Journey evidence cannot include manualBy or artifactSha256")
         return None
 
-    expected_surface = _journey_expected_surface(step)
+    expected_surface = _expected_surface(step)
     if surface != expected_surface:
         raise StateError(f"Journey step {step['id']} entry type {step['entryType']} requires surface={expected_surface}")
     if live and not path.is_file():
@@ -221,23 +226,334 @@ def _validate_journey_surface_evidence(
     return digest
 
 
+def _validate_review_identity(record: dict[str, Any], context: str) -> None:
+    """reviewGroup/reviewRound identify one exported review; old records may omit them."""
+    if "reviewGroup" in record and (not isinstance(record["reviewGroup"], str) or not record["reviewGroup"].strip()):
+        raise StateError(f"{context} reviewGroup must be non-empty text")
+    if "reviewRound" in record and (type(record["reviewRound"]) is not int or record["reviewRound"] < 1):
+        raise StateError(f"{context} reviewRound must be a positive integer")
+
+
+def _evidence_field_error(kind: str, required: set[str], allowed: set[str], record: dict[str, Any]) -> str:
+    missing = sorted(required - set(record))
+    unknown = sorted(set(record) - allowed)
+    return (
+        f"3.7 {kind} evidence record has missing or unknown fields: "
+        f"missing: {', '.join(missing) or '-'}; unknown: {', '.join(unknown) or '-'}"
+    )
+
+
+def _commit_or_error(repo: Path, value: Any, label: str) -> str:
+    if not isinstance(value, str) or COMMIT_RE.fullmatch(value) is None:
+        raise StateError(f"{label} must be a Git commit ID: {value!r}")
+    return _validate_commit(repo, value)
+
+
+def _is_live(model: Any) -> bool:
+    """Hard artifact/trace checks only run against the working tree of an active Attempt."""
+    if getattr(model, "at", None):
+        return False
+    state = getattr(model, "state", None)
+    return not (isinstance(state, dict) and state.get("lifecycle") == "frozen")
+
+
+def _comparison_commit(model: Any) -> str | None:
+    state = getattr(model, "state", None)
+    if isinstance(state, dict):
+        attempt_id = state.get("attempt", {}).get("id") if isinstance(state.get("attempt"), dict) else None
+        row = next(
+            (item for item in state.get("attemptHistory", []) if isinstance(item, dict) and item.get("id") == attempt_id),
+            None,
+        )
+        gate = row.get("gate") if isinstance(row, dict) else None
+        if isinstance(gate, dict) and gate.get("verdict") in TERMINAL_VERDICTS:
+            commit = gate.get("comparisonCommit")
+            if isinstance(commit, str) and COMMIT_RE.fullmatch(commit):
+                code, stdout, _ = _run_git_result(model.repo_root, "rev-parse", "--verify", f"{commit}^{{commit}}")
+                if code == 0 and stdout.strip():
+                    return stdout.strip()
+    if getattr(model, "at", None):
+        return model.at
+    code, stdout, _ = _run_git_result(model.repo_root, "rev-parse", "--verify", "HEAD^{commit}")
+    return stdout.strip() if code == 0 and stdout.strip() else None
+
+
+def validate_evidence_record_hard(model: Any, record: dict[str, Any]) -> list[str]:
+    """Per-record hard checks on a 3.7 evidence record (artifact, revision, surface/trace rules)."""
+    if not isinstance(record, dict):
+        return []
+    package: Path = model.package_dir
+    repo: Path = model.repo_root
+    state = model.state or {}
+    live = _is_live(model)
+    comparison = _comparison_commit(model)
+    kind = record.get("kind")
+    issues: list[str] = []
+
+    resolved_revision: str | None = None
+    try:
+        resolved_revision = _commit_or_error(repo, record.get("revision"), "evidence revision")
+    except StateError as exc:
+        issues.append(str(exc))
+    if kind in {"journey-step", "run-setup", "suite"} and resolved_revision and comparison:
+        if not _is_ancestor(repo, resolved_revision, comparison):
+            issues.append(
+                f"{kind} evidence revision {resolved_revision[:7]} is not an ancestor of comparison commit {comparison[:7]}"
+            )
+
+    carried = record.get("carriedForward")
+    if carried is not None:
+        error = carried_forward_error(carried)
+        if error:
+            issues.append(error)
+        else:
+            try:
+                _commit_or_error(repo, carried["to"], "carriedForward.to")
+            except StateError as exc:
+                issues.append(str(exc))
+    if "recordedAt" in record:
+        try:
+            _validate_iso_timestamp(record["recordedAt"], "evidence recordedAt")
+        except StateError as exc:
+            issues.append(str(exc))
+
+    try:
+        _evidence_artifact(
+            package, record.get("artifact"), "evidence artifact",
+            must_exist=live, local_ok=True, allow_review_home=kind == "review",
+        )
+    except StateError as exc:
+        issues.append(str(exc))
+
+    if kind == "journey-step":
+        step = model.acceptance.get("steps", {}).get(record.get("stepId"))
+        if step is not None:
+            try:
+                digest = _validate_journey_surface_evidence(package, step, dict(record), live=live)
+            except StateError as exc:
+                issues.append(str(exc))
+            else:
+                if record.get("surface") == "file":
+                    recorded = record.get("artifactSha256")
+                    if not isinstance(recorded, str) or re.fullmatch(r"[0-9a-f]{64}", recorded) is None:
+                        issues.append("file surface requires artifactSha256 (64 lowercase hex)")
+                    elif live and digest is not None and digest != recorded:
+                        issues.append("file artifact sha256 does not match artifactSha256")
+        if record.get("surface") != "file" and "artifactSha256" in record:
+            issues.append("artifactSha256 is only valid for file surface")
+        elif record.get("surface") == "file" and "artifactSha256" not in record:
+            issues.append("file surface requires artifactSha256")
+    elif kind == "run-setup":
+        envs = {
+            item.get("environment")
+            for item in (state.get("evidenceIndex", {}).get(f"run-setup:{record.get('runId')}", []) or [])
+            if isinstance(item, dict) and item.get("kind") == "run-setup"
+        }
+        if len(envs) > 1:
+            issues.append(f"run-setup {record.get('runId')} must use one environment")
+    elif kind == "review":
+        try:
+            _validate_review_identity(record, "review evidence")
+        except StateError as exc:
+            issues.append(str(exc))
+    return issues
+
+
+def _journey_step_records(state: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        record
+        for records in (state.get("evidenceIndex") or {}).values()
+        if isinstance(records, list)
+        for record in records
+        if isinstance(record, dict) and record.get("kind") == "journey-step"
+    ]
+
+
+def validate_evidence_index_hard(model: Any) -> list[str]:
+    """Cross-record hard checks over the whole evidence index (run-setup, run env, handoff chain)."""
+    state = model.state or {}
+    acceptance = model.acceptance or {}
+    steps = acceptance.get("steps", {})
+    journeys = {journey["id"]: journey for journey in acceptance.get("journeys", [])}
+    repo: Path = model.repo_root
+    package: Path = model.package_dir
+    index = state.get("evidenceIndex") or {}
+    issues: list[str] = []
+
+    all_records = [
+        record
+        for records in index.values()
+        if isinstance(records, list)
+        for record in records
+        if isinstance(record, dict)
+    ]
+    setups_by_run: dict[str, list[dict[str, Any]]] = {}
+    for record in all_records:
+        if record.get("kind") == "run-setup":
+            setups_by_run.setdefault(str(record.get("runId")), []).append(record)
+
+    journey_steps = _journey_step_records(state)
+    steps_by_run: dict[str, list[dict[str, Any]]] = {}
+    for record in journey_steps:
+        steps_by_run.setdefault(str(record.get("runId")), []).append(record)
+
+    # One environment per run-setup runId.
+    for run_id, setups in sorted(setups_by_run.items()):
+        environments = {record.get("environment") for record in setups}
+        if len(environments) > 1:
+            issues.append(f"run-setup {run_id} must use one environment")
+
+    comparison = _comparison_commit(model)
+
+    def setup_is_usable(setup: dict[str, Any], environment: str) -> bool:
+        if setup.get("kind") != "run-setup" or setup.get("environment") != environment:
+            return False
+        revision = setup.get("revision")
+        if not isinstance(revision, str) or COMMIT_RE.fullmatch(revision) is None:
+            return False
+        if comparison is None:
+            return True
+        try:
+            resolved = _validate_commit(repo, revision)
+            return _is_ancestor(repo, resolved, comparison)
+        except StateError:
+            return False
+
+    # One Journey and environment per run; every Journey run needs a usable run-setup.
+    for run_id, records in sorted(steps_by_run.items()):
+        identities = {(record.get("journeyId"), record.get("environment")) for record in records}
+        if len(identities) > 1:
+            issues.append(f"Journey run {run_id} must use one Journey and environment")
+        environments = {record.get("environment") for record in records if isinstance(record.get("environment"), str)}
+        setups = setups_by_run.get(run_id, [])
+        if not setups:
+            issues.append(f"Journey runs missing run-setup: {run_id}")
+        elif not any(setup.get("environment") in environments for setup in setups):
+            issues.append(f"Journey run-setup environment must match its Journey run: {run_id}")
+        elif not any(setup_is_usable(setup, setup.get("environment")) for setup in setups if setup.get("environment") in environments):
+            issues.append(f"Journey run {run_id} 缺少有效 run-setup（revision 不是 comparison commit 的 ancestor）")
+
+    # Handoff chain and ordering within each (runId, journeyId).
+    records_by_run_journey: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for record in journey_steps:
+        records_by_run_journey.setdefault((str(record.get("runId")), str(record.get("journeyId"))), []).append(record)
+
+    for (run_id, journey_id), records in sorted(records_by_run_journey.items()):
+        journey = journeys.get(journey_id)
+        if journey is None:
+            continue
+        ordered_steps = journey["steps"]
+        positions = {step["id"]: index for index, step in enumerate(ordered_steps)}
+        by_position: dict[int, list[dict[str, Any]]] = {}
+        for record in records:
+            if record.get("stepId") in positions:
+                by_position.setdefault(positions[record["stepId"]], []).append(record)
+
+        for record in records:
+            step_id = record.get("stepId")
+            if step_id not in positions:
+                continue
+            position = positions[step_id]
+            step = ordered_steps[position]
+            handoff = step.get("handoff")
+            chained = position > 0 and handoff is not None
+            if not chained:
+                continue
+            previous_step = ordered_steps[position - 1]
+            previous_records = by_position.get(position - 1, [])
+            usable_previous = [
+                item for item in previous_records
+                if item.get("conclusion") == "supporting" and not item.get("invalidatedBy")
+            ]
+            context = f"Journey {journey_id} 第 {position + 1} 步 {step_id} 承接‘{handoff}’"
+            if usable_previous:
+                previous_record = usable_previous[-1]
+                previous_output = previous_record.get("outputRef")
+                if not isinstance(previous_output, str) or not previous_output.strip():
+                    issues.append(
+                        f"{context}无法核对：第 {position} 步 {previous_step['id']} 缺少 outputRef，"
+                        "期望值为上一条记录的 outputRef"
+                    )
+                    continue
+                actual_input = record.get("inputRef")
+                if not isinstance(actual_input, str) or not actual_input.strip():
+                    issues.append(
+                        f"{context}缺少 inputRef；期望值为 {previous_output!r}，需与 {previous_step['id']} 的 outputRef 完全相等"
+                    )
+                elif actual_input != previous_output:
+                    issues.append(
+                        f"{context}的 inputRef 与 {previous_step['id']} outputRef 不一致；"
+                        f"期望值为 {previous_output!r}，实际为 {actual_input!r}"
+                    )
+                continue
+            if previous_records:
+                issues.append(f"Journey run {run_id} cannot continue after a failed or invalidated step")
+                continue
+            inherited = record.get("inputRef")
+            ok = isinstance(inherited, str) and any(
+                item.get("runId") != run_id
+                and item.get("journeyId") == journey_id
+                and item.get("stepId") == previous_step["id"]
+                and item.get("conclusion") == "supporting"
+                and not item.get("invalidatedBy")
+                and item.get("outputRef") == inherited
+                for item in journey_steps
+            )
+            if not ok:
+                issues.append(
+                    f"Journey run {run_id} must start at {ordered_steps[0]['id']} 或承接为 null 的步骤；"
+                    f"从有承接的步骤 {step_id} 起步时 inputRef 须等于其他 run 上一步 {previous_step['id']} 的 outputRef"
+                )
+
+        # First visible step object (outputRef of the journey's first step) must be new per run.
+        first_step = ordered_steps[0]
+        for record in records:
+            if record.get("stepId") != first_step["id"]:
+                continue
+            output_ref = record.get("outputRef")
+            if not isinstance(output_ref, str) or not output_ref.strip():
+                continue
+            for other_run, other_records in steps_by_run.items():
+                if other_run == run_id:
+                    continue
+                if any(
+                    output_ref in {other.get("inputRef"), other.get("outputRef")}
+                    for other in other_records
+                ):
+                    issues.append(
+                        f"第 1 步产出的对象 {output_ref!r} 已在 run {other_run} 中出现，"
+                        f"每次 run 需新建业务对象；给 outputRef/inputRef 加 runId 前缀"
+                    )
+
+    # Global missing run-setup summary (kept for parity with 3.6 diagnostics).
+    missing_setups = sorted(
+        set(steps_by_run) - set(setups_by_run)
+    )
+    if missing_setups and not any("Journey runs missing run-setup" in issue for issue in issues):
+        issues.append("Journey runs missing run-setup: " + ", ".join(missing_setups))
+    return issues
+
+
 def _validate_journey_evidence_index(
     package: Path,
     repo: Path,
     index: Any,
-    spec: dict[str, Any],
+    acceptance: dict[str, Any],
     ticket_ids: set[str],
     *,
     live: bool,
 ) -> dict[str, list[dict[str, Any]]]:
+    """Semantic validation and normalisation of a 3.7 evidenceIndex."""
     if not isinstance(index, dict):
-        raise StateError("3.6 evidenceIndex must be an object keyed by evidenceKey")
+        raise StateError("3.7 evidenceIndex must be an object keyed by evidenceKey")
     normalized: dict[str, list[dict[str, Any]]] = {}
     run_environments: dict[str, tuple[str, str]] = {}
     run_setup_environments: dict[str, str] = {}
     journey_run_environments: dict[str, str] = {}
     setup_run_ids: set[str] = set()
     journey_run_ids: set[str] = set()
+    steps = acceptance["steps"]
+    suites = acceptance["suitesById"]
     base_fields = {"kind", "artifact", "revision", "environment", "conclusion"}
     fields_by_kind = {
         "journey-step": {"runId", "journeyId", "stepId", "actor", "entry", "surface"},
@@ -288,9 +604,9 @@ def _validate_journey_evidence_index(
                     raise StateError(f"evidence {evidence_key} {field} must be non-empty")
             copy = dict(record)
             copy["artifact"] = normalized_artifact
-            copy["revision"] = _validate_commit(repo, record["revision"])
+            copy["revision"] = _commit_or_error(repo, record["revision"], f"evidence {evidence_key} revision")
             if "carriedForward" in record:
-                copy["carriedForward"] = {**record["carriedForward"], "to": _validate_commit(repo, record["carriedForward"]["to"])}
+                copy["carriedForward"] = {**record["carriedForward"], "to": _commit_or_error(repo, record["carriedForward"]["to"], f"evidence {evidence_key} carriedForward.to")}
             if kind == "journey-step":
                 run_id, journey_id, step_id, entry = (record[field] for field in ("runId", "journeyId", "stepId", "entry"))
                 if not all(isinstance(value, str) and value.strip() for value in (run_id, journey_id, step_id, entry)):
@@ -302,27 +618,25 @@ def _validate_journey_evidence_index(
                     raise StateError(f"evidenceIndex[{evidence_key}] route must be one of {', '.join(REVERIFY_ROUTES)}")
                 if evidence_key != f"journey:{run_id}:{step_id}":
                     raise StateError(f"evidenceIndex[{evidence_key}] must use journey:<runId>:<stepId>")
-                step = spec["steps"].get(step_id)
-                drift = (
-                    "step" if step is None or step["journeyId"] != journey_id
-                    else "entry" if entry != step["operationEntry"]
-                    else "actor" if record["actor"] != step["role"]
-                    else None
-                )
-                if drift:
-                    # Spec 改写 Journey 后，对不上当前步骤的旧走查记录视为失效，只保留为审计痕迹，不再计入 reach。
-                    if not copy.get("invalidatedBy"):
-                        copy["invalidatedBy"] = f"spec-drift:{drift}"
-                    if record["surface"] not in {"page", "file", "api", "log"}:
-                        raise StateError(f"evidenceIndex[{evidence_key}] surface must be page, file, api, or log")
-                    journey_run_ids.add(run_id)
-                    journey_run_environments[run_id] = record["environment"]
-                    normalized[evidence_key].append(copy)
-                    continue
-                if record["surface"] not in {"page", "file", "api", "log"}:
+                step = steps.get(step_id)
+                if step is None or step["journeyId"] != journey_id:
+                    raise StateError(f"evidenceIndex[{evidence_key}] references unknown Journey step: {journey_id}/{step_id}")
+                if entry != step["operationEntry"]:
+                    raise StateError(f"evidenceIndex[{evidence_key}] entry does not match the Spec operationEntry")
+                if record.get("actor") != step["role"]:
+                    raise StateError(
+                        f"Journey evidence actor 与 Spec 不一致：实际为 {record.get('actor')!r}，"
+                        f"Spec Journey 表 {journey_id}/{step_id} 允许的角色为 {step['role']!r}；走查人写在 manualBy"
+                    )
+                surface = record["surface"]
+                if surface not in {"page", "file", "api", "log"}:
                     raise StateError(f"evidenceIndex[{evidence_key}] surface must be page, file, api, or log")
+                if surface != "api" and surface != _expected_surface(step):
+                    raise StateError(
+                        f"Journey step {step_id} entry type {step['entryType']} requires surface={_expected_surface(step)}"
+                    )
                 digest = _validate_journey_surface_evidence(package, step, copy, live=live)
-                if record["surface"] == "file":
+                if surface == "file":
                     if not isinstance(record.get("artifactSha256"), str) or re.fullmatch(r"[0-9a-f]{64}", record["artifactSha256"]) is None:
                         raise StateError(f"evidenceIndex[{evidence_key}] file surface requires artifactSha256")
                     if live and digest != record["artifactSha256"]:
@@ -347,11 +661,11 @@ def _validate_journey_evidence_index(
                     raise StateError(f"run-setup {run_id} must use one environment")
             elif kind == "suite":
                 suite_id = record["suiteId"]
-                if not isinstance(suite_id, str) or suite_id not in spec["suites"]:
+                if not isinstance(suite_id, str) or suite_id not in suites:
                     raise StateError(f"evidenceIndex[{evidence_key}] references unknown suite")
                 if evidence_key != f"suite:{suite_id}":
                     raise StateError(f"evidenceIndex[{evidence_key}] must use suite:<suiteId>")
-                expected_environment = spec["suites"][suite_id]["environment"]
+                expected_environment = suites[suite_id]["environment"]
                 if record["environment"] != expected_environment:
                     raise StateError(
                         f"evidenceIndex[{evidence_key}] environment 与 Spec 不一致："
@@ -380,23 +694,6 @@ def _validate_journey_evidence_index(
     return normalized
 
 
-def _validate_review_identity(record: dict[str, Any], context: str) -> None:
-    """reviewGroup/reviewRound identify one exported review; old records may omit them."""
-    if "reviewGroup" in record and (not isinstance(record["reviewGroup"], str) or not record["reviewGroup"].strip()):
-        raise StateError(f"{context} reviewGroup must be non-empty text")
-    if "reviewRound" in record and (type(record["reviewRound"]) is not int or record["reviewRound"] < 1):
-        raise StateError(f"{context} reviewRound must be a positive integer")
-
-
-def _evidence_field_error(kind: str, required: set[str], allowed: set[str], record: dict[str, Any]) -> str:
-    missing = sorted(required - set(record))
-    unknown = sorted(set(record) - allowed)
-    return (
-        f"3.6 {kind} evidence record has missing or unknown fields: "
-        f"missing: {', '.join(missing) or '-'}; unknown: {', '.join(unknown) or '-'}"
-    )
-
-
 def _normalize_journey_evidence(
     package: Path,
     repo: Path,
@@ -420,7 +717,7 @@ def _normalize_journey_evidence(
         "review": {"reviewGroup", "reviewRound"},
     }
     if not isinstance(kind, str) or kind not in fields_by_kind:
-        raise StateError("3.6 evidence kind must be journey-step, run-setup, suite, review, or release")
+        raise StateError("3.7 evidence kind must be journey-step, run-setup, suite, review, or release")
     required = {"kind", "artifact", "revision", "environment", "conclusion"} | fields_by_kind[kind]
     allowed = required | optional_fields_by_kind.get(kind, set()) | {"evidenceKey", "invalidatedBy", "timing", "recordedAt"}
     if not required <= set(payload) or set(payload) - allowed:
@@ -446,16 +743,19 @@ def _normalize_journey_evidence(
     record["artifact"] = _evidence_artifact(
         package, record["artifact"], "evidence artifact", must_exist=False, local_ok=True, allow_review_home=kind == "review",
     )
-    record["revision"] = _validate_commit(repo, record["revision"])
+    record["revision"] = _commit_or_error(repo, record["revision"], "evidence revision")
     if kind in {"journey-step", "run-setup", "suite"} and not _is_ancestor(repo, record["revision"], comparison_commit):
         raise StateError(f"{kind} evidence revision {record['revision'][:7]} is not an ancestor of current HEAD {comparison_commit[:7]}")
 
-    spec = summary["_journeySpec"]
+    model = summary["_model"]
+    acceptance = model.acceptance
+    steps = acceptance["steps"]
+    suites = acceptance["suitesById"]
     if kind == "journey-step":
         run_id, journey_id, step_id, actor, entry = (record[field] for field in ("runId", "journeyId", "stepId", "actor", "entry"))
         if not all(isinstance(value, str) and value.strip() for value in (run_id, journey_id, step_id, actor, entry)):
             raise StateError("Journey evidence runId, journeyId, stepId, actor, and entry must be non-empty")
-        step = spec["steps"].get(step_id)
+        step = steps.get(step_id)
         if step is None or step["journeyId"] != journey_id:
             raise StateError(f"unknown Journey step: {journey_id}/{step_id}")
         if actor != step["role"]:
@@ -506,9 +806,9 @@ def _normalize_journey_evidence(
         evidence_key = f"run-setup:{run_id}"
     elif kind == "suite":
         suite_id = record["suiteId"]
-        if not isinstance(suite_id, str) or suite_id not in spec["suites"]:
+        if not isinstance(suite_id, str) or suite_id not in suites:
             raise StateError(f"unknown required suite: {suite_id}")
-        expected_environment = spec["suites"][suite_id]["environment"]
+        expected_environment = suites[suite_id]["environment"]
         if record["environment"] != expected_environment:
             raise StateError(
                 f"suite {suite_id} evidence environment 与 Spec 不一致："
@@ -518,7 +818,7 @@ def _normalize_journey_evidence(
         evidence_key = f"suite:{suite_id}"
     elif kind == "review":
         ticket = record["ticket"]
-        if not isinstance(ticket, str) or (ticket != "package" and ticket not in {item["id"] for item in summary["_documents"]}):
+        if not isinstance(ticket, str) or (ticket != "package" and ticket not in {item["id"] for item in model.tickets}):
             raise StateError("review evidence ticket must be a known Ticket or package")
         _validate_review_identity(record, "review evidence")
         evidence_key = f"review:{ticket}"

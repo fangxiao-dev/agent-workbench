@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "impl-package/3.7/common.schema.json",
+  "$defs": {
+    "schemaVersion": { "const": "3.7" },
+    "nonEmptyString": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "slug": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "commit": { "type": "string", "pattern": "^[0-9a-fA-F]{7,64}$" },
+    "blobHash": { "type": "string", "pattern": "^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$" },
+    "chapterRef": { "type": "string", "minLength": 1, "pattern": "^\\S.*$" },
+    "attemptId": { "type": "string", "pattern": "^(?:initial|[A-Za-z0-9][A-Za-z0-9_-]{0,79})$" },
+    "nullableString": { "type": ["string", "null"], "minLength": 1, "pattern": "\\S" },
+    "stringList": { "type": "array", "items": { "$ref": "#/$defs/nonEmptyString" } },
+    "surfaceItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "summary"],
+      "properties": {
+        "id": { "$ref": "#/$defs/slug" },
+        "summary": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
+    "riskSignal": {
+      "type": "string",
+      "enum": [
+        "cross-scope-or-module-write",
+        "permission-tenant-privacy",
+        "idempotency-data-integrity",
+        "external-side-effect",
+        "cross-package-shared-file",
+        "concurrency-timing-retry-recovery",
+        "migration-compatibility"
+      ]
+    }
+  }
+}

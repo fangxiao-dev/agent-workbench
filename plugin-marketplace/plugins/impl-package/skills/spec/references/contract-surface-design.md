@@ -1,6 +1,6 @@
 # Contract Surface Design
 
-当 Spec Design Preflight 识别出至少一个 API operation、persistence model、cross-module seam 或 public read model 时读取。以下是按信号使用的完成下限，不是每项必填的 checklist：只冻结会改变可观察行为、跨模块兼容或正确性的维度，不为不适用的迁移、恢复、分页等事项制造合同。使用等价的 table、typed pseudocode、schema 或 prose 均可；Gate 判断规范语义是否闭合，不强制一种表示法。
+当 Spec Design Preflight 在 `package.yaml` 的 `assessment.surfaces` 中识别出至少一个 API operation、persistence model、cross-module seam 或 public read model 时读取。以下是按信号使用的完成下限，不是每项必填的 checklist：只冻结会改变可观察行为、跨模块兼容或正确性的维度，不为不适用的迁移、恢复、分页等事项制造合同。`detailed` 时把结论写入 `contract-design.yaml` 对应数组的 typed 字段（字段名见模板与 `references/schemas/3.7/contract-design.schema.json`）；行为、状态、权限、不变量与恢复语义仍写在 `spec.md`。各字段写清适用维度即可，不适用的维度在字段内写明不适用，不为凑字段虚构合同。Gate 判断规范语义是否闭合。
 
 ## 共用完成判据
 
@@ -18,7 +18,7 @@ Contract surface 非空时，在现有 Spec contract ensemble 中完成以下一
 
 任一项不成立时返回设计阶段关闭缺口；需要 owner 或外部输入才能选择时，Spec Gate `BLOCKED`。
 
-## API operation
+## API operation（`apiOperations[]`）
 
 每个 operation 按适用性冻结：
 
@@ -31,7 +31,7 @@ Contract surface 非空时，在现有 Spec contract ensemble 中完成以下一
 
 Controller/service 名称、framework decorator、mapper 组织与文件布局属于 Plan。
 
-## Persistence model
+## Persistence model（`persistenceModels[]`，字段 `identity/fields/nullability/relations/uniqueness/lifecycle/retention`）
 
 每个 aggregate/entity/value object 按适用性冻结：
 
@@ -44,7 +44,7 @@ Controller/service 名称、framework decorator、mapper 组织与文件布局�
 
 Prisma/model code、table/column physical naming、migration SQL、repository class 与非语义性能索引属于 Plan。
 
-## Cross-module seam
+## Cross-module seam（`crossModuleSeams[]`，字段 `producer/consumer/payload/delivery/ordering/failureRecovery`）
 
 每个 seam 按适用性冻结：
 
@@ -56,7 +56,7 @@ Prisma/model code、table/column physical naming、migration SQL、repository cl
 
 SDK、adapter class、queue/provider 与内部 serialization implementation 属于 Plan，除非它们本身是外部兼容合同。
 
-## Public read model
+## Public read model（`publicReadModels[]`，字段 `fields/visibility/freshness`）
 
 每个 projection 按适用性冻结：
 

@@ -12,7 +12,7 @@ allowed:
 
 priority:
   # P0：fail-closed 与记录完整性；本组顺序严格有效。
-  - [attempt.gate.terminal-frozen, package.record.state-missing, package.record.projection-drift]
+  - [attempt.gate.terminal-frozen, package.record.state-missing]
   # P1-P5 是无序集合；下面的书写顺序不是层内位次。
   # P1：attempt admission
   - [attempt.readiness.multiple-ready-tickets]
@@ -41,18 +41,6 @@ situations:
         by: main-session
         do: "impl_package_state.py --package <package> package init --attempt <attempt-id> --plan <repo-relative-plan>"
         effect: "初始化缺失 state"
-    escape: true
-  - slug: package.record.projection-drift
-    basis: cli
-    when:
-      package.validate.projection_drift: true
-    judgment: false
-    actions:
-      - id: refresh-progress
-        default: true
-        by: main-session
-        do: "impl_package_state.py --package <package> package refresh-progress"
-        effect: "使 progress 与 state 对齐"
     escape: true
   - slug: attempt.gate.terminal-frozen
     basis: cli

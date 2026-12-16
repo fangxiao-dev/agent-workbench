@@ -18,7 +18,6 @@ from impl_package_runtime.validate_state import _validate_state  # noqa: E402
 from impl_package_runtime.cmd_evidence import _assert_mutable  # noqa: E402
 from impl_package_runtime.cmd_trail import (  # noqa: E402
     _active_trail_rows,
-    _current_validation_result,
     _validate_actual_dispatch,
     _validate_dispatch_lease,
     _validate_trail_event,
@@ -54,7 +53,7 @@ def _preflight(package: Path, intent: dict[str, Any]) -> str:
     if any(row.get("dispatch_id") == event["dispatch_id"] for row in rows):
         raise StateError(f"dispatch_id already exists: {event['dispatch_id']}")
     _validate_dispatch_lease(package, attempt, event)
-    _validate_actual_dispatch(package, event, rows, _current_validation_result(package, state, summary))
+    _validate_actual_dispatch(package, event, rows, summary)
     return attempt
 
 

@@ -1,7 +1,8 @@
-"""Acceptance status derivation and progress projections."""
+"""Acceptance status derivation and on-demand progress rendering (format 3.7)."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -10,27 +11,18 @@ from situation import (
     evidence_revision_coverage,
 )
 
-from .attempt_store import (
-    _execution_record_path,
-    _parse_execution_record,
-)
-from .journey_evidence import (
-    _validate_journey_surface_evidence,
-)
+from . import package_model
+from .journey_evidence import _validate_journey_surface_evidence
 from .plan_tickets import (
     _contract_amendment_findings,
     _pending_amendments,
 )
-from .spec_journey import (
-    _journey_expected_surface,
-)
 from .state_core import (
+    TERMINAL_VERDICTS,
     Lifecycle,
-    PROGRESS_PATH,
     StateError,
-    _read,
+    _load_json,
     _repo_root,
-    _run_git,
 )
 
 
@@ -38,21 +30,18 @@ def _escape(value: Any) -> str:
     return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
-def _format_aliases(revisions: dict[str, str | None]) -> str:
-    values = [value for value in revisions.values() if value]
-    return " / ".join(values) if values else "none (Git commit is the history anchor)"
-
-
-def _v36_acceptance_status(
+def _acceptance_status(
     package: Path,
+    model: package_model.PackageModel,
     state: dict[str, Any],
-    summary: dict[str, Any],
     comparison_commit: str,
     *,
     attempt_active: bool,
 ) -> dict[str, Any]:
     repo = _repo_root(package)
-    spec = summary["_journeySpec"]
+    acceptance = model.acceptance
+    steps = acceptance["steps"]
+    suites_by_id = acceptance["suitesById"]
     records_by_key = state["evidenceIndex"]
     stale: set[str] = set()
     carried_rows: list[dict[str, str]] = []
@@ -65,7 +54,7 @@ def _v36_acceptance_status(
     run_records: dict[tuple[str, str], list[tuple[str, dict[str, Any]]]] = {}
     run_journeys: dict[str, set[str]] = {}
     surface_validity: dict[int, bool] = {}
-    first_visible = summary["_acceptance"]["harness"]["firstVisibleStep"]
+    first_visible = model.plan["harness"]["firstVisibleStep"]
     first_visible_records: list[dict[str, Any]] = []
     setup_validity: dict[tuple[str, str], bool] = {}
 
@@ -89,7 +78,7 @@ def _v36_acceptance_status(
     for evidence_key, records in records_by_key.items():
         for record in records:
             kind = record["kind"]
-            expected_environment = spec["suites"][record["suiteId"]]["environment"] if kind == "suite" else None
+            expected_environment = suites_by_id[record["suiteId"]]["environment"] if kind == "suite" else None
             valid = evidence_record_valid(
                 record,
                 comparison_commit,
@@ -99,7 +88,7 @@ def _v36_acceptance_status(
                 attempt_active=attempt_active,
             )
             if kind == "journey-step":
-                step = spec["steps"][record["stepId"]]
+                step = steps[record["stepId"]]
                 try:
                     _validate_journey_surface_evidence(package, step, record)
                     surface_validity[id(record)] = True
@@ -131,7 +120,7 @@ def _v36_acceptance_status(
 
     journey_rows = []
     complete_journeys: set[str] = set()
-    for journey in spec["journeys"]:
+    for journey in acceptance["journeys"]:
         best_reach = 0
         best_rehearsal_reach = 0
         surface_counts = {surface: 0 for surface in ("page", "file", "api", "log")}
@@ -167,7 +156,10 @@ def _v36_acceptance_status(
                     )
                 ]
                 if step["id"] == first_visible["step"]:
-                    expected_surface = _journey_expected_surface(step)
+                    try:
+                        expected_surface = {"page": "page", "file": "file", "record": "log"}[step["entryType"]]
+                    except KeyError:
+                        expected_surface = None
                     first_visible_records.extend(
                         record for record in valid_by_step[step["id"]]
                         if record["surface"] == expected_surface
@@ -185,7 +177,10 @@ def _v36_acceptance_status(
                 valid_records = valid_by_step[step["id"]]
                 if not valid_records:
                     break
-                expected_surface = _journey_expected_surface(step)
+                try:
+                    expected_surface = {"page": "page", "file": "file", "record": "log"}[step["entryType"]]
+                except KeyError:
+                    expected_surface = None
                 if not any(record["surface"] == expected_surface for record in valid_records):
                     break
                 reach += 1
@@ -203,7 +198,7 @@ def _v36_acceptance_status(
             })
         journey_rows.append({
             "id": journey["id"],
-            "title": journey["terminalResult"],
+            "title": journey["title"],
             "reach": best_reach,
             "rehearsalReach": best_rehearsal_reach,
             "total": len(journey["steps"]),
@@ -219,7 +214,7 @@ def _v36_acceptance_status(
     for evidence_key, journey_ids in stale_journey_keys.items():
         if journey_ids & complete_journeys:
             stale.discard(evidence_key)
-    all_journeys_complete = {journey["id"] for journey in spec["journeys"]} <= complete_journeys
+    all_journeys_complete = {journey["id"] for journey in acceptance["journeys"]} <= complete_journeys
     for run_id in stale_run_setup_ids:
         associated_journeys = run_journeys.get(run_id, set())
         superseded = bool(associated_journeys) and associated_journeys <= complete_journeys
@@ -232,7 +227,7 @@ def _v36_acceptance_status(
             stale.discard(f"run-setup:{run_id}")
 
     suite_rows = []
-    for suite_id, suite in spec["suites"].items():
+    for suite_id, suite in suites_by_id.items():
         valid = any(
             evidence_record_valid(
                 record,
@@ -246,7 +241,7 @@ def _v36_acceptance_status(
         )
         suite_rows.append({"id": suite_id, "valid": valid})
 
-    release_required = summary["_acceptance"]["releaseOrder"] == "required"
+    release_required = model.plan.get("releaseOrder") == "required"
     release_valid = any(
         evidence_record_valid(
             record,
@@ -258,9 +253,10 @@ def _v36_acceptance_status(
         for record in records_by_key.get("release", [])
         if record["kind"] == "release"
     )
-    pending = _pending_amendments(summary["_acceptance"]["amendments"])
-    unregistered = _contract_amendment_findings(package, repo, summary["_acceptance"])
-    first_visible_ticket = first_visible["ticket"]
+    state_acceptance = state["acceptance"]
+    pending = _pending_amendments(state_acceptance["amendments"])
+    unregistered = _contract_amendment_findings(package, repo, state_acceptance)
+    first_visible_ticket = first_visible["ticketId"]
     return {
         "journeys": journey_rows,
         "suites": suite_rows,
@@ -270,26 +266,72 @@ def _v36_acceptance_status(
         "unregisteredAmendments": unregistered,
         "releaseRequired": release_required,
         "releaseValid": release_valid,
-        "firstVisibleStep": dict(first_visible),
-        "walkingSkeletonOverdue": state["tickets"][first_visible_ticket]["state"] == "SATISFIED" and not first_visible_records,
+        "firstVisibleStep": {"step": first_visible["step"], "ticket": first_visible_ticket},
+        "walkingSkeletonOverdue": (state["tickets"].get(first_visible_ticket) or {}).get("state") == "SATISFIED" and not first_visible_records,
     }
 
 
-def _render_progress(package: Path, state: dict[str, Any], summary: dict[str, Any]) -> str:
-    lifecycle: Lifecycle = summary["_lifecycle"]
-    blockers = [f"ticket:{key}" for key, row in state["tickets"].items() if row["state"] == "BLOCKED"]
-    lines = [f"# Attempt Progress · {summary['attempt']}", "", "> machine-owned projection；使用 `refresh-progress` 重建，不直接编辑。", "", f"- Attempt: {summary['attempt']}", f"- Contract aliases: {_format_aliases(summary['revisions'])}", "- Composition: tickets=true, dag=false", f"- Lifecycle: {lifecycle.value}", f"- Latest gate: {lifecycle.gate_verdict}", f"- Blockers: {', '.join(blockers) if blockers else 'none'}"]
-    spec = summary["_journeySpec"]
-    status = _v36_acceptance_status(
+def _acceptance_status_recorded(
+    package: Path,
+    model: package_model.PackageModel,
+    state: dict[str, Any],
+    comparison_commit: str,
+    *,
+    attempt_active: bool,
+) -> dict[str, Any]:
+    """Compatibility alias for callers using the old 3.6 name."""
+    return _acceptance_status(package, model, state, comparison_commit, attempt_active=attempt_active)
+
+
+def _render_progress(
+    package: Path,
+    state: dict[str, Any],
+    summary: dict[str, Any],
+    attempt: str | None = None,
+) -> str:
+    model: package_model.PackageModel = summary["_model"]
+    current = summary["attempt"]
+    target = attempt or current
+    history = summary["_history"]
+    row = next((item for item in history if item.get("id") == target), None)
+    if row is None:
+        raise StateError(f"unknown Attempt: {target}")
+    gate = row.get("gate") if isinstance(row.get("gate"), dict) else None
+    verdict = gate.get("verdict") if gate else None
+    lifecycle_value = "frozen" if verdict in TERMINAL_VERDICTS else "active"
+    lifecycle = Lifecycle(target, lifecycle_value, gate)
+    tickets_snapshot = state["tickets"]
+    if target != current:
+        archive_path = package / ".impl-package" / "attempts" / f"{target}.json"
+        if archive_path.is_file():
+            tickets_snapshot = _load_json(archive_path).get("tickets", {})
+        else:
+            tickets_snapshot = {}
+        render_state = {**state, "tickets": tickets_snapshot, "evidenceIndex": {}, "activeCheckpoints": {}}
+    else:
+        render_state = state
+    status = _acceptance_status(
         package,
-        state,
-        summary,
-        _run_git(_repo_root(package), "rev-parse", "HEAD"),
+        model,
+        render_state,
+        _head_commit(package),
         attempt_active=not lifecycle.frozen,
     )
     reaches = {row["id"]: row for row in status["journeys"]}
+    blockers = [f"ticket:{key}" for key, value in tickets_snapshot.items() if value.get("state") == "BLOCKED"]
+    lines = [
+        f"# Attempt Progress · {target}",
+        "",
+        "> 由 `package render --view progress` 按需渲染，不直接编辑。",
+        "",
+        f"- Attempt: {target}",
+        "- Composition: tickets=true, dag=false",
+        f"- Lifecycle: {lifecycle.value}",
+        f"- Latest gate: {lifecycle.gate_verdict}",
+        f"- Blockers: {', '.join(blockers) if blockers else 'none'}",
+    ]
     lines.extend(["", "## Journey Progress", ""])
-    for journey in spec["journeys"]:
+    for journey in model.acceptance["journeys"]:
         progress = reaches[journey["id"]]
         total = len(journey["steps"])
         lines.append(
@@ -297,51 +339,55 @@ def _render_progress(package: Path, state: dict[str, Any], summary: dict[str, An
             f"API 预演 {progress['rehearsalReach']}/{total}"
         )
     lines.extend(["", "## Required Suite Results", "", "| Suite | Kind | Scope | Latest conclusion |", "| --- | --- | --- | --- |"])
-    for suite_id, suite in spec["suites"].items():
-        records = state["evidenceIndex"].get(f"suite:{suite_id}", [])
+    valid_suites = {row["id"]: row["valid"] for row in status["suites"]}
+    for suite_id, suite in model.acceptance["suitesById"].items():
+        records = render_state["evidenceIndex"].get(f"suite:{suite_id}", [])
         latest = records[-1] if records else None
-        valid = any(row["id"] == suite_id and row["valid"] for row in status["suites"])
+        valid = valid_suites.get(suite_id, False)
         conclusion = "supporting" if valid else ("待复验" if latest and latest["conclusion"] == "supporting" else latest["conclusion"] if latest else "none")
         if latest and latest.get("invalidatedBy") and not valid:
             conclusion = "待复验"
         lines.append(f"| {suite_id} | {suite['kind']} | {suite['scope']} | {conclusion} |")
-    if not spec["suites"]:
+    if not model.acceptance["suitesById"]:
         lines.append("| none | none | none | none |")
     lines.extend(["", "## Ticket Status", "", "| Ticket | State | Journey steps | Suites |", "| --- | --- | --- | --- |"])
-    for document in summary["_documents"]:
-        identifier = document["id"]
-        coverage = document["coverage"]
-        lines.append(f"| {identifier} | {state['tickets'][identifier]['state']} | {_escape(', '.join(coverage['journeySteps']) or 'none')} | {_escape(', '.join(coverage['suites']) or 'none')} |")
+    for identifier, ticket_state in tickets_snapshot.items():
+        ticket = model.tickets_by_id.get(identifier)
+        coverage = ticket["coverage"] if ticket else {"journeySteps": [], "suites": []}
+        lines.append(
+            f"| {identifier} | {ticket_state['state']} | {_escape(', '.join(coverage['journeySteps']) or 'none')} | "
+            f"{_escape(', '.join(coverage['suites']) or 'none')} |"
+        )
     lines.extend(["", "## Active Checkpoints", "", "| Subject | Status | Next action | Evidence |", "| --- | --- | --- | --- |"])
-    checkpoints = state["activeCheckpoints"] if not lifecycle.frozen else {}
+    checkpoints = render_state["activeCheckpoints"] if not lifecycle.frozen else {}
     if checkpoints:
-        for subject, row in checkpoints.items():
-            lines.append(f"| {subject} | active | {_escape(row['next'])} | {_escape(', '.join(row['evidence']) or 'none')} |")
+        for subject, value in checkpoints.items():
+            lines.append(f"| {subject} | active | {_escape(value['next'])} | {_escape(', '.join(value['evidence']) or 'none')} |")
     else:
         lines.append("| none | none | none | none |")
     lines.extend(["", "## Attempt History", "", "| Attempt | Lifecycle | Gate | Execution Record |", "| --- | --- | --- | --- |"])
-    for row in state["attemptHistory"]:
-        gate = row["gate"].get("verdict", "open") if isinstance(row["gate"], dict) else "open"
-        lines.append(f"| {row['id']} | {row['lifecycle']} | {gate} | {row['executionRecord']} |")
+    for item in history:
+        item_gate = item.get("gate") if isinstance(item.get("gate"), dict) else None
+        item_verdict = item_gate.get("verdict") if item_gate else None
+        item_lifecycle = "frozen" if item_verdict in TERMINAL_VERDICTS else "active"
+        lines.append(
+            f"| {item['id']} | {item_lifecycle} | {item_verdict or 'open'} | {item['executionRecord']} |"
+        )
     return "\n".join(lines) + "\n"
 
 
-PROGRESS_MISMATCH = "progress projection mismatch; run refresh-progress"
+def _head_commit(package: Path) -> str:
+    from .state_core import _run_git
+
+    return _run_git(_repo_root(package), "rev-parse", "HEAD")
 
 
-def _validate_execution_record_projection(package: Path, summary: dict[str, Any]) -> None:
-    er_path = _execution_record_path(package, summary["attempt"])
-    metadata, _ = _parse_execution_record(er_path, summary["attempt"], entries=False)
-    lifecycle: Lifecycle = summary["_lifecycle"]
-    if metadata != {"attempt": lifecycle.attempt, "lifecycle": lifecycle.value, "gate": lifecycle.gate_verdict}:
-        raise StateError("current Attempt Execution Record lifecycle projection mismatch")
+_v36_acceptance_status = _acceptance_status_recorded
 
 
-def _validate_projections(package: Path, state: dict[str, Any], summary: dict[str, Any]) -> None:
-    for document in summary["_documents"]:
-        if document["publication"] != "Approved":
-            raise StateError(f"Ticket {document['id']} must be Approved")
-    _validate_execution_record_projection(package, summary)
-    expected_progress = _render_progress(package, state, summary)
-    if not (package / PROGRESS_PATH).is_file() or _read(package / PROGRESS_PATH) != expected_progress:
-        raise StateError(PROGRESS_MISMATCH)
+def _validate_projections(package: Path, state: dict[str, Any], summary: dict[str, Any] | None = None) -> None:
+    """3.7 has no progress/Execution Record projections; keep Ticket publication check."""
+    del summary
+    from .validate_state import _validate_state
+
+    _validate_state(package, state, projections=True)

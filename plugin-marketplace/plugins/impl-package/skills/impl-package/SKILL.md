@@ -28,6 +28,6 @@ kickoff 的终点是批准的 Plan 与 Ticket；dev-loop 从 `package init` 接�
 | 验证 | `$run-acceptance` | Journey 走查与证据 | `$validation-harness` |
 | 沉淀 | `$knowledge-manager` | 一键吸收经验与长期知识 | `/impl-package:backfill-stable-docs`（`impl-backfill-stable-docs`）、`$learn-lessons` |
 
-机械写入一律走 `../../scripts/impl_package_state.py`；规则见 [Composition Contract](../../references/impl-package-composition-contract.md) 与 [Current State](../../references/impl-package-current-state.md)。可视化总览见 [skill-workflow-demo.html](references/skill-workflow-demo.html)；设计原则与规格见 [workflow-over-skills](references/workflow-over-skills.md)、[审阅状态表](references/review-workflow-state-table.md)、[判断记录](references/review-decision-trail.md)、[包外审阅记录](references/review-records-outside-package.md)。改流程从这里开始。
+合同文件（`decision.md`、`spec.md`、`package.yaml`、`acceptance.yaml`、`contract-design.yaml`、`plan.yaml`、`tickets/*.yaml`、`execution-findings.yaml`）由 LLM 直接编辑后经 `package check-spec` / `package validate` 校验，字段见 `../../references/schemas/3.7/`；运行状态写入一律走 `../../scripts/impl_package_state.py`。规则见 [Composition Contract](../../references/impl-package-composition-contract.md) 与 [Current State](../../references/impl-package-current-state.md)。可视化总览见 [skill-workflow-demo.html](references/skill-workflow-demo.html)；设计原则与规格见 [workflow-over-skills](references/workflow-over-skills.md)、[审阅状态表](references/review-workflow-state-table.md)、[判断记录](references/review-decision-trail.md)、[包外审阅记录](references/review-records-outside-package.md)。改流程从这里开始。
 
-更新于 2026-12-02，对应 impl-package 0.4.4（package formatVersion 3.6）。
+更新于 2026-12-16，对应 impl-package 0.4.4（package formatVersion 3.7）。

@@ -97,14 +97,16 @@ def collect_extra(package: str | Path) -> dict:
     attempt = (state.get("attempt") or {}).get("id")
     if isinstance(attempt, str) and attempt != ".." and Path(attempt).name == attempt:
         try:
-            documents = facts._package_engine_module()._ticket_documents(root, attempt, [])
-            for document in documents:
-                heading = re.search(r"^#\s+(.+)$", document["text"], re.MULTILINE)
-                if heading:
+            model, model_error = facts.read_package_model(root)
+            if model_error or model is None:
+                raise RuntimeError(model_error or "Package model 不可用")
+            for document in model.tickets:
+                title = document.get("title")
+                if isinstance(title, str) and title.strip():
                     # The board already prints the id, so drop a leading "T01 —" / "01 —".
                     names = "|".join(map(re.escape, (document["id"], document["id"].lstrip("T"))))
                     extra["titles"][document["id"]] = re.sub(rf"^(?:{names})\s*[—–:：·-]+\s*", "",
-                                                             heading.group(1).strip())
+                                                             title.strip())
         except Exception as error:  # titles are decoration; the board still renders
             extra["warnings"].append(f"Ticket 标题无法读取：{error}")
         dependency_error = facts.read_ticket_dependencies(root, state)[1]

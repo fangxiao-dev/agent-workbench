@@ -1,4 +1,4 @@
-"""The single grouped CLI registry for the Ticket-first runtime (format 3.6)."""
+"""The single grouped CLI registry for the Ticket-first runtime (format 3.7)."""
 
 from __future__ import annotations
 
@@ -184,24 +184,25 @@ def _parser(group: str) -> argparse.ArgumentParser:
     parser = usage_log.UsageArgumentParser(prog=f"impl_package_state.py --package <package> {group}")
     commands = parser.add_subparsers(dest="command", required=True)
     if group == "package":
-        check_spec = commands.add_parser("check-spec", help="validate the 3.6 Spec contract before package initialization")
+        check_spec = commands.add_parser("check-spec", help="validate the 3.7 contract bundle before package initialization")
         check_spec.add_argument("--spec", help="repository-relative Spec path (default: <package>/spec.md)")
+        check_spec.add_argument("--acceptance", help="repository-relative acceptance.yaml path (default: same directory as spec.md)")
         commands.add_parser("sync-predecessors", help="re-read 前置包（Predecessors） from the current Plan into state")
-        init = commands.add_parser("init", help="initialize a 3.6 Journey package from the Plan")
+        init = commands.add_parser("init", help="initialize a 3.7 package from plan.yaml")
         init.add_argument("--attempt", required=True)
         init.add_argument(
             "--plan", required=True,
-            help="plan path relative to the repository root (not the package dir), e.g. docs/.../<package>/p1.patch-plan.md",
+            help="plan path relative to the repository root (not the package dir), e.g. docs/.../<package>/plan.yaml",
         )
         archive = commands.add_parser("archive-attempt", help="backfill a frozen Attempt Ticket snapshot")
         archive.add_argument("--attempt", required=True)
         archive.add_argument("--from-revision", required=True)
         status = commands.add_parser(
             "status",
-            help="read-only snapshot of the current Attempt: lifecycle, Tickets, evidence coverage, projection drift",
+            help="read-only snapshot of the current Attempt: lifecycle, Tickets, evidence coverage",
             description=(
                 "Print the current Attempt's validated state as JSON without writing anything. "
-                "Use it to see where a package stands or to confirm progress.md / the Execution Record still match state.json. "
+                "Use it to see where a package stands. "
                 "Unlike `validate`, it skips the contract, Plan and arrival-path findings."
             ),
             epilog="Example:\n  python impl_package_state.py --package docs/implementations/<package> package status",
@@ -210,7 +211,10 @@ def _parser(group: str) -> argparse.ArgumentParser:
         status.add_argument("--commit", help="commit to resolve and report (default: none)")
         validate = commands.add_parser("validate", help="validate state and report contract / arrival-path findings")
         validate.add_argument("--commit")
-        commands.add_parser("refresh-progress", help="refresh machine-owned projections")
+        commands.add_parser("refresh-progress", help="retired: use `package render --view progress`")
+        render = commands.add_parser("render", help="render progress/gate/execution-record Markdown to stdout (read-only)")
+        render.add_argument("--view", required=True, choices=["progress", "gate", "execution-record"])
+        render.add_argument("--attempt", help="Attempt ID (default: current Attempt)")
         amendment = commands.add_parser("amendment", help="register or confirm a contract amendment")
         amendment_commands = amendment.add_subparsers(dest="amendment_action", required=True)
         add = amendment_commands.add_parser("add", help="register a pending amendment")
@@ -218,7 +222,7 @@ def _parser(group: str) -> argparse.ArgumentParser:
         add.add_argument("--summary", required=True)
         add.add_argument(
             "--affected", action="append", required=True,
-            help="changed contract file: decision.md, spec.md or contract-design.md; repeat once per file",
+            help="changed contract file: decision.md, spec.md, package.yaml, acceptance.yaml or contract-design.yaml; repeat once per file",
         )
         add.add_argument("--artifact", help="package-relative artifact describing the change (default: first --affected)")
         add.add_argument("--tickets", action="append", default=[], help="impacted Ticket ID; repeat once per Ticket")
@@ -319,8 +323,8 @@ def _parser(group: str) -> argparse.ArgumentParser:
             help="read-only: which evidence needs a rerun vs can be carried forward up to --to",
             description=(
                 "For every Required Suite and Journey run, intersect the runtime files changed since the evidence revision with the paths it covers. "
-                "Suite coverage: `covers: a/, b/` in the Spec Entry cell, else the directory of each `--spec <file>`. "
-                "Journey coverage is judged per step: `covers:` in any step cell, else path/route tokens in 操作入口/观察表面; a step with neither is listed under 'undecided' for you to judge, not counted as affected. "
+                "Suite coverage: acceptance.yaml suites[].covers[]. "
+                "Journey coverage is read from steps[].covers[]. "
                 "Prints rerun commands and one ready `evidence carry-forward` batch."
             ),
         )
@@ -455,7 +459,7 @@ def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
         engine.require_current_format(package)
     if group == "package":
         if args.command == "check-spec":
-            return engine.command_check_spec(package, args.spec)
+            return engine.command_check_spec(package, args.spec, args.acceptance)
         if args.command == "init":
             return engine.command_init(package, args.attempt, args.plan)
         if args.command == "sync-predecessors":
@@ -538,6 +542,16 @@ def _main(package: Path, group: str, argv: list[str], *, no_situation: bool = Fa
     args = _parser(group).parse_args(_normalize_gate_argv(argv) if group == "gate" else argv)
     trigger = group in {"ticket", "evidence", "recovery", "gate", "trail"}
     validate = group == "package" and args.command == "validate"
+    if group == "package" and args.command == "render":
+        try:
+            engine.require_current_format(package.resolve())
+            text = engine.command_render(package.resolve(), args.view, args.attempt)
+        except (engine.StateError, OSError) as exc:
+            usage_log.note_error(type(exc).__name__, str(exc))
+            print(str(exc), file=sys.stderr)
+            return 1
+        print(text, end="")
+        return 0
     if (group, args.command) in {("evidence", "impact"), ("gate", "preflight")}:
         return _emit_report(package.resolve(), group, args)
     return _emit(

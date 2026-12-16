@@ -12,10 +12,10 @@ Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘
 
 ## 恢复顺序
 
-1. 运行 `package validate`；projection drift 时运行 `package refresh-progress`。
-2. 打开 `progress.md`，确认 current Attempt、lifecycle、Gate、blocker、active checkpoint 和恢复入口。
+1. 运行 `package validate`；有错误时按输出定位到文件与字段修复。
+2. 用 `package render --view progress` 查看当前 Attempt、lifecycle、Gate、blocker、active checkpoint 和恢复入口；需要 Gate 或执行记录时用 `package render --view gate` / `--view execution-record`（stdout 输出，不写回包）。
 3. 运行 `dev-loop status` 取得候选动作与下一步（它内部读取 `situation.py render` 投影）；Progress/checkpoint 不授权 dispatch，投影不替代主控扫描剩余工作。
-4. 只打开当前候选需要的 Plan/Ticket/Execution Record/evidence。
+4. 只打开当前候选需要的 `plan.yaml`、`tickets/*.yaml`、`execution/<attempt>/execution-record.jsonl` 与 evidence。
 5. 记录派发、返回或恢复待派审增量时，读取 [Situation Inputs](../../../references/situation-inputs.md) 的 trail 合同；取得真实 receipt 后记录 dispatch，消费结果后用语义 Ticket/evidence/recovery/trail 命令写权威事实。
 
 ## Claude 原生派发预登记
@@ -31,7 +31,7 @@ Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘
 
 ## Evidence 与 Execution Record
 
-Evidence 使用存在的仓库相对路径，可带 anchor，并足以解释状态变化；3.6 package 的 artifact 必须落在 package 内，唯一例外是 review artifact 可写 `review-home:<相对审阅根的路径>`（只做语法校验）；record 带 `kind` 与 `evidenceKey`（见 current-state）。登记多条 evidence 时一律用数组一次提交，一次登记一个 revision：bash 用 `printf '<array-json>' | python impl_package_state.py --package <package> evidence add`；PowerShell 先把整段 JSON 数组 `Set-Content` 到临时 `evidence.json`，再 `Get-Content -Raw evidence.json | python impl_package_state.py --package <package> evidence add`，不要在 shell 里现场拼 hashtable。整批合法才写入，非法批次不部分写入。checkpoint 是恢复边界；judgment 记录执行期 decision、finding disposition、failure learning 与外部证据解释。routine state change、普通 PASS 和可从 Git/state 推导的事实不重复写入 Execution Record。
+Evidence 使用存在的仓库相对路径，可带 anchor，并足以解释状态变化；3.7 package 的 artifact 必须落在 package 内，唯一例外是 review artifact 可写 `review-home:<相对审阅根的路径>`（只做语法校验）；record 带 `kind` 与 `evidenceKey`（见 current-state）。登记多条 evidence 时一律用数组一次提交，一次登记一个 revision：bash 用 `printf '<array-json>' | python impl_package_state.py --package <package> evidence add`；PowerShell 先把整段 JSON 数组 `Set-Content` 到临时 `evidence.json`，再 `Get-Content -Raw evidence.json | python impl_package_state.py --package <package> evidence add`，不要在 shell 里现场拼 hashtable。整批合法才写入，非法批次不部分写入。checkpoint 是恢复边界；judgment 记录执行期 decision、finding disposition、failure learning 与外部证据解释。routine state change、普通 PASS 和可从 Git/state 推导的事实不重复写入 Execution Record。
 
 ## Readiness、返工与调度
 
@@ -47,6 +47,6 @@ Evidence 使用存在的仓库相对路径，可带 anchor，并足以解释状�
 - current sources uniquely decide：把 finding 作为 implementation/evidence defect，保留原始意见、定位和裁决，交 Dispatcher 按影响、资源和整合成本安排 fix。
 - source missing/ambiguous/conflicting：回 req-align；多个合理业务结果请求 Owner，结论前不派 mutation。
 - 其他 accepted finding：沿用 implementation、安全、证据或知识分流；review topology 与 closure 由 do-review 拥有。
-- durable knowledge：Stage 7 登记 `_pending.md` 与 truth pointer，后续交 backfill。
+- durable knowledge：Stage 7 把 durable delta 与 truth pointer 写入 state Gate 记录，后续交 backfill。
 
-Gate 每次重写 current `gate.md`（header 后由 runtime 生成 Owner Summary，不手改）；terminal Gate 同时生成 `.impl-package/attempts/<attempt>.json` 的只读 Ticket 快照。历史快照缺失时只用明确 revision 运行 `package archive-attempt` 补录。terminal Gate 后全部 runtime mutation fail closed。
+Gate 记录写入 state 的 `attemptHistory[].gate`（verdict、comparisonCommit、reason、environment、evidence、durableDeltas、noDurableDeltaReason）；需要阅读时用 `package render --view gate`，不手写文件。terminal Gate 同时生成 `.impl-package/attempts/<attempt>.json` 的只读 Ticket 快照。历史快照缺失时只用明确 revision 运行 `package archive-attempt` 补录。terminal Gate 后全部 runtime mutation fail closed。

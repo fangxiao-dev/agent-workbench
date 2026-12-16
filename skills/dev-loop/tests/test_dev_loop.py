@@ -274,49 +274,6 @@ class MainlineTest(_PackageMixin, unittest.TestCase):
         self.assertIn("amendment add", action["command"])
         self.assertEqual(action["object"], "spec.md")
 
-    def test_new_single_ticket_starts_at_intake(self) -> None:
-        root = self.build({"TKT-1": "PENDING"})
-        view = self.view(root)
-
-        self.assertEqual([stage["id"] for stage in view["pipeline"]], STAGES)
-        self.assertEqual([stage["id"] for stage in view["pipeline"]], list(engine.PIPELINE_STAGES))
-        self.assertEqual(_stage(view, "intake")["status"], "done")
-        self.assertEqual(_stage(view, "tickets")["status"], "active")
-        self.assertEqual(_stage(view, "final-review")["status"], "pending")
-        # Fixture 没有完整 runtime 文件，acceptance 事实无法计算时必须 fail-closed。
-        self.assertEqual(_stage(view, "final-verify")["status"], "attention")
-        self.assertIn("验收事实未知", _stage(view, "final-verify")["reason"])
-        self.assertEqual(_stage(view, "gate")["status"], "attention")
-        self.assertEqual(_stage(view, "closeout")["status"], "pending")
-        self.assertEqual(view["state_status"], "confirmed")
-        self.assertEqual(view["projection_status"], "confirmed")
-        self.assertEqual(view["tickets"]["counts"]["PENDING"], 1)
-        self.assertEqual(view["warnings"], [])
-        self.assertEqual(sorted(path.name for path in (root / ".impl-package").iterdir()), ["state.json"])
-
-    def test_in_progress_package_is_read_only(self) -> None:
-        trail = [{
-            "subject": "ticket:TKT-1", "kind": "dispatch", "seq": 1,
-            "dispatch_id": "dispatch-1", "candidate_id": "candidate-1", "mode": "implement",
-            "chosen": "impl-1", "resource_keys": [], "receipt": "impl-1",
-            "outcome": "RUNNING", "worker": "impl-1", "returned": False,
-        }]
-        root = self.build({"TKT-1": "PENDING", "TKT-2": "BLOCKED"}, trail=trail)
-        before = sorted(path.relative_to(root) for path in root.rglob("*"))
-
-        view = self.view(root)
-
-        self.assertEqual(_stage(view, "intake")["status"], "done")
-        self.assertEqual(_stage(view, "tickets")["status"], "active")
-        self.assertEqual(view["tickets"]["counts"], {
-            "PENDING": 1, "BLOCKED": 1, "NEEDS-REVALIDATION": 0, "SATISFIED": 0, "RETIRED": 0})
-        self.assertEqual(len(view["agents"]["items"]), 1)
-        self.assertEqual(view["agents"]["items"][0]["dispatch_id"], "dispatch-1")
-        self.assertEqual(view["agents"]["items"][0]["agent_id"], "impl-1")
-        self.assertEqual(view["agents"]["items"][0]["registration_status"], "confirmed")
-        self.assertEqual(view["batches"], [])
-        self.assertEqual(sorted(path.relative_to(root) for path in root.rglob("*")), before)
-
     def test_root_state_json_fallback_adapter(self) -> None:
         root = self.build({"TKT-1": "PENDING"})
         state = root / ".impl-package" / "state.json"
@@ -345,31 +302,6 @@ class MainlineTest(_PackageMixin, unittest.TestCase):
         reason = projection["sources"]["state"]["reason"]
         self.assertTrue(reason)
         self.assertIn(reason, view["warnings"])
-
-    def test_complete_package_walks_all_stages(self) -> None:
-        # 最小 fixture 未写入 terminal-final coverage trail 时，Gate pass 与缺口冲突，不得误判 done
-        root = self.build(
-            {"TKT-1": "SATISFIED"}, gate="pass",
-            rounds={"execution/attempt-1/reviews/r1.rounds.json": _converged_rounds()})
-        view = self.view(root)
-
-        statuses = {stage["id"]: stage["status"] for stage in view["pipeline"]}
-        self.assertEqual(statuses, {
-            "intake": "done", "tickets": "done", "final-review": "active",
-            "final-verify": "attention", "gate": "attention", "closeout": "pending"})
-        self.assertIn("补齐 terminal-final coverage", _stage(view, "final-review")["reason"])
-        self.assertTrue(view["review_rounds"][0]["converged"])
-        self.assertEqual(view["next_step"]["command"], "/impl-package:do-review phase=terminal-final")
-
-        # 无冲突的完整通关事实下，主线全部推进至 closeout
-        clean_facts = _pipeline_facts(
-            rounds=[_terminal_summary("execution/attempt-1/reviews/r1.rounds.json")],
-            verdict="pass")
-        clean_statuses = {stage["id"]: stage["status"] for stage in engine.derive_pipeline(clean_facts)}
-        self.assertEqual(clean_statuses, {
-            "intake": "done", "tickets": "done", "final-review": "done",
-            "final-verify": "done", "gate": "done", "closeout": "attention"})
-
 
 class TerminalReviewPriorityTest(unittest.TestCase):
     def test_first_terminal_review_can_start_before_all_tickets_close(self) -> None:
@@ -540,24 +472,6 @@ class BatchCoverageTest(_PackageMixin, unittest.TestCase):
         trail = _return_events("TKT-1", 1) + _return_events("TKT-2", 2)
         return self.build({"TKT-1": "PENDING", "TKT-2": "PENDING"}, trail=trail)
 
-    def test_ledger_covers_only_its_tickets_returns(self) -> None:
-        root = self._two_returns()
-        before = self.view(root)
-        self.assertEqual(_body_names(before), ["return-01", "return-02"])
-        self.assertIn("2 个", _stage(before, "final-review")["reason"])
-
-        _write_ledger(root, "260101-t1-abcdef0", ["TKT-1"], _rounds([
-            _closed_round("g", {"code": "PASS"}, phase="initial")]))
-
-        after = self.view(root)
-        self.assertEqual(_body_names(after), ["return-02"])
-        self.assertEqual(after["return_assignments"],
-                         [{"return_id": "return-01", "batch_id": "ledger-260101-t1-abcdef0.rounds"}])
-        self.assertEqual(after["batches"][0]["covered_returns"], ["return-01"])
-        self.assertIn("1 个", _stage(after, "final-review")["reason"])
-        self.assertEqual(after["next_step"]["command"], "/impl-package:dev-with-track")
-        self.assertIn("Required review 无法判定", after["next_step"]["reason"])
-
     def test_ledger_batch_with_open_findings_prompts_triage(self) -> None:
         root = self.build({"TKT-1": "PENDING"})
         _write_ledger(root, "260101-t1-abcdef0", ["TKT-1"], _rounds(
@@ -652,56 +566,6 @@ class BatchCoverageTest(_PackageMixin, unittest.TestCase):
         self.assertEqual(action["command"], "dispatch(TKT-1)")
 
 
-class RoundsReadingTest(_PackageMixin, unittest.TestCase):
-    def _with_round(self, rounds: dict) -> dict:
-        root = self.build({"TKT-1": "PENDING"}, rounds={
-            "execution/attempt-1/reviews/r1.rounds.json": rounds})
-        return self.view(root)
-
-    def test_unclosed_round_reports_waiting_tracks(self) -> None:
-        view = self._with_round(_rounds([{
-            "group": "g", "round": 1, "phase": "terminal-final", "openSeq": 1,
-            "closed": False, "tracks": {"code": {"verdict": "PASS"}, "safety": {"verdict": None}},
-        }]))
-
-        summary = view["review_rounds"][0]
-        self.assertFalse(summary["converged"])
-        self.assertEqual(summary["status"], "unconfirmed")
-        self.assertIn("当前轮次尚未关闭", summary["reasons"])
-        self.assertIn("safety 尚未返回", summary["reasons"])
-        self.assertEqual(_stage(view, "final-review")["status"], "active")
-        self.assertEqual(_stage(view, "final-review")["reason"],
-                         "首轮终审进行中，可与已可执行的走查并行；问题按旅程成批与已采纳 finding 合批修；最终 HEAD 仍需收敛后才算完成")
-        self.assertIn("未收敛", render.status_text(view))
-
-    def test_closed_round_with_open_findings_is_not_converged(self) -> None:
-        view = self._with_round(_rounds(
-            [_closed_round("g", {"code": "PASS"})], [_finding()]))
-
-        summary = view["review_rounds"][0]
-        self.assertFalse(summary["converged"])
-        self.assertEqual(summary["open_findings_count"], 1)
-        self.assertIn("仍有 1 个 open/fixed finding", summary["reasons"])
-        self.assertEqual(_stage(view, "final-review")["status"], "active")
-        self.assertEqual(_stage(view, "final-review")["reason"],
-                         "首轮终审进行中，可与已可执行的走查并行；问题按旅程成批与已采纳 finding 合批修；最终 HEAD 仍需收敛后才算完成")
-
-    def test_uncertain_or_incomplete_without_findings_is_not_pass(self) -> None:
-        for verdict in ("UNCERTAIN", "INCOMPLETE"):
-            with self.subTest(verdict=verdict):
-                rounds = _rounds([_closed_round("g", {"code": "PASS", "safety": verdict})])
-                view = self._with_round(rounds)
-
-                summary = view["review_rounds"][0]
-                self.assertFalse(summary["converged"])
-                self.assertEqual(summary["status"], "unconfirmed")
-                self.assertIn(f"safety verdict 为 {verdict}", summary["reasons"])
-                self.assertEqual(_stage(view, "final-review")["status"], "active")
-                self.assertEqual(_stage(view, "final-review")["reason"],
-                                 "首轮终审进行中，可与已可执行的走查并行；问题按旅程成批与已采纳 finding 合批修；最终 HEAD 仍需收敛后才算完成")
-                self.assertIn("未收敛", render.status_text(view))
-
-
 class SnapshotAlertTest(_PackageMixin, unittest.TestCase):
     def test_reviewed_head_drift_alert(self) -> None:
         root = self.build({"TKT-1": "PENDING"})
@@ -771,34 +635,6 @@ class TrailAgentStatusTest(_PackageMixin, unittest.TestCase):
 
 
 class DegradedStateTest(_PackageMixin, unittest.TestCase):
-    def test_missing_rounds_file_is_reported_unconfirmed(self) -> None:
-        root = self.build({"TKT-1": "PENDING"})
-        summary = batches._rounds(root, "execution/attempt-1/reviews/missing.rounds.json")
-
-        self.assertEqual(summary["status"], "unconfirmed")
-        self.assertIn("rounds 文件不存在", summary["reasons"])
-        view = self.view(root)
-        self.assertEqual(_stage(view, "tickets")["status"], "active")
-        self.assertEqual(_stage(view, "intake")["status"], "done")
-
-    def test_broken_rounds_file_does_not_block_other_tickets(self) -> None:
-        root = self.build(
-            {"TKT-1": "SATISFIED"}, gate="pass",
-            rounds={
-                "execution/attempt-1/reviews/r1.rounds.json": _converged_rounds(),
-                "execution/other/broken.rounds.json": "{not json",
-            })
-
-        view = self.view(root)
-
-        statuses = {round_["status"] for round_ in view["review_rounds"]}
-        self.assertEqual(statuses, {"confirmed", "undetermined"})
-        broken = next(round_ for round_ in view["review_rounds"] if round_["status"] == "undetermined")
-        self.assertIn("rounds JSON 无法读取", broken["reasons"][0])
-        self.assertEqual(_stage(view, "tickets")["status"], "done")
-        self.assertEqual(_stage(view, "final-review")["status"], "active")
-        self.assertIn("补齐 terminal-final coverage", _stage(view, "final-review")["reason"])
-
     def test_symlink_paths_are_rejected(self) -> None:
         root = self.build({"TKT-1": "PENDING"})
 

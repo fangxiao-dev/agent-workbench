@@ -2,7 +2,6 @@
   "default": "处境表未覆盖此情形：主控核对业务依赖、授权、资源与在途事实后按判断行动；若偏离渲染建议或处境表缺项，写一行 kind=escape 轨迹（subject/deviation/reason）。投影不承诺涵盖主控发现的全部工作。机械操作一律走 impl_* 工具。",
   "attempt.gate.terminal-frozen": "Gate 已终结：state、active checkpoint、Execution Record 冻结；不修改，如实汇报或转入 patch Attempt。",
   "package.record.state-missing": "state.json 缺失/无效：先 package init（--attempt --plan）再推进；init 前不派发任何动作。",
-  "package.record.projection-drift": "projection drift：package refresh-progress 对齐；drift 本身不授权派发。",
   "attempt.readiness.multiple-ready-tickets": "多个 ready Ticket：按实际 dependency 和资源隔离决定并行；消费 return 后检查受影响候选补派，整批结束或准备 idle 时全局扫描。",
   "ticket.investigate.no-carrier": "investigate 无 carrier：扩大调查或请求 owner；不代替授权、不实施。",
   "attempt.accept.walking-skeleton-overdue": "第一可见步骤 Ticket 合入后应及时走通；每次按 Plan 的 Harness setup 与 precheck 新建 run 并登记 run-setup。"

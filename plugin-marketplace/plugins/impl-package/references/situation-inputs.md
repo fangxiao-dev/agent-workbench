@@ -2,15 +2,15 @@
 
 本文件是 `dev-with-track` situation table 的输入合同。它描述
 `plugin-marketplace/plugins/impl-package/scripts/situation.py` 当前真正读取和判定的
-package 形状，以及 `dev-with-track` 表保留的 6 条 situation 和 8 个唯一的非 `manual`
-`when` key。表只为这些条目保留解析器；其余行已删除。
+package 形状，以及 `dev-with-track` 表保留的 5 条 situation 和 7 个唯一的非 `manual`
+`when` key（另有共享 parser `attempt.terminal_coverage_complete`，共 8 个）。表只为这些条目
+保留解析器；其余行已删除。
 
-> 重要边界：本文的“能被推导器识别”首先指 `situation.py render` 的输入合同。完整的
-> runtime 还会检查 `plan.md`、`spec.md`、Ticket 的 Publication Status、artifact
-> 是否存在、Git revision 是否可解析和 projections；这些额外要求仍以
-> `references/impl-package-current-state.md`、`impl-package-composition-contract.md`
-> 和 runtime validate 为准。本文不会把 situation parser 偶然接受的宽松形状写成完整
-> runtime 的推荐写法。
+> 重要边界：本文的“能被推导器识别”首先指 `situation.py render` 的输入合同。所有合同文件、
+> Ticket 与 state 都经 `impl_package_runtime.package_model.load` 统一读取和校验，3.6 包不再
+> 被读取（旧包冻结）。完整 runtime 的 artifact 存在性、Git revision、evidence 等硬检查仍以
+> `references/impl-package-current-state.md`、`impl-package-composition-contract.md` 和
+> runtime validate 为准。
 
 `skills/dev-with-track/references/runtime-protocol.md` 在 dispatch、worker-return 或恢复的
 热路径读取 1.2、3.1 和 4.3 的 trail 合同；其它输入表、fixture 与审计说明仅在排查、构造
@@ -24,24 +24,29 @@ fixture 或审计时读取。
 
 | 代号 | 实际路径 | 读取方式 |
 | --- | --- | --- |
-| S | `.impl-package/state.json` | 严格 JSON object；先做 state schema，再做 Ticket/evidence/checkpoint 交叉校验 |
-| T | `tickets/*.md` 的直接子文件 | 按正文里的 Ticket ID 建索引；文件名本身不参与 ID 解析 |
+| M | 3.7 package 合同与状态（`package.yaml`、`acceptance.yaml`、`contract-design.yaml`、`plan.yaml`、`tickets/*.yaml`、`execution-findings.yaml`、`.impl-package/state.json`） | 统一经 `package_model.load(package, at=...)` 校验并规范化；`--at` 从指定 commit 读取 |
+| S | `.impl-package/state.json`（M 的一部分） | 3.7 schema 与跨文件校验由 M 完成；缺失或非法时 `package.state_invalid=true` |
+| T | `tickets/*.yaml`（M 的一部分） | 由 model 过滤当前 Attempt 后给出 `tickets[]` 与 `dependencies` 图 |
 | R | `execution/<attempt-id>/trail.NNN.jsonl` 与 `trail.jsonl` | `<attempt-id>` 来自 `S.attempt.id`；renderer 按编号归档后接活动文件读取；归档只保留 dispatch、worker-return 与 `review.dispatch_pending` fact，其余事实以活动 `trail.jsonl` 为准 |
-| G | `gate.md` | 按固定 Markdown 行解析 Verdict 和 Attempt |
-| F | `execution-findings.md` | 解析 finding heading；用于 dispatch subject 校验，不再驱动任何 situation 行 |
-| P | 调用 `render` 时传入的只读结构化 validation result；见 3.1 | 只有 `package.validate.projection_drift` 使用；不执行另一个 CLI，也不解析错误文本；缺失时为 U |
+| G | `state.json.attemptHistory[current].gate`（M 的一部分） | 直接读 state Gate 记录（`verdict`、`comparisonCommit`）；不再读取 `gate.md` |
+| F | `execution-findings.yaml`（M 的一部分） | 结构化 findings 列表；用于 dispatch subject 校验，不再驱动任何 situation 行 |
 
 subject 不是自由标签。`attempt` scope 默认只看 trail 行的 `subject` 为 `attempt`、空值或
 缺失的行；`ticket` scope 看 `ticket:<Ticket ID>` 或裸 Ticket ID；`finding` scope 看
-`finding:<finding ID>` 或裸 finding ID。
+`finding:<finding ID>` 或裸 finding ID，finding ID 必须存在于 model 读到的
+`execution-findings.yaml.findings[].id`。
+
+模型加载失败（合同文件缺失/非法、state 非法、跨文件引用不一致等）是 fail-closed：推导器不
+退出，而是把 state 视为 invalid 并给出包含加载错误的 reason，命中 `package.record.state-missing`
+进入 `blocking`；不推进任何 done 状态。
 
 ### 1.2 Dispatch、return 与新投影
 
 工作无需候选清单预登记。`candidate_id` 是实际派发工作及其可信续接的身份；同一工作续接使用
 新的 `dispatch_id`，已经 `DONE` 的 candidate 不再派发。候选 subject 与 mode 有硬边界：
 `implement/fix` 必须使用 `ticket:<存在的 Ticket ID>`；
-`attempt` 和 `finding:<id>` 只允许 `investigate/verify`，且 finding ID 必须存在于已解析的
-`execution-findings.md`。Ticket/finding subject 都不能用自由标签代替。
+`attempt` 和 `finding:<id>` 只允许 `investigate/verify`，且 finding ID 必须存在于
+`execution-findings.yaml`。Ticket/finding subject 都不能用自由标签代替。
 
 新 dispatch 必须带 `dispatch_id/candidate_id/subject/resource_keys/receipt/mode/chosen`。派发前
 `trail append` 直接按当前状态检查全局 blocking，不需要携带指纹。CLI 机械校验 identity、
@@ -57,17 +62,19 @@ renderer 对每个 dispatch 只采纳同 subject 的首个有效 return；迟到
 Ticket 状态转换不会覆盖它。
 
 render 输出 `blocking/runnable/withheld/in_flight`。`blocking` 只含 terminal-frozen、
-state-missing、projection-drift 三个全局 P0；局部 foundation/resource/authorization 原因
-逐条派生动作进入 `withheld`；`runnable` 展示当前机械事实能推出的业务动作与待派 review；
-`in_flight` 按 dispatch_id 展示真实在途工作。这些分区不保证覆盖主控从完整交付范围发现的全部
-工作，主控仍需主动扫描和判断。机器只读忽略历史候选清单及其快照关联字段。
+state-missing 两个全局 P0（progress 投影与 `package.record.projection-drift` 已随 3.7 退役）；
+局部 foundation/resource/authorization 原因逐条派生动作进入 `withheld`；`runnable` 展示当前
+机械事实能推出的业务动作与待派 review；`in_flight` 按 dispatch_id 展示真实在途工作。这些分区
+不保证覆盖主控从完整交付范围发现的全部工作，主控仍需主动扫描和判断。机器只读忽略历史候选
+清单及其快照关联字段。
 
 ### 1.3 unknown、false 和硬失败不是一回事
 
 - **未知（U）**：parser 返回 `Fact(known=False)`。该 key 不满足 row；row 进入 `undetermined`。
 - **已知 false（F）**：parser 返回已知值 `False`。row 可以确定不命中。
 - **硬失败（HF）**：package/table/CLI 层直接报错并退出，例如 package 不存在、`--at` commit
-  无法解析、YAML/table 非法。缺失的 state、trail 或 findings 本身通常不会 HF。
+  无法解析、YAML/table 非法、compaction pressure 参数非法。缺失的 state、trail 或 findings
+  本身通常不会 HF；package model 加载失败按 1.1 fail-closed 处理。
 
 对一个含多个 `when` 的 row，**任意一个 U 都使整行成为 unknown**，即使另一个 key 已知
 false；只有没有 U 且所有比较都相等时才是 true。
@@ -83,14 +90,20 @@ false；只有没有 U 且所有比较都相等时才是 true。
 
 数值正则允许负数和小数及操作符与数字间的空格。不匹配数值语法时退回普通相等比较。
 
-### 1.5 3.6 package 的输入
+### 1.5 3.7 package 的输入
 
-`formatVersion: "3.6"` 的派生事实只有 `attempt.walking_skeleton_overdue` 仍被 situation 表使用：
-它来自 state、Spec、Ticket Coverage、evidenceIndex 与 Git 的 Journey acceptance 计算，判断
-首可见步骤 Ticket 已 SATISFIED 但同一 run 的有效首步 evidence 尚未登记。state/Spec/revision/
-diff 读不到时是 U，不压成 F。
+所有合同与状态由 `package_model.load` 读取：`package.yaml`、`acceptance.yaml`、
+`contract-design.yaml`（如存在）、`plan.yaml`、`tickets/*.yaml`、`execution-findings.yaml`
+（如存在）与 `.impl-package/state.json`。3.7 state 顶层 key 恰好为 `formatVersion`（`"3.7"`）、
+`attempt`、`attemptHistory`、`tickets`、`evidenceIndex`、`activeCheckpoints`、`acceptance`；
+`acceptance` 只含 `contractBaseline` 与 `amendments`。Attempt lifecycle 不持久化，由当前
+Attempt 的 `attemptHistory[].gate.verdict` 推导（`pass/fail/defer` 为 frozen，其余为 active）。
 
-## 2. 8 个 `when` key 合同
+`attempt.walking_skeleton_overdue` 来自 model 的 acceptance/plan、state、evidenceIndex 与 Git
+的 Journey acceptance 计算，判断首可见步骤 Ticket 已 SATISFIED 但同一 run 的有效首步
+evidence 尚未登记。
+
+## 2. 7 个 `when` key 合同
 
 表中的“缺失/错误”列同时说明文件不存在、字段不存在、字段形状不对时的行为；`HF：无` 表示该
 key 本身不会因该输入缺失直接让 CLI 失败。
@@ -99,11 +112,10 @@ key 本身不会因该输入缺失直接让 CLI 失败。
 
 | key 名 | 数据来源与实际计算 | 合法取值 | 缺失/错误行为 | 被哪些行使用 |
 | --- | --- | --- | --- | --- |
-| `package.state_invalid` | S：整个 `.impl-package/state.json` 的解析/校验结果；缺文件、JSON 非 object、顶层 key 不对、formatVersion 不对、Ticket/evidence/checkpoint 交叉校验失败都算 invalid | `true` = state 缺失或非法；`false` = situation parser 认为 state 合法 | 缺失/非法是**已知 true**，并保留 reason；合法是 F；HF：无 | `package.record.state-missing` |
-| `package.validate.projection_drift` | P：`--validation-result` 传入的 JSON object | 布尔；规范形状 `{"projection_drift":true/false}` | 没有 P = U；顶层、字段或类型错误 = HF；`--at` 不改变判定 | `package.record.projection-drift` |
-| `attempt.ready_ticket_count` | S + T：收集所有 `PENDING` Ticket，只有 implementation dependencies 全部由 `SATISFIED`、`RETIRED/waived` 或已释放 successor 释放时才进入 ready list；返回 list 长度 | 非负整数；表比较 `">1"` | state/Ticket/dependency 不可判定 = U；合法空图返回 0；HF：无 | `attempt.readiness.multiple-ready-tickets` |
-| `attempt.walking_skeleton_overdue` | 3.6 state + Spec + evidenceIndex + Git 的 Journey acceptance 状态 | 布尔 | 尚未进入 3.6 验收计算或无法计算 = U；首可见步骤已走通则 F | `attempt.accept.walking-skeleton-overdue` |
-| `gate.terminal` | G 的 `Verdict`；`pass/fail/defer` 属于 terminal；`- Attempt:` 必须存在并与 state.json 的当前 attempt id 相等 | 布尔 | G 缺失 = 已知 F；有文件但 Verdict 缺失/格式错 = U；`blocked/undecided` = F；Verdict 是 terminal 但 Attempt 不匹配 = F；Attempt 归属不可判定 = U | `attempt.gate.terminal-frozen` |
+| `package.state_invalid` | M：`package_model.load` 是否成功且 `model.state` 存在 | `true` = state 缺失/非法，或 package model 任意校验失败；`false` = model 与 3.7 state 均合法 | 缺失/非法是**已知 true**，并保留 reason；HF：无 | `package.record.state-missing` |
+| `attempt.ready_ticket_count` | S + T：收集所有 `PENDING` Ticket，只有 implementation dependencies（`blockingDependencies[].kind=implementation`）全部由 `SATISFIED`、`RETIRED/waived` 或已释放 successor 释放时才进入 ready list；返回 list 长度 | 非负整数；表比较 `">1"` | state/model/Ticket/dependency 不可判定 = U；合法空图返回 0；HF：无 | `attempt.readiness.multiple-ready-tickets` |
+| `attempt.walking_skeleton_overdue` | M + S + evidenceIndex + Git 的 Journey acceptance 状态（`acceptance._acceptance_status`） | 布尔 | state 无效/未进入验收计算 = F；state 有效但 model/仓库/HEAD 缺失或计算失败 = U；首可见步骤已走通 = F | `attempt.accept.walking-skeleton-overdue` |
+| `gate.terminal` | G：当前 Attempt 的 `gate.verdict`；`pass/fail/defer` 属于 terminal；`blocked` 不是 terminal；Gate 记录归属当前 Attempt 由它在 `attemptHistory[]` 中的位置保证 | 布尔 | state 缺失或没有 Gate 记录 = 已知 F；model 加载失败 = U；verdict 缺失/格式错 = U；`blocked` = F；`pass/fail/defer` = T | `attempt.gate.terminal-frozen` |
 
 ### 2.2 ticket
 
@@ -121,7 +133,7 @@ situation 表的 when 条件。规则见 3.1 的 `review.terminal_summary`。
 
 ## 3. 比较、subject 和 per-package override 的实用规则
 
-### 3.1 trail event schema、fact 通道和 validation result
+### 3.1 trail event schema、fact 通道
 
 renderer 的 trail 输入是按编号排序的 `execution/<attempt-id>/trail.NNN.jsonl`，随后接活动
 `trail.jsonl`；每个非空行必须是 JSON object。归档文件只带入 `dispatch`、`worker-return` 与
@@ -142,7 +154,7 @@ renderer 的 trail 输入是按编号排序的 `execution/<attempt-id>/trail.NNN
 | --- | --- | --- |
 | `dispatch` | `subject`、`dispatch_id`、`candidate_id`、`resource_keys`、`receipt`、`mode`、`chosen`、`outcome:"RUNNING"`、`returned:false`、`worker`；可带 `lease_id` | CLI 校验 identity、subject/mode、implementation dependency、同一工作 in-flight 与全局 blocking；`in_flight[]` 与待派 review 读取 |
 | `worker-return` | `subject`、`outcome`、`of`、`return_id`；代码增量同时带 `code_delta/consumption_id` | 关闭对应 dispatch；`review.dispatch_pending` 与 `pending-review` 候选读取 |
-| `fact` | `subject`、`kind:"fact"`、`key`、`value`、`ts`，可选 `seq` | 读取 3.1 封闭 fact key 集合中的最新事实；当前业务消费 `review.terminal_summary` 与 `review.dispatch_pending` |
+| `fact` | `subject`、`kind:"fact"`、`key`、`value`、`ts`，可选 `seq` | 读取封闭 fact key 集合中的最新事实；当前业务消费 `review.terminal_summary` 与 `review.dispatch_pending` |
 | `escape` | `subject`、`deviation`、`reason`；可带 `of` | 记录偏离或表外决定；不进入 fact 通道 |
 | `result` | `subject`、`outcome`；返回 decision 时带 `of` | 只读兼容旧 decision/result 配对；不再驱动 situation 行 |
 | `checkpoint`、`handoff`、`judgment`、`integration`、`review` | 普通旧事件 | 没有当行 fact 语义；不参与 situation 判定 |
@@ -170,20 +182,6 @@ renderer 的 trail 输入是按编号排序的 `execution/<attempt-id>/trail.NNN
 
 兼容旧 candidate 清单的三个 key 仍可读取但不产生投影：
 `dispatch.candidates`、`trail.handoff_recovery_needed`、`trail.handoff_target_corrected`。
-
-#### Projection validation result
-
-`package.validate.projection_drift` 从只读结构化 validation result 得到：
-
-```text
-python plugin-marketplace/plugins/impl-package/scripts/situation.py render \
-  --package <package> --validation-result '{"projection_drift":true}' --json
-```
-
-也可把同样 JSON object 放入 `--validation-result <file>`。object 只允许 `projection_drift`
-布尔字段和可选的非空 `source` 字符串；未知字段或错误类型是 HF。没有传入时该 key 为 U。
-该输入不启动 `impl_package_state.py`，也不解析 stdout/stderr，因此 `--at <commit>` 可以用同一
-个结构化 result 回放快照。
 
 #### 终审结果事实
 
@@ -223,17 +221,34 @@ version/stage/object/phase/priority/when parser 校验。
 
 ## 4. 从零构造一个最小合法 package
 
-下面的“合法”以 `situation.py render` 能读取并产生确定事实为准；文件中的字段同时尽量
-遵守 runtime 规定。示例使用 `initial`，所有引用的 Ticket ID、Attempt ID 必须一致。
+下面的“合法”以 `package_model.load` 与 `situation.py render` 能读取并产生确定事实为准；
+字段级 schema 与跨文件规则见 `docs/workbench-design/impl-package-structured-package-spec.md`
+§1 与 `references/schemas/3.7/`。
 
-### 4.1 state.json
+### 4.1 合同与 state
 
-`state.json` 的硬 schema 要求顶层 key **恰好**为 `formatVersion`、`attempt`、`attemptHistory`、
-`predecessors`、`tickets`、`evidenceIndex`、`activeCheckpoints`、`acceptance`；
-`formatVersion` 必须是 `"3.6"`；`attempt` 必须恰好只有 `id`、`plan`，两者都是非空字符串。
-`acceptance` 必须恰好有 `contractBaseline`（`head` 与 `files`，`files` 含 `spec.md`，值为
-7–64 位十六进制）、`releaseOrder`（`required | none`）、`amendments`（list）、`harness`
-（`setup/precheck/cleanup/isolation/firstVisibleStep`）。`isolation` 必须是 `per-run`。
+- `package.yaml`：`schemaVersion: "3.7"`、`packageId`（等于目录名）、`slug`、`created`、
+  `assessment.surfaces`（四类）、`assessment.riskSignals`、`assessment.decision`、
+  `assessment.contractDesign`、`specGate`。
+- `acceptance.yaml`：`schemaVersion`、`journeys[].steps[]`、`journeyVariants`、`rules[]`、
+  `suites[]`、`unacceptedSections`、`ruleChanges`。
+- `contract-design.yaml`：`assessment.contractDesign.disposition=detailed` 时必填，否则不得存在。
+- `plan.yaml`：`attemptId`、`releaseOrder`、`predecessors`、`schedule`、`harness`（含
+  `firstVisibleStep`）、`plannedVerification` 等。
+- `tickets/*.yaml`：`schemaVersion`、`id`、`attemptId`、`title`、`publicationStatus`、`scope`、
+  `batchEstimate`、`contractReferences`、`acceptanceCriteria`、`arrivalPaths`、`coverage`
+  （`journeySteps/suites/rules/requiredReview`）、`blockingDependencies[]`（`kind/ticketId`）。
+- `execution-findings.yaml`（可选）：`schemaVersion`、`status`、`created`、`findings[]`（`id/date/
+  attempt/summary/promotion`，可选 `reviewTrack/triagePending/sourceRecheckPending/
+  gradingPending`）。
+- `.impl-package/state.json`：顶层 key 恰好为 `formatVersion`（`"3.7"`）、`attempt`（`id`、
+  `plan`）、`attemptHistory[]`（`id`、`plan`、`gate`、`executionRecord`）、`tickets`、
+  `evidenceIndex`、`activeCheckpoints`、`acceptance`（`contractBaseline` 与 `amendments`）。
+  `attempt.plan` 与 `attemptHistory[].plan` 是 repo-relative 路径，须位于包内且与加载到的 plan
+  一致；当前 Attempt 必须位于 `attemptHistory` 末尾。
+
+state 缺失或 package model 加载失败不是“没有处境”：`package.state_invalid` 返回已知 true 并
+进入 `blocking`。
 
 `tickets` 每个 value 的合法形状：
 
@@ -250,18 +265,15 @@ version/stage/object/phase/priority/when parser 校验。
 `suite`、`review`、`release`）。`activeCheckpoints` 的 subject 只能是 `attempt` 或存在于
 `tickets` 的 `ticket:<id>`；value key 必须恰好是 `next`、`blocker`、`evidence`。
 
-state 缺失或非法不是“没有处境”：`package.state_invalid` 返回已知 true 并进入 `blocking`。
+### 4.2 Gate 记录
 
-### 4.2 tickets/*.md
+Gate 记录写在当前 Attempt 的 `attemptHistory[].gate`，不再有 `gate.md`：
 
-Ticket metadata：`Ticket ID`、`Attempt ID` 必须与 state 匹配。`## Coverage` section 必须恰好
-给出 `- Journey steps:`、`- Suites:`、`- Required review:` 三行且都非空（没有内容写 `none`）。
-typed dependency 只在 heading `## Blocking Dependencies` / `## 阻塞依赖` 中解析：
-`- implementation: TKT-01`、`- acceptance: TKT-01`、`- release: TKT-01`；无依赖用 `- 无` 或
-`- none`。未知 target 或 cycle 会使 state invalid。
-
-`situation.py` 不读取 Ticket 的 Publication Status；完整 runtime 要求其为 `Draft` 或
-`Approved` 并校验 Coverage 引用。
+- `gate: null` 或没有记录：`gate.terminal=false`，lifecycle 为 `active`；
+- `verdict` 为 `pass/fail/defer`：`gate.terminal=true`，lifecycle 为 `frozen`；
+- `verdict` 为 `blocked`：不是 terminal，lifecycle 为 `active`；
+- 记录必须带 `comparisonCommit`、`reason`、`evidence`、`durableDeltas`，`durableDeltas` 为空时
+  还要带非空 `noDurableDeltaReason`（由 schema/loader 强制）。
 
 ### 4.3 trail.jsonl
 
@@ -270,48 +282,32 @@ CLI 补全 `v/seq/ts/head` 并校验 `kind` 与 fact key。`kind=dispatch` 直�
 有 blocking 即拒绝并列出 slug。最小 dispatch/return 事件链：
 
 ```jsonl
-{"subject":"ticket:TKT-01","kind":"dispatch","dispatch_id":"dispatch-01","candidate_id":"candidate-01","resource_keys":["worktree:a"],"receipt":"thread-01","mode":"implement","chosen":"implement","outcome":"RUNNING","worker":"worker-01","returned":false}
-{"subject":"ticket:TKT-01","kind":"worker-return","of":"dispatch-01","return_id":"return-01","outcome":"DONE"}
+{"subject":"ticket:aci-01","kind":"dispatch","dispatch_id":"dispatch-01","candidate_id":"candidate-01","resource_keys":["worktree:a"],"receipt":"thread-01","mode":"implement","chosen":"implement","outcome":"RUNNING","worker":"worker-01","returned":false}
+{"subject":"ticket:aci-01","kind":"worker-return","of":"dispatch-01","return_id":"return-01","outcome":"DONE"}
 ```
 
 同一个 `of` 只接受一个 `worker-return`；相同事件跨归档重试幂等。
 
-### 4.4 execution-findings.md
+### 4.4 execution-findings.yaml
 
-finding ID 合同：在二级至六级 heading 中出现 `F-<token>`、`FND-<token>`、`FIND-<token>` 或
-`FINDING-<token>`；前缀大小写不敏感，结果转大写；`<token>` 以字母或数字开头，后续可含字母、
-数字、`.`、`_`、`-`。该列表只用于校验 dispatch 的 finding subject 是否存在；finding 的等级、
-triage、source recheck 等字段不再驱动 situation 行或 dispatch 准入。
+finding ID 来自 `execution-findings.yaml.findings[].id`。该列表只用于校验 dispatch 的 finding
+subject 是否存在；`triagePending/sourceRecheckPending/gradingPending` 等布尔字段保留在解析结果
+中，但当前 situation 表没有 finding 行，也不再驱动 dispatch 准入。
 
-### 4.5 gate.md
+## 5. 当前 5 条 situation 完整映射
 
-Verdict 行必须独占一行，格式为 `- Verdict: pass|fail|blocked|defer|undecided`，也接受
-`- 判定：...`；解析结果转小写。renderer 核对 `- Attempt:` 与当前 attempt id：
-
-- 没有 `gate.md`：`gate.terminal=false`；
-- 文件存在但 Verdict 缺失/格式错，或缺少 Attempt：`gate.terminal=U`；
-- 只有上一个 Attempt 遗留的 Gate：`gate.terminal=false`；
-- 属于当前 Attempt 且 Verdict 为 `pass/fail/defer`：`gate.terminal=true`；
-- `blocked/undecided` 不是 terminal。
-
-完整 runtime 还会检查 comparison commit、Owner Summary、Evidence 与 Durable Deltas，并不把
-renderer-only 的 `undecided` 当作可发布 Gate 状态。
-
-## 5. 当前 6 条 situation 完整映射
-
-`situations.yaml` 的 6 行逐行展开。命中严格指在相应 subject context 中所有条件都比较为真
+`situations.yaml` 的 5 行逐行展开。命中严格指在相应 subject context 中所有条件都比较为真
 （AND）；任一判据 key 为 U 则整行进入 `undetermined`。scope：`package.*` 在 package context
 评估一次，`attempt.*`/`gate.*` 在 attempt context 评估，`ticket.*` 对每个已解析 Ticket 分别评估。
 
 ### 5.1 P0：全局 blocking（有序层）
 
-三个 slug 同时是 `GLOBAL_BLOCKING_SLUGS`；命中时清空新投影的 `runnable`。
+两个 slug 同时是 `GLOBAL_BLOCKING_SLUGS`；命中时清空新投影的 `runnable`。
 
 | slug | 完整命中条件 | U key | 说明 |
 | --- | --- | --- | --- |
 | `attempt.gate.terminal-frozen` | `gate.terminal = true` | `gate.terminal` | 当前 Attempt 已有 terminal Gate；不再推进该 Attempt。 |
-| `package.record.state-missing` | `package.state_invalid = true` | 无 | state 缺失或不合法（含 schema、Ticket、evidence、checkpoint 交叉校验失败）。 |
-| `package.record.projection-drift` | `package.validate.projection_drift = true` | `package.validate.projection_drift` | 必须传入结构化 `--validation-result` 且为 true。 |
+| `package.record.state-missing` | `package.state_invalid = true` | 无 | state 缺失或不合法，或 package model 加载失败（含合同/跨文件校验错误）。 |
 
 ### 5.2 P1：准入
 
@@ -336,11 +332,10 @@ P3 与 P5 当前为空层（保留 P0-P5 六层结构）。
 ## 6. 关键分区与预测
 
 1. **确认硬失败。** package 路径、`--at` commit、正式/override table 和结构化外部输入必须可读
-   且合法；HF 时停止。
-2. **建立 contexts。** 从 state、Ticket 与 findings 建立合法 subject，对 6 行求值。真值进入
-   `matches`，缺输入进入 `undetermined`；`manual` 行（当前无）保持单独列出。
-3. **先看 `blocking`。** 只有 terminal-frozen、state-missing、projection-drift 三类全局事实
-   阻止本轮全部 dispatch。
+   且合法；HF 时停止。package model 加载失败不是 HF，而是 fail-closed 的 state invalid。
+2. **建立 contexts。** 从 model、state、Ticket 与 findings 建立合法 subject，对 5 行求值。真值
+   进入 `matches`，缺输入进入 `undetermined`；`manual` 行（当前无）保持单独列出。
+3. **先看 `blocking`。** 只有 terminal-frozen、state-missing 两类全局事实阻止本轮全部 dispatch。
 4. **核对 `in_flight`。** 按 dispatch_id 列出已派发且没有匹配 worker-return 的工作；它不自动
    压掉无关 runnable。
 5. **读取派生分区。** `runnable/withheld` 只展示 renderer 从当前机械事实推出的业务动作；
@@ -350,6 +345,5 @@ P3 与 P5 当前为空层（保留 P0-P5 六层结构）。
 7. **保留 legacy 输出。** `selected/parallel_matches/other_matches/suppressed_matches` 继续按
    旧优先级生成，主控不依据它们裁掉新分区中的工作。
 
-缺失 trail 时，依赖 ticketing/trail 的 `ticket.investigate.no-carrier` 与
-`attempt.walking_skeleton_overdue`（当 3.6 输入不可计算时）保持 unknown，不能用“没有事件”
+缺失 trail 时，依赖 trail 的 `ticket.investigate.no-carrier` 保持 unknown，不能用“没有事件”
 替代证据；state/gate 类事实仍按第 2 节判定。

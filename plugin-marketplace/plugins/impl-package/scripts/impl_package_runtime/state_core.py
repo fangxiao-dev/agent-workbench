@@ -17,12 +17,10 @@ from typing import Any
 
 STATE_PATH = Path(".impl-package/state.json")
 ATTEMPT_ARCHIVE_PATH = Path(".impl-package/attempts")
-PROGRESS_PATH = Path("progress.md")
 EXECUTION_PATH = Path("execution")
 ACTIVE_TRAIL_NAME = "trail.jsonl"
 TRAIL_ARCHIVE_RE = re.compile(r"^trail\.(\d{3})\.jsonl$")
-GATE_PATH = Path("gate.md")
-FORMAT_VERSION = "3.6"
+FORMAT_VERSION = "3.7"
 
 TICKET_STATES = {"PENDING", "BLOCKED", "NEEDS-REVALIDATION", "SATISFIED", "RETIRED"}
 TERMINAL_VERDICTS = {"pass", "fail", "defer"}
@@ -36,26 +34,10 @@ TRAIL_COMMON_FIELDS = frozenset({"v", "seq", "ts", "head"})
 FIXED_COMMIT_RE = re.compile(r"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$")
 LEASE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 LEASE_FILE_RE = re.compile(r"^[0-9a-f]{64}\.json$")
-
-ATTEMPT_RE = re.compile(r"(?im)^[^\r\n]*(?:Attempt ID|执行尝试 ID)[^：:\r\n]*[：:][ \t]*(?:\*\*)?[ \t]*([^\s*]+)")
-COMPOSITION_RE = re.compile(r"Composition[^\n]*tickets=(true|false),\s*dag=(true|false)", re.I)
-DECISION_RE = re.compile(r"(?im)^[^\r\n]*(?:Decision Revision|决策修订)[^：:\r\n]*[：:][ \t]*(?:\*\*)?[ \t]*(D\d+)\b")
-SPEC_RE = re.compile(r"(?im)^[^\r\n]*(?:Spec Revision|规格修订)[^：:\r\n]*[：:][ \t]*(?:\*\*)?[ \t]*(S\d+)\b")
-PLAN_RE = re.compile(r"(?im)^[^\r\n]*(?:Plan Revision|计划修订)[^：:\r\n]*[：:][ \t]*(?:\*\*)?[ \t]*(P\d+)\b")
-PREDECESSORS_RE = re.compile(r"(?im)^[^\r\n]*(?:Predecessors|前置包)[^：:\r\n]*[：:][ \t]*(.*?)[ \t]*$")
-ACCEPTANCE_JOURNEY_RE = re.compile(r"(?m)^Acceptance: journey[ \t]*$")
-RELEASE_ORDER_RE = re.compile(r"(?m)^Release order: (required|none)[ \t]*$")
-TICKET_ID_RE = re.compile(r"(?im)^[^\r\n]*Ticket ID[^：:\r\n]*[：:][ \t]*(?:\*\*)?[ \t]*([^\s*]+)")
-PUBLICATION_RE = re.compile(r"(?im)^([^\r\n]*(?:Publication Status|发布状态)[^：:\r\n]*[：:][ \t]*(?:\*\*)?[ \t]*)(Draft|Approved)[ \t]*$")
-BATCH_ESTIMATE_RE = re.compile(r"(?m)^[^\r\n]*预计批次[：:]")
-ARRIVAL_PATH_RE = re.compile(r"(?im)^[^\r\n]*(?:Arrival path|到达路径)[^：:\r\n]*[：:][ \t]*(.*?)[ \t]*$")
-DEPENDENCY_HEADING_RE = re.compile(r"(?ims)^##\s+(?:阻塞依赖|Blocking Dependencies)\s*$\r?\n(.*?)(?=^##\s+|\Z)")
-
-ARRIVAL_SEGMENT_RE = re.compile(r"^(EXISTS|NEW)\s*:\s*(.+?)\s*$")
-ER_ENTRY_RE = re.compile(r"(?m)^## ([^\s]+-ER-(\d{3})) · (checkpoint|judgment)\s*$")
 COMMIT_RE = re.compile(r"[0-9a-fA-F]{7,64}")
 PACKAGE_ID_RE = re.compile(r"^(?:\d{6}|\d{8}|\d{4}-\d{2}-\d{2})[-_][A-Za-z0-9].+")
 ATTEMPT_ID_RE = re.compile(r"(?:initial|[A-Za-z0-9][A-Za-z0-9_-]{0,79})")
+
 
 class StateError(RuntimeError):
     pass
@@ -282,7 +264,7 @@ def _is_ancestor(repo: Path, revision: str, head: str) -> bool:
 def _state_format_version(state: Any) -> str:
     version = state.get("formatVersion") if isinstance(state, dict) else None
     if version != FORMAT_VERSION:
-        raise StateError(f"format {version if version is not None else '(missing)'} is no longer supported; start a new package")
+        raise StateError(f"format {version if version is not None else '(missing)'} is no longer supported; start a new 3.7 package")
     return version
 
 

@@ -269,16 +269,19 @@ def read_terminal_coverage(package: Path) -> dict:
 
 
 def read_acceptance_gaps(package: Path, state: dict | None, head: str | None) -> dict:
-    """Acceptance/evidence gaps derived from state, Spec and Git; failures stay explicitly unknown."""
+    """Acceptance/evidence gaps derived from the 3.7 package model and Git; failures stay explicitly unknown."""
     if not isinstance(state, dict):
         return {"known": False, "reason": "state.json 不可用"}
     if not isinstance(head, str) or not head:
         return {"known": False, "reason": "Git HEAD 未知"}
     try:
         runtime = _package_engine_module()
-        summary = runtime._validate_state(package, state, projections=False, validate_live_artifacts=False)
-        status = runtime._v36_acceptance_status(
-            package, state, summary, head, attempt_active=not summary["_lifecycle"].frozen,
+        model, model_error = read_package_model(package)
+        if model_error or model is None or not isinstance(model.state, dict):
+            raise RuntimeError(model_error or "Package model 缺少 state")
+        status = runtime._acceptance_status(
+            package, model, model.state, head,
+            attempt_active=model.state.get("lifecycle") != "frozen",
         )
         gaps = {
             "journey_incomplete": any(row["reach"] < row["total"] for row in status["journeys"]),
@@ -344,6 +347,24 @@ def review_ledgers(package: Path) -> list[dict]:
     return result
 
 
+def read_package_model(package: str | Path) -> tuple[object | None, str | None]:
+    """Load the validated 3.7 PackageModel once; return (model, error)."""
+    root = Path(package).expanduser().absolute()
+    try:
+        module = _package_engine_module("package_model")
+        scripts = str(Path(module.__file__).resolve().parents[1])
+        inserted = scripts not in sys.path
+        if inserted:
+            sys.path.insert(0, scripts)
+        try:
+            return module.load(root), None
+        finally:
+            if inserted:
+                sys.path.remove(scripts)
+    except Exception as error:
+        return None, str(error)
+
+
 def _package_engine_module(name: str = "engine"):
     for parent in Path(__file__).resolve().parents:
         scripts = parent / "plugin-marketplace" / "plugins" / "impl-package" / "scripts"
@@ -366,16 +387,15 @@ def _package_engine_module(name: str = "engine"):
 
 
 def read_ticket_dependencies(package: str | Path, state: dict | None) -> tuple[dict[str, list], str | None]:
-    """Typed `(kind, ticket)` edges from the current Attempt's Ticket files, parsed by the package engine."""
+    """Typed `(kind, ticket)` edges from tickets/*.yaml via the 3.7 package model."""
     root = Path(package).expanduser().absolute()
     attempt = (state.get("attempt") or {}).get("id") if isinstance(state, dict) else None
     if not isinstance(attempt, str) or not (root / "tickets").is_dir():
         return {}, None
-    try:
-        engine = _package_engine_module()
-        return engine._ticket_dependencies(engine._ticket_documents(root, attempt)), None
-    except Exception as error:
-        return {}, f"Ticket 依赖无法读取：{error}"
+    model, error = read_package_model(root)
+    if error or model is None:
+        return {}, f"Ticket 依赖无法读取：{error or 'Package model 不可用'}"
+    return model.dependencies, None
 
 
 def read_unregistered_amendments(package: Path) -> list[str]:
@@ -384,11 +404,11 @@ def read_unregistered_amendments(package: Path) -> list[str]:
         return []
     # Unreadable state/repo is already reported by the Situation projection; Gate stays the hard check.
     try:
-        core = _package_engine_module("state_core")
-        validate = _package_engine_module("validate_state")
+        model, error = read_package_model(package)
+        if error or model is None or not isinstance(model.state, dict):
+            return []
         plan = _package_engine_module("plan_tickets")
-        summary = validate._validate_state(package, core._load_json(package / core.STATE_PATH))
-        rows = plan._contract_amendment_findings(package, core._repo_root(package), summary["_acceptance"])
+        rows = plan._contract_amendment_findings(package, model.repo_root, model.state["acceptance"])
         return [row["path"] for row in rows]
     except Exception:
         return []
@@ -401,24 +421,27 @@ def _formal_review_facts(package: Path, state: dict | None) -> dict[str, dict]:
     if not isinstance(attempt, str) or not attempt:
         reason = "当前 Attempt 未确认，无法读取 Ticket Coverage"
         return {ticket: {"required": None, "reason": reason} for ticket in identifiers}
-    try:
-        documents = _package_engine_module()._ticket_documents(package, attempt)
-    except Exception as error:
-        reason = f"Ticket Coverage 无法读取：{error}"
+    model, error = read_package_model(package)
+    if error or model is None:
+        reason = f"Ticket Coverage 无法读取：{error or 'Package model 不可用'}"
         return {ticket: {"required": None, "reason": reason} for ticket in identifiers}
 
     result = {}
-    for document in documents:
+    for document in model.tickets:
         ticket = document.get("id")
         coverage = document.get("coverage")
         value = coverage.get("requiredReview") if isinstance(coverage, dict) else None
         if not isinstance(ticket, str):
             continue
-        if not isinstance(value, str) or not value.strip():
+        if (
+            not isinstance(value, dict)
+            or not isinstance(value.get("required"), bool)
+            or not isinstance(value.get("reason"), str)
+            or not value["reason"].strip()
+        ):
             result[ticket] = {"required": None, "reason": "Ticket Coverage 缺少 Required review"}
             continue
-        reason = value.strip()
-        result[ticket] = {"required": reason.casefold() != "none", "reason": reason}
+        result[ticket] = {"required": value["required"], "reason": value["reason"].strip()}
     for ticket in identifiers:
         result.setdefault(ticket, {"required": None, "reason": "当前 Attempt 中缺少可读 Ticket Coverage"})
     return result

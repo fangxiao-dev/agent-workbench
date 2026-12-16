@@ -68,7 +68,7 @@
         "外部/合规确认（如税务师书面确认）做成上线前门控开关，不阻塞 Decision/Spec。",
         "Spec 严格对齐 Decision 与原型，不新增 Decision 未覆盖的行为合同。",
         "改动现行规则、接口、表约束或测试入口前，先核现行代码与规则分册，不凭记忆写。",
-        "每次修订同步核对 spec.md（正文 / Rule Matrix / Journeys）与 contract-design.md 口径一致，先过 check-spec 等确定性校验再交 reviewer 复验。",
+        "每次修订同步核对 spec.md 行为正文、package.yaml 触发事实、acceptance.yaml（Journeys / 规则 / 套件）与 contract-design.yaml 口径一致，先过 package check-spec 等确定性校验再交 reviewer 复验。",
         "续用同一 reviewer；审阅回来先分诊再改。",
         "连续两轮都在加分支，就停下来回看原型，判断能否从根部裁剪。",
         "不为单权限/单角色另造平行视图或平行发现接口，默认在原入口做服务端字段投影与能力位裁剪，除非给出不可复用的硬理由。"

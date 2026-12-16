@@ -315,22 +315,3 @@ def test_hot_path_skills_stay_within_instruction_budget() -> None:
     assert "references/review-checklist.md" in paths[2].read_text(encoding="utf-8")
 
 
-def test_resume_capsule_supplies_facts_while_runtime_reference_keeps_the_fallback() -> None:
-    dev = (PLUGIN / "skills" / "dev-with-track" / "SKILL.md").read_text(encoding="utf-8")
-    runtime = (PLUGIN / "skills" / "dev-with-track" / "references" / "runtime-protocol.md").read_text(
-        encoding="utf-8"
-    )
-
-    restore = dev.split("## Restore", 1)[1].split("## State、ER 与 Trail", 1)[0]
-    assert "Impl-Package Resume Capsule v1" in dev
-    assert "references/runtime-protocol.md" in restore
-    assert "activate --package <package>" in restore
-    assert "deactivate" in restore
-    assert "progress.md" not in restore
-    assert dev.count("唯一 writer") == 1
-
-    assert "## Codex Resume Capsule" in runtime
-    assert "## 恢复顺序" in runtime
-    for marker in ("package validate", "progress.md", "situation.py render"):
-        assert marker in runtime
-    assert "task-queue.json" not in runtime

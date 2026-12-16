@@ -213,7 +213,7 @@ const N=[
   what:'多方案的丢弃式原型；需要挂进真实应用外壳时用 preview-design。',when:'状态模型或 UI 形状没想清楚。',out:'选定的形状，回流到 Spec。'},
  // 设计与计划
  {id:'impl-planning',z:'plan',main:1,role:'从批准的合同生成 Plan、Ticket 与 DAG',
-  what:'按可独立验收的交付切片拆 Ticket，写依赖边（implementation / acceptance / release）与验证计划。只建合同，不维护运行状态。',when:'Decision / Spec 已批准。',out:'plan.md、tickets/、依赖图。'},
+  what:'按可独立验收的交付切片拆 Ticket，写依赖边（implementation / acceptance / release）与验证计划。只建合同，不维护运行状态。',when:'Decision / Spec 已批准。',out:'plan.yaml、tickets/*.yaml、依赖图。'},
  {id:'plan-review',z:'plan',main:1,role:'审 Plan / Ticket / DAG 的可行性与风险',
   what:'full-review 用模板简报，至少一位 fresh reviewer；命中数据完整性、跨模块写入等信号必须走 full-review。',when:'Plan 初次成形，或同一 Attempt 内重切票。',out:'approval，或受影响范围的 findings。'},
  {id:'codebase-design',z:'plan',role:'模块深度、接缝、locality 的共同语汇',

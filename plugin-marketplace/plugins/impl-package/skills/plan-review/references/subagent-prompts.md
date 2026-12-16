@@ -6,8 +6,8 @@
 
 ```text
 你是只读 plan reviewer，不修改任何文件，不运行有副作用的命令。
-Candidate（仓库相对路径）：<plan 路径、tickets/ 目录、DAG（如有）>
-Source contracts：<decision.md、spec.md、contract-design.md 路径>
+Candidate（仓库相对路径）：<plan.yaml 或 patch plan 路径、tickets/ 目录>
+Source contracts：<decision.md、spec.md、package.yaml、acceptance.yaml、contract-design.yaml（如有）路径>
 Git commit / worktree：<commit 或 worktree 路径>
 先读 plugin 的 impl-package-composition-contract.md，并按 plan-review SKILL.md 的审查维度与相关 references 判断。
 只依据上述材料和仓库事实下结论；每条 material finding 给 evidence → impact → recommendation，editorial 意见单独列出。
@@ -18,7 +18,7 @@ Git commit / worktree：<commit 或 worktree 路径>
 ```text
 <共用头部>
 任务：判断该 bundle 是否完整、低风险，可免 full review。
-检查：Decision/Spec/Plan/Ticket 是否齐全并互相一致；是否存在跨组织或跨模块写入、权限/租户/隐私/幂等/数据完整性、外部副作用、共享文件多包改动、新增并发或时序语义、夹具或 harness 体量不明；Planned Verification 是否足以裁决。
+检查：Decision/Spec/Plan/Ticket 是否齐全并互相一致；`package.yaml` 的 `assessment.riskSignals` 与 `bundleReview.mode` 是否一致；是否存在跨组织或跨模块写入、权限/租户/隐私/幂等/数据完整性、外部副作用、共享文件多包改动、新增并发或时序语义、夹具或 harness 体量不明；Planned Verification 是否足以裁决。
 输出：`Verdict: admitted | full-review`；命中的信号逐条列出（各附路径证据）；不命中也说明检查过哪些信号。任一信号命中即 `full-review`。
 ```
 
@@ -27,7 +27,7 @@ Git commit / worktree：<commit 或 worktree 路径>
 ```text
 <共用头部>
 任务：只审范围与结构。
-检查：完整性（Spec 每个 Journey step 与 ticket 级套件都被某张 Ticket 认领，Rule Matrix 每行落到 AC）、范围（真实消费者、旧入口、NOT in scope）、顺序（依赖、迁移窗口、第一个可见 step）、结构（组件责任、依赖方向、数据流、失败隔离）、规则层（项目声明时：按 plugin references/business-rule-layer.md 核对规则层落点与交付层是否另写判断/计算）。参考 references/scope-review.md、architecture-review.md。
+检查：完整性（`acceptance.yaml` 每个 Journey step 与 ticket 级套件都被某张 Ticket 的 `coverage` 认领，每条 rule 落到 AC；`assessment.surfaces` 与 `riskSignals` 是否漏报）、范围（真实消费者、旧入口、NOT in scope）、顺序（依赖、迁移窗口、第一个可见 step）、结构（组件责任、依赖方向、数据流、失败隔离）、规则层（项目声明时：按 plugin references/business-rule-layer.md 核对规则层落点与交付层是否另写判断/计算）。参考 references/scope-review.md、architecture-review.md。
 输出：Verdict（cleared|revise|owner-decision|blocked）、material findings、editorial notes。
 ```
 
@@ -36,7 +36,7 @@ Git commit / worktree：<commit 或 worktree 路径>
 ```text
 <共用头部>
 任务：只审验证与风险。
-检查：每个 material behavior 是否有入口、测试层级、可观察 oracle 与 evidence owner；Journey step 的操作入口与观察表面；harness/夹具是否真实可运行；安全下限（tenant、RBAC、privacy、幂等、数据完整性）由哪个套件承担；回退、兼容、迁移与外部副作用；并发与性能。参考 references/test-review.md、performance-review.md。
+检查：每个 material behavior 是否有入口、测试层级、可观察 oracle 与 evidence owner；`acceptance.yaml` 中 Journey step 的 `operationEntry` 与 `observationSurface`；`plan.yaml.harness` 与夹具是否真实可运行；安全下限（tenant、RBAC、privacy、幂等、数据完整性）由哪个套件承担；回退、兼容、迁移与外部副作用；并发与性能。参考 references/test-review.md、performance-review.md。
 输出：Verdict、material findings、editorial notes。
 ```
 

@@ -1,0 +1,56 @@
+schemaVersion: "3.7"
+attemptId: initial
+releaseOrder: none
+predecessors: []
+summary: 两张 Ticket，单份 plan：aci-01 忽略机制与界面（后端、已忽略视图、负责人行、折叠行测试），aci-02 已完成营业日页入口与 Journey 造数
+schedule:
+  - ticketId: aci-01
+    arrangement: 四批，见 Ticket；第一批机械搬运先于任何行为改动；批次 4（Journey 走查）排在 aci-02 的造数落地之后
+    sharedResources:
+      - 与 aci-02 无源码写集重叠；Journey 造数脚本由 aci-02 建、aci-01 批次 4 扩充
+  - ticketId: aci-02
+    arrangement: 两批：先建 ac-j1 旅程接线与现金路径造数，再改完成页入口；可与 aci-01 批次 1–3 并行
+    sharedResources:
+      - 页面文案改动只经新文件里的共享链接构造；不往 daily-cash-center.tsx 增加功能
+harness:
+  setup: pnpm qa:journey --journey ac-j1 --run <runId> --isolated
+  precheck: pnpm qa:journey:check --journey ac-j1 --run <runId> --isolated
+  cleanup: pnpm qa:journey:cleanup --run <runId> --isolated
+  isolation: per-run
+  firstVisibleStep: {step: J4-S1, ticketId: aci-02}
+globalExecutionBoundary:
+  rollout: 无数据库迁移、无新增 env、无外部写入；接口变更在功能分支本地生成，合入 develop 后由集成分支重新生成并提交
+  targetBranch: 从最新 origin/develop 新建功能分支，PR base 为 develop
+  integrationOrder: gate-before-merge
+  preGateIntegrationAuthorization: null
+  authorization: 创建本地功能分支与本地提交的授权随本 bundle approval 向 Owner 一并确认；推送、PR、合入由 Owner 另行指示
+  fileSizePolicy: action-items-workspace.tsx 拆到 800 行以下后从 tooling/file-size-baseline.json 删除；名单只减不增
+plannedVerification:
+  - scenario: 契约一致
+    check: 本地 pnpm openapi:export → pnpm contracts:generate → pnpm --filter @kaispan/web typecheck
+    expected: 前端对 canDismiss、dismissed 参数、restore 接口类型通过
+    evidenceOwners: [aci-01]
+  - scenario: 包级 safety（S-dismiss-int）
+    check: pnpm test:integration --spec apps/api/src/action-center/action-item-dismissal.integration.spec.ts
+    expected: 租户与权限拒绝、来源锁串行、生命周期清除、失败回滚、恢复事务、大量历史记录夹具通过
+    evidenceOwners: [aci-01]
+  - scenario: 静态检查
+    check: pnpm --filter @kaispan/api typecheck、lint；pnpm --filter @kaispan/web typecheck、lint
+    expected: 全部通过；新增与拆出的文件不超过 800 行（测试 1500 行）
+    evidenceOwners: [aci-01, aci-02]
+  - scenario: 单元与组件套件
+    check: pnpm --filter @kaispan/api test、pnpm --filter @kaispan/web test（点名相关 spec）
+    expected: 通过
+    evidenceOwners: [aci-01, aci-02]
+  - scenario: Journey 走通
+    check: 每次合入后从 J1-S1 走到当前可达的最远一步（浏览器走查）
+    expected: 步骤预期成立；截图登记
+    evidenceOwners: [aci-02]
+additionalGateCriteria: []
+bundleReview:
+  mode: full-review
+  result: cleared
+  ownerApproval:
+    status: pending
+    statement: null
+    commit: null

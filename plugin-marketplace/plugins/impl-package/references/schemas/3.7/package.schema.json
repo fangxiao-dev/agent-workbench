@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "impl-package/3.7/package.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "packageId", "slug", "created", "assessment", "specGate"],
+  "properties": {
+    "schemaVersion": { "const": "3.7" },
+    "packageId": { "$ref": "common.schema.json#/$defs/slug" },
+    "slug": { "$ref": "common.schema.json#/$defs/slug" },
+    "created": { "$ref": "common.schema.json#/$defs/date" },
+    "assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["surfaces", "riskSignals", "decision", "contractDesign"],
+      "properties": {
+        "surfaces": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["apiOperations", "persistenceModels", "crossModuleSeams", "publicReadModels"],
+          "properties": {
+            "apiOperations": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/surfaceItem" } },
+            "persistenceModels": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/surfaceItem" } },
+            "crossModuleSeams": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/surfaceItem" } },
+            "publicReadModels": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/surfaceItem" } }
+          }
+        },
+        "riskSignals": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "common.schema.json#/$defs/riskSignal" }
+        },
+        "decision": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["route", "viableDirections", "directionChanged", "productPromiseDelta", "currentProductDefinition"],
+          "properties": {
+            "route": { "enum": ["initial", "follow-up", "spec-only", "no-contract"] },
+            "viableDirections": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "summary"],
+                "properties": {
+                  "id": { "$ref": "common.schema.json#/$defs/slug" },
+                  "summary": { "$ref": "common.schema.json#/$defs/nonEmptyString" }
+                }
+              }
+            },
+            "directionChanged": { "type": "boolean" },
+            "productPromiseDelta": { "enum": ["none", "add", "modify", "remove"] },
+            "currentProductDefinition": { "type": ["string", "null"], "minLength": 1, "pattern": "\\S" }
+          }
+        },
+        "contractDesign": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["disposition"],
+          "properties": {
+            "disposition": { "enum": ["detailed", "not-required"] },
+            "reason": { "type": ["string", "null"], "minLength": 1, "pattern": "\\S" },
+            "specSections": {
+              "type": "array",
+              "items": { "$ref": "common.schema.json#/$defs/chapterRef" }
+            }
+          }
+        }
+      }
+    },
+    "specGate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["draft", "passed", "blocked"] },
+        "approvedBy": { "type": ["string", "null"], "minLength": 1, "pattern": "\\S" },
+        "approvedAt": { "type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "blockers": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/nonEmptyString" } }
+      }
+    }
+  }
+}

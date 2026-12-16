@@ -1,4 +1,4 @@
-"""package-level and amendment commands."""
+"""package-level, amendment and render commands (format 3.7)."""
 
 from __future__ import annotations
 
@@ -7,58 +7,37 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .acceptance import (
-    _render_progress,
-    _validate_execution_record_projection,
-)
+from . import package_model
+from .acceptance import _acceptance_status, _render_progress
 from .attempt_store import (
     _approve_ticket,
     _best_effort_result,
     _ensure_execution_record,
     _execution_record_path,
-    _lifecycle,
+    _lifecycle_from_state,
+    _read_execution_records,
     _ticket_snapshot,
     _write_attempt_archive,
 )
-from .cmd_evidence import (
-    _assert_mutable,
-)
-from .journey_evidence import (
-    _package_relative_artifact,
-)
+from .cmd_evidence import _assert_mutable
+from .cmd_gate import _owner_summary
+from .journey_evidence import _package_relative_artifact
 from .plan_tickets import (
-    _arrival_findings,
-    _arrival_path_absent_findings,
-    _batch_estimate_absent_findings,
-    _contract_amendment_findings,
     _contract_baseline,
-    _contract_doc_name_findings,
     _package_relative,
-    _plan_info,
-    _plan_prose_gate_findings,
-    _post_gate_pending_findings,
-    _predecessors_from_plan,
-    _ticket_dependencies,
     _ticket_documents,
-    _validate_first_visible_step,
+    _ticket_dependencies,
     _working_tree_blobs,
-    command_check_spec,
-)
-from .spec_journey import (
-    _journey_coverage_errors,
-    _journey_spec,
-    validate_spec_document,
 )
 from .state_core import (
     FORMAT_VERSION,
     Lifecycle,
     PACKAGE_ID_RE,
-    PROGRESS_PATH,
     STATE_PATH,
     StateError,
+    TERMINAL_VERDICTS,
     _is_ancestor,
     _load_json,
-    _read,
     _repo_relative,
     _repo_root,
     _run_git,
@@ -68,8 +47,8 @@ from .state_core import (
 )
 from .validate_state import (
     _public,
-    _refresh_projections,
     _validate_state,
+    ready_tickets,
 )
 
 
@@ -77,7 +56,7 @@ def command_archive_attempt(package: Path, attempt: str, revision: str) -> dict[
     state = _load_json(package / STATE_PATH)
     summary = _validate_state(package, state, projections=False)
     history = next((row for row in summary["_history"] if row["id"] == attempt), None)
-    if history is None or history["lifecycle"] != "frozen":
+    if history is None or not isinstance(history.get("gate"), dict) or history["gate"].get("verdict") not in TERMINAL_VERDICTS:
         raise StateError(f"Attempt {attempt} is not frozen in current history")
     repo = _repo_root(package)
     resolved = _validate_commit(repo, revision)
@@ -99,29 +78,19 @@ def command_archive_attempt(package: Path, attempt: str, revision: str) -> dict[
     return {"attempt": attempt, "revision": resolved, "idempotent": not created}
 
 
-def _apply_predecessors(state: dict[str, Any], predecessors: list[str] | None) -> bool:
-    """Put the Plan's Predecessors into state; True when they changed."""
-    if predecessors == state["predecessors"]:
-        return False
-    state["predecessors"] = predecessors
-    return True
-
-
-def _reconcile_active_attempt(package: Path, current: dict[str, Any], info: dict[str, Any], documents: list[dict[str, Any]]) -> dict[str, Any]:
-    """Re-run of init on the active Attempt: add re-cut Tickets and resync the Plan harness and Predecessors; never drop a Ticket."""
+def _reconcile_active_attempt(package: Path, current: dict[str, Any], model: package_model.PackageModel, attempt: str) -> dict[str, Any]:
+    """Re-run of init on the active Attempt: add re-cut Tickets; never drop a Ticket."""
     recorded = current["attempt"].get("plan")
-    if isinstance(recorded, str) and _repo_relative(_repo_root(package), recorded, "plan", must_exist=False) != info["path"]:
+    if isinstance(recorded, str) and _repo_relative(_repo_root(package), recorded, "plan", must_exist=False) != model.plan["path"]:
         raise StateError(
-            f"--plan {info['path']} 与 state 记录的 Plan 不同：{recorded}；请运行 "
-            f"`package init --attempt {info['attempt']} --plan {recorded}`"
+            f"--plan {model.plan['path']} 与 state 记录的 Plan 不同：{recorded}；请运行 "
+            f"`package init --attempt {attempt} --plan {recorded}`"
         )
     candidate = json.loads(json.dumps(current, ensure_ascii=False))
-    tickets, acceptance = candidate.get("tickets"), candidate.get("acceptance")
+    tickets = candidate.get("tickets")
     added: list[str] = []
-    harness_updated = predecessors_updated = False
-    # Malformed sections are left untouched so that _validate_state reports them.
-    if isinstance(tickets, dict) and isinstance(acceptance, dict) and "predecessors" in candidate:
-        identifiers = [document["id"] for document in documents]
+    if isinstance(tickets, dict):
+        identifiers = [document["id"] for document in model.tickets]
         missing = sorted(set(tickets) - set(identifiers))
         if missing:
             raise StateError(
@@ -130,10 +99,7 @@ def _reconcile_active_attempt(package: Path, current: dict[str, Any], info: dict
             )
         added = [identifier for identifier in identifiers if identifier not in tickets]
         tickets.update({identifier: {"state": "PENDING"} for identifier in added})
-        harness_updated = acceptance.get("harness") != info["harness"]
-        acceptance["harness"] = info["harness"]
-        predecessors_updated = _apply_predecessors(candidate, info["predecessors"])
-    changed = bool(added) or harness_updated or predecessors_updated
+    changed = bool(added)
     summary = _validate_state(package, candidate, projections=False)
     unreleased = [
         f"{identifier}（依赖新增的 {dependency}）"
@@ -143,23 +109,17 @@ def _reconcile_active_attempt(package: Path, current: dict[str, Any], info: dict
         if kind in {"implementation", "acceptance"} and dependency in added
     ]
     if unreleased:
-        # needs-revalidation 要求 state 与票文件一致，所以必须先撤掉依赖行完成对齐。
         raise StateError(
             f"已 SATISFIED 的 Ticket 新增了未释放入边：{', '.join(unreleased)}；先从这些票中撤掉该依赖行并运行 "
             "`package init`，再对它们运行 `ticket needs-revalidation <id> --expect SATISFIED --invalidated-by <reason>`，然后恢复依赖行"
         )
-    # 写入前预检投影；_approve_ticket 与 _refresh_projections 在写 state 之后，不能到那时才失败。
-    if _execution_record_path(package, summary["attempt"]).exists() or summary["_lifecycle"].gate_verdict != "open":
-        _validate_execution_record_projection(package, summary)
-    _render_progress(package, candidate, summary)
     if changed:
         _write_json(package / STATE_PATH, candidate)
-    for document in summary["_documents"]:
-        _approve_ticket(document)
-    _refresh_projections(package, candidate)
-    result = _public(_validate_state(package, candidate))
+    for document in model.tickets:
+        _approve_ticket(package, document)
+    result = _public(_validate_state(package, candidate, projections=True))
     if changed:
-        result.update({"addedTickets": added, "harnessUpdated": harness_updated, "predecessorsUpdated": predecessors_updated})
+        result.update({"addedTickets": added})
     return result
 
 
@@ -167,55 +127,58 @@ def command_init(package: Path, attempt: str, plan: str) -> dict[str, Any]:
     if PACKAGE_ID_RE.fullmatch(package.name) is None:
         raise StateError("package directory must use an immutable date-prefixed ID")
     repo = _repo_root(package)
-    # 先把 plan、Ticket、Journey 覆盖、First visible step 的缺项一次性收齐，避免逐条报错试探。
-    problems: list[str] = []
+    plan_rel = _repo_relative(repo, plan, "plan", must_exist=False)
+    plan_path = repo / plan_rel.split("#", 1)[0]
+    if not plan_path.exists():
+        raise StateError(
+            f"plan does not exist: {plan_rel}；--plan 必须是相对仓库根的路径，"
+            f"例如 {_package_relative(repo, package)}/<attempt>.patch-plan.yaml"
+        )
     try:
-        info = _plan_info(package, repo, plan)
-    except StateError as exc:
-        info = None
-        problems.append(str(exc))
-    if info is not None and info["attempt"] != attempt:
+        plan_path.resolve().relative_to(package.resolve())
+    except ValueError as exc:
+        raise StateError("current plan must be inside the package") from exc
+    model = package_model.check_spec(package)
+    if model.plan.get("path") != plan_rel.split("#", 1)[0]:
+        raise StateError(f"--plan {plan_rel} does not match the loaded plan {model.plan.get('path')}")
+    if model.plan["attemptId"] != attempt:
         raise StateError("--attempt does not match the plan Attempt ID")
-    command_check_spec(package, _package_relative(repo, package / "spec.md"))
-    ticket_problems: list[str] = []
-    try:
-        documents = _ticket_documents(package, attempt, ticket_problems)
-    except StateError as exc:
-        documents = []
-        ticket_problems.append(str(exc))
-    problems.extend(ticket_problems)
-    if not ticket_problems:
-        problems.extend(_journey_coverage_errors(_journey_spec(package), documents))
-        if info is not None:
-            try:
-                _validate_first_visible_step(info["harness"], _journey_spec(package), documents)
-            except StateError as exc:
-                problems.append(str(exc))
-    if problems:
-        raise StateError(f"package init 发现 {len(problems)} 处需修正：\n- " + "\n- ".join(problems))
+    if model.plan["bundleReview"]["ownerApproval"]["status"] != "approved":
+        raise StateError("package init requires plan.yaml bundleReview.ownerApproval.status=approved")
     path = package / STATE_PATH
     if path.exists():
         current = _load_json(path)
         recorded = current.get("attempt")
-        if isinstance(recorded, dict) and recorded.get("id") == attempt and not _lifecycle(package, attempt, repo).frozen:
-            return _reconcile_active_attempt(package, current, info, documents)
-        current_summary = _validate_state(package, current, projections=False)
-        if current_summary["attempt"] == attempt:
-            for document in current_summary["_documents"]:
-                _approve_ticket(document)
-            _refresh_projections(package, current)
-            return _public(_validate_state(package, current))
-        if not current_summary["_lifecycle"].frozen:
+        current_id = recorded.get("id") if isinstance(recorded, dict) else None
+        lifecycle = _lifecycle_from_state(current, current_id)
+        if isinstance(recorded, dict) and current_id == attempt and not lifecycle.frozen:
+            return _reconcile_active_attempt(package, current, model, attempt)
+        if current_id == attempt:
+            for document in model.tickets:
+                _approve_ticket(package, document)
+            return _public(_validate_state(package, current, projections=True))
+        if not lifecycle.frozen:
             raise StateError("current Attempt is not terminal; refusing to replace state")
-        _write_attempt_archive(package, current_summary["attempt"], current["tickets"])
+        _write_attempt_archive(package, current_id, current["tickets"])
         previous = current["attemptHistory"]
     else:
         previous = []
-    dependencies = _ticket_dependencies(documents)
-    del dependencies
     history = list(previous)
-    history.append({"id": attempt, "plan": info["path"], "lifecycle": "active", "gate": None, "executionRecord": f"execution/{attempt}/execution-record.md"})
-    state: dict[str, Any] = {"formatVersion": FORMAT_VERSION, "attempt": {"id": attempt, "plan": info["path"]}, "attemptHistory": history, "predecessors": info["predecessors"], "tickets": {document["id"]: {"state": "PENDING"} for document in documents}, "evidenceIndex": {}, "activeCheckpoints": {}, "acceptance": {"contractBaseline": _contract_baseline(package, repo), "releaseOrder": info["releaseOrder"], "amendments": [], "harness": info["harness"]}}
+    history.append({
+        "id": attempt,
+        "plan": model.plan["path"],
+        "gate": None,
+        "executionRecord": f"execution/{attempt}/execution-record.jsonl",
+    })
+    state: dict[str, Any] = {
+        "formatVersion": FORMAT_VERSION,
+        "attempt": {"id": attempt, "plan": model.plan["path"]},
+        "attemptHistory": history,
+        "tickets": {document["id"]: {"state": "PENDING"} for document in model.tickets},
+        "evidenceIndex": {},
+        "activeCheckpoints": {},
+        "acceptance": {"contractBaseline": _contract_baseline(package, repo), "amendments": []},
+    }
     execution_record = _execution_record_path(package, attempt)
     created_execution_record = not execution_record.exists()
     if created_execution_record:
@@ -223,50 +186,180 @@ def command_init(package: Path, attempt: str, plan: str) -> dict[str, Any]:
     try:
         _validate_state(package, state, projections=False)
         _write_json(path, state)
+        for document in model.tickets:
+            _approve_ticket(package, document)
+        summary = _validate_state(package, state, projections=True)
     except Exception:
         if created_execution_record and execution_record.exists():
             execution_record.unlink()
         raise
-    for document in documents:
-        _approve_ticket(document)
-    _refresh_projections(package, state)
-    return _public(_validate_state(package, state))
+    return _public(summary)
+
+
+def command_check_spec(
+    package: Path,
+    spec_value: str | None = None,
+    acceptance_value: str | None = None,
+) -> dict[str, Any]:
+    """Validate the 3.7 contract bundle without state (read-only)."""
+    model = package_model.check_spec(package, spec=spec_value, acceptance=acceptance_value)
+    spec_rel = model.spec["repoPath"]
+    acceptance_rel = model.spec["acceptanceRepoPath"]
+    return {
+        "spec": spec_rel,
+        "acceptance": acceptance_rel,
+        "valid": True,
+        "journeys": len(model.acceptance["journeys"]),
+        "steps": len(model.acceptance["steps"]),
+        "rules": len(model.acceptance["rules"]),
+        "suites": len(model.acceptance["suites"]),
+    }
+
+
+def _validate_findings(
+    model: package_model.PackageModel,
+    repo: Path,
+    package: Path,
+    comparison_commit: str,
+) -> list[dict[str, Any]]:
+    from .plan_tickets import _arrival_findings, _contract_amendment_findings, _post_gate_pending_findings
+
+    state = model.state or {}
+    acceptance_state = state.get("acceptance", {})
+    findings: list[dict[str, Any]] = []
+    findings.extend(_contract_amendment_findings(package, repo, acceptance_state))
+    for ticket in model.tickets:
+        if not ticket["arrivalPaths"]:
+            findings.append({
+                "code": "ticket-arrival-path-absent",
+                "ticket": ticket["id"],
+                "path": ticket["path"],
+            })
+    findings.extend(_arrival_findings(repo, package, model, comparison_commit))
+    findings.extend(_post_gate_pending_findings({
+        "_lifecycle": _lifecycle_from_state(state, state.get("attempt", {}).get("id")),
+        "_acceptance": acceptance_state,
+    }))
+    return findings
 
 
 def command_validate(package: Path, commit: str | None, *, check_arrival_paths: bool = True) -> dict[str, Any]:
+    """Read-only validation of a 3.7 package with state (no progress projection check)."""
     repo = _repo_root(package)
     resolved = _validate_commit(repo, commit) if commit else None
     path = package / STATE_PATH
     if not path.exists():
-        result = {"active": False, "reason": "no-active-attempt", "commit": resolved}
+        result: dict[str, Any] = {"active": False, "reason": "no-active-attempt", "commit": resolved}
         if check_arrival_paths:
             result["findings"] = []
         return result
-    summary = _validate_state(package, _load_json(path))
-    result = _public(summary)
+    model = package_model.load(package)
+    state = _load_json(path)
+    summary = _validate_state(package, state, projections=True)
+    state_tickets = state.get("tickets", {})
+    result = {
+        "formatVersion": FORMAT_VERSION,
+        "attempt": state.get("attempt", {}).get("id"),
+        "lifecycle": summary["lifecycle"],
+        "predecessors": model.plan.get("predecessors", []),
+        "composition": {"tickets": True, "dag": False},
+        "tasks": 0,
+        "tickets": len(model.tickets),
+        "readyTickets": ready_tickets(model.dependencies, state_tickets) if state_tickets else [],
+        "gate": summary["gate"],
+    }
     if check_arrival_paths:
         comparison_commit = resolved or _run_git(repo, "rev-parse", "HEAD")
-        result["findings"] = (
-            _contract_doc_name_findings(package, summary)
-            + _contract_amendment_findings(package, repo, summary["_acceptance"])
-            + _plan_prose_gate_findings(repo, package, summary)
-            + _arrival_path_absent_findings(package, summary)
-            + _batch_estimate_absent_findings(package, summary)
-            + _arrival_findings(repo, package, summary, comparison_commit)
-            + _post_gate_pending_findings(summary)
-        )
+        result["findings"] = _validate_findings(model, repo, package, comparison_commit)
         result["comparisonCommit"] = comparison_commit
     result.update({"active": True, "commit": resolved})
     return result
 
 
 def command_refresh_progress(package: Path) -> dict[str, Any]:
-    state = _load_json(package / STATE_PATH)
-    summary = _refresh_projections(package, state)
-    return {"attempt": summary["attempt"], "progress": _package_relative(package, package / PROGRESS_PATH)}
+    raise StateError(
+        "package refresh-progress is retired in format 3.7; progress is no longer stored. "
+        f"Render on demand instead: python impl_package_state.py --package \"{package}\" package render --view progress"
+    )
 
 
-AMENDMENT_CONTRACT_FILES = ("decision.md", "spec.md", "contract-design.md")
+def command_render(package: Path, view: str, attempt: str | None = None) -> str:
+    """Read-only render to stdout: progress | gate | execution-record."""
+    if view not in {"progress", "gate", "execution-record"}:
+        raise StateError(f"unknown render view: {view}; expected progress, gate, or execution-record")
+    state_path = package / STATE_PATH
+    if not state_path.is_file():
+        raise StateError("state.json does not exist; run package init first")
+    state = _load_json(state_path)
+    summary = _validate_state(package, state, projections=False)
+    target = attempt or summary["attempt"]
+    history = summary["_history"]
+    row = next((item for item in history if item.get("id") == target), None)
+    if row is None:
+        raise StateError(f"unknown Attempt: {target}")
+    if view == "progress":
+        return _render_progress(package, state, summary, attempt=target)
+    if view == "execution-record":
+        record_path = _execution_record_path(package, target)
+        if not record_path.is_file():
+            raise StateError(f"execution record not found for Attempt {target}: execution/{target}/execution-record.jsonl")
+        records = _read_execution_records(package, target, strict=True)
+        lines = [f"# Execution Record · {target}", ""]
+        for record in records:
+            lines.append(f"## {record['id']} · {record['purpose']}")
+            lines.append("")
+            lines.append(f"- Subject: {record['subject']}")
+            lines.append(f"- Title: {record['title']}")
+            if record.get("nextAction") is not None:
+                lines.append(f"- Next action: {record['nextAction']}")
+            lines.extend(["", "### Evidence", ""])
+            evidence = record.get("evidence") or []
+            if evidence:
+                lines.extend(f"- {item}" for item in evidence)
+            else:
+                lines.append("- none")
+            lines.extend(["", "### Content", "", record["content"], ""])
+        return "\n".join(lines).rstrip() + "\n"
+    if view == "gate":
+        gate = row.get("gate")
+        if not isinstance(gate, dict):
+            raise StateError(f"Attempt {target} has no Gate record")
+        comparison_commit = gate["comparisonCommit"]
+        try:
+            model = package_model.load(package, at=comparison_commit)
+        except StateError:
+            model = summary["_model"]
+        status = _acceptance_status(
+            package,
+            model,
+            state,
+            comparison_commit,
+            attempt_active=gate["verdict"] not in TERMINAL_VERDICTS,
+        )
+        lines = [
+            "# Gate\n",
+            f"- Verdict: {gate['verdict']}\n",
+            f"- Attempt: {target}\n",
+            f"- Comparison commit: {comparison_commit}\n",
+            f"- Reason: {gate['reason']}\n",
+            "\n",
+        ]
+        lines.extend(_owner_summary(status, comparison_commit, gate["verdict"], gate["reason"]))
+        lines.append("\n## Evidence\n")
+        if gate.get("evidence"):
+            lines.extend(f"- {item}\n" for item in gate["evidence"])
+        else:
+            lines.append("- none\n")
+        lines.append("\n## Durable Deltas\n")
+        if gate.get("durableDeltas"):
+            lines.extend(f"- {item['deltaId']}: {item['statement']}\n" for item in gate["durableDeltas"])
+        else:
+            lines.extend(("- none\n", f"- Reason: {gate.get('noDurableDeltaReason') or 'none'}\n"))
+        return "".join(lines)
+    raise StateError(f"unknown render view: {view}")
+
+
+AMENDMENT_CONTRACT_FILES = package_model.CONTRACT_FILES
 
 
 def _amendment_post_gate(summary: dict[str, Any], *, requested: bool = True) -> bool:
@@ -280,16 +373,20 @@ def _amendment_post_gate(summary: dict[str, Any], *, requested: bool = True) -> 
     raise StateError(f"Attempt {summary['attempt']} is frozen by terminal Gate {lifecycle.gate_verdict}{hint}")
 
 
-def _post_gate_spec_drift(frozen: dict[str, Any], current: dict[str, Any]) -> list[str]:
+def _post_gate_spec_drift(frozen: package_model.PackageModel, current: package_model.PackageModel) -> list[str]:
     """Wording may change; anything Gate evidence binds to (steps, entries, suites, rule bindings) may not."""
-    def steps(spec: dict[str, Any]) -> dict[str, Any]:
-        return {key: {field: value for field, value in row.items() if field != "expected"} for key, row in spec["steps"].items()}
-    drift = [name for name, same in (
+    def steps(model: package_model.PackageModel) -> dict[str, Any]:
+        return {
+            key: {field: value for field, value in row.items() if field != "expected"}
+            for key, row in model.acceptance["steps"].items()
+        }
+    frozen_suites = [{k: v for k, v in suite.items()} for suite in frozen.acceptance["suites"]]
+    current_suites = [{k: v for k, v in suite.items()} for suite in current.acceptance["suites"]]
+    return [name for name, same in (
         ("Journey steps", steps(frozen) == steps(current)),
-        ("Required Suites", frozen["suites"] == current["suites"]),
-        ("Rule-to-Suite bindings", {r["Rule"]: r["Suite"] for r in frozen["rules"]} == {r["Rule"]: r["Suite"] for r in current["rules"]}),
+        ("Required Suites", frozen_suites == current_suites),
+        ("Rule-to-Suite bindings", {r["id"]: r["suiteId"] for r in frozen.acceptance["rules"]} == {r["id"]: r["suiteId"] for r in current.acceptance["rules"]}),
     ) if not same]
-    return drift
 
 
 def command_amendment_add(
@@ -302,7 +399,7 @@ def command_amendment_add(
     post_gate: bool = False,
 ) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state, repair_progress=True)
+    summary = _validate_state(package, state, projections=False)
     frozen = _amendment_post_gate(summary, requested=post_gate)
     if not isinstance(identifier, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", identifier) is None:
         raise StateError("amendment --id must be non-empty identifier text")
@@ -322,16 +419,24 @@ def command_amendment_add(
             f"amendment --affected must name changed contract files ({', '.join(AMENDMENT_CONTRACT_FILES)}), got: {', '.join(wrong)}; "
             "repeat --affected once per file, and record impacted Tickets with --tickets"
         )
+    missing_files = [value for value in normalized_affected if not (package / value).is_file()]
+    if missing_files:
+        raise StateError(f"amendment --affected names a contract file that does not exist: {', '.join(missing_files)}")
     ticket_ids = list(dict.fromkeys(item.strip() for item in (tickets or [])))
     unknown_tickets = [item for item in ticket_ids if item not in state["tickets"]]
     if unknown_tickets:
         raise StateError(f"amendment --tickets names unknown Ticket(s): {', '.join(unknown_tickets)}")
     repo = _repo_root(package)
-    if frozen and "spec.md" in normalized_affected:
-        drift = _post_gate_spec_drift(summary["_journeySpec"], validate_spec_document(package / "spec.md"))
+    if frozen and set(normalized_affected) & {"spec.md", "acceptance.yaml"}:
+        gate = summary["_lifecycle"].gate or {}
+        try:
+            frozen_model = package_model.load(package, at=gate.get("comparisonCommit"))
+        except StateError as exc:
+            raise StateError(f"cannot read frozen contract for post-Gate drift check: {exc}") from exc
+        drift = _post_gate_spec_drift(frozen_model, summary["_model"])
         if drift:
             raise StateError(
-                f"post-Gate amendment may change only wording; spec.md differs from the Gate spec in: {', '.join(drift)}; "
+                f"post-Gate amendment may change only wording; contract differs from the Gate contract in: {', '.join(drift)}; "
                 "a change to what Gate evidence binds to needs a new Attempt"
             )
     affected_blobs = _working_tree_blobs(repo, package, normalized_affected)
@@ -356,7 +461,6 @@ def command_amendment_add(
     candidate["acceptance"]["amendments"].append(row)
     _validate_state(package, candidate, projections=False)
     _write_json(package / STATE_PATH, candidate)
-    _refresh_projections(package, candidate)
     _best_effort_result(package, summary["attempt"], {
         "subject": f"amendment:{identifier}", "transition": "amendment", "id": identifier,
         "from": None, "to": "PENDING", "outcome": "PENDING", **({"postGate": True} if frozen else {}),
@@ -371,7 +475,7 @@ def command_amendment_confirm(
     confirmed_revision: str | None,
 ) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state, repair_progress=True)
+    summary = _validate_state(package, state, projections=False)
     frozen = _amendment_post_gate(summary)
     if not isinstance(confirmed_by, str) or not confirmed_by.strip():
         raise StateError("--confirmed-by must be non-empty")
@@ -406,7 +510,6 @@ def command_amendment_confirm(
     row.update({"status": "CONFIRMED", "confirmedBy": confirmed_by.strip(), "confirmedRevision": revision, "confirmedAt": _utc_timestamp()})
     _validate_state(package, candidate, projections=False)
     _write_json(package / STATE_PATH, candidate)
-    _refresh_projections(package, candidate)
     _best_effort_result(package, summary["attempt"], {
         "subject": f"amendment:{identifier}", "transition": "amendment", "id": identifier,
         "from": "PENDING", "to": "CONFIRMED", "outcome": "CONFIRMED", **({"postGate": True} if frozen else {}),
@@ -416,7 +519,7 @@ def command_amendment_confirm(
 
 def _amendment_transition(package: Path, mutate: Any, subject_id: str, to: str, outcome_extra: dict[str, Any]) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state, repair_progress=True)
+    summary = _validate_state(package, state, projections=False)
     frozen = _amendment_post_gate(summary)
     candidate = json.loads(json.dumps(state, ensure_ascii=False))
     idempotent = mutate(candidate["acceptance"]["amendments"])
@@ -424,7 +527,6 @@ def _amendment_transition(package: Path, mutate: Any, subject_id: str, to: str, 
         return {"id": subject_id, "status": to, "idempotent": True}
     _validate_state(package, candidate, projections=False)
     _write_json(package / STATE_PATH, candidate)
-    _refresh_projections(package, candidate)
     _best_effort_result(package, summary["attempt"], {
         "subject": f"amendment:{subject_id}", "transition": "amendment", "id": subject_id,
         "from": "PENDING", "to": to, "outcome": to, **outcome_extra, **({"postGate": True} if frozen else {}),
@@ -445,7 +547,6 @@ def command_amendment_supersede(package: Path, identifier: str, by: str) -> dict
             raise StateError(f"amendment {identifier} is {old['status']}; only PENDING amendments can be superseded")
         if new["status"] == "WITHDRAWN":
             raise StateError(f"amendment {by} is WITHDRAWN and cannot supersede {identifier}")
-        # 只核对合同文件：旧版修订可能登记过 tickets/ 等非合同路径，而 add 已不接受这类路径，否则这些旧条永远无法被取代。
         missing = [path for path in old["affected"] if path in AMENDMENT_CONTRACT_FILES and path not in new["affected"]]
         if missing:
             raise StateError(f"amendment {by} must also list affected {', '.join(missing)} so that superseded {identifier} stays covered")
@@ -473,16 +574,7 @@ def command_amendment_withdraw(package: Path, identifier: str, reason: str) -> d
 
 
 def command_sync_predecessors(package: Path) -> dict[str, Any]:
-    """Re-read 前置包（Predecessors） from the current Plan into state, for a plan revised after init."""
-    state = _load_json(package / STATE_PATH)
-    repo = _repo_root(package)
-    plan = _repo_relative(repo, state["attempt"]["plan"], "plan")
-    candidate = json.loads(json.dumps(state, ensure_ascii=False))
-    new = _predecessors_from_plan(package, repo, _read(repo / plan))
-    if not _apply_predecessors(candidate, new):
-        return {"predecessors": new, "idempotent": True}
-    summary = _validate_state(package, candidate, projections=False)
-    _assert_mutable(summary)
-    _write_json(package / STATE_PATH, candidate)
-    _refresh_projections(package, candidate)
-    return {"predecessors": new, "idempotent": False}
+    raise StateError(
+        "package sync-predecessors is retired in format 3.7: predecessors live only in plan.yaml "
+        "and are no longer copied into state.json"
+    )

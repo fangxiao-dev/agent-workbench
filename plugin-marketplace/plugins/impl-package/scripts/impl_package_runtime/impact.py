@@ -2,14 +2,13 @@
 
 Read-only. Reuses `runtime_changed_files` (the same notion of "runtime change" as carry-forward / Gate staleness).
 
-Coverage sources (a Spec table cannot gain a column under the 3.6 Spec contract, so the Entry / step cells carry it):
-- Suite: `covers: <path>[, <path>...]` inside the Entry cell, else the directory of each `--spec <file>` in the Entry command.
-- Journey run: judged step by step. A step's coverage is `covers: <path>[, ...]` inside any of its cells, else path-like tokens in
-  操作入口 / 观察表面 (substring match, so a route `/employees/new` matches `app/employees/new/page.tsx`).
-  Gate only counts a run that walked every step, so any hit step → the whole run is rerun in a new run.
-  No hit and all derivable → one `run:<id>` carry. No hit but some step underivable → derivable steps/run-setup carry by key
-  (`key:journey:<run>:<step>`), the rest are listed under `undecided` for the controller to judge (never turns the
-  whole Journey into "affected").
+Coverage sources come from the 3.7 acceptance model:
+- Suite: `suites[].covers[]`, else the directory of each `--spec <file>` in the Entry command.
+- Journey run: judged step by step. A step's coverage is `steps[].covers[]`; without it the step cannot be derived
+  and is treated conservatively as affected. Gate only counts a run that walked every step, so any hit step → the
+  whole run is rerun in a new run. No hit and all derivable → one `run:<id>` carry. No hit but some step
+  underivable → derivable steps/run-setup carry by key (`key:journey:<run>:<step>`), the rest are listed under
+  `undecided` for the controller to judge (never turns the whole Journey into "affected").
 """
 from __future__ import annotations
 
@@ -21,12 +20,10 @@ from typing import Any
 
 from situation import evidence_revision_coverage, runtime_changed_files
 
-from . import cmd_freeze
-from .state_core import STATE_PATH, _load_json, _repo_root, _run_git, _validate_commit
+from . import cmd_freeze, package_model
+from .state_core import StateError, _repo_root, _run_git, _validate_commit
 
-_COVERS_RE = re.compile(r"covers:\s*(.+)$", re.I)
 _SPEC_RE = re.compile(r"--spec[=\s]+[`'\"]?([^\s`'\"]+)")
-_TOKEN_RE = re.compile(r"(?<![\w.])/?[\w.\-\[\]()@]+(?:/[\w.\-\[\]()@]+)+")
 _MAX_FILES = 5
 
 
@@ -34,31 +31,20 @@ def _norm(path: str) -> str:
     return path.strip().strip("`'\"").replace("\\", "/").removeprefix("./").rstrip("/")
 
 
-def _explicit_covers(text: str) -> list[str] | None:
-    match = _COVERS_RE.search(text)
-    if not match:
-        return None
-    return [p for p in (_norm(x) for x in re.split(r"[,\s]+", match.group(1))) if p]
-
-
-def suite_cover_paths(entry: str) -> list[str] | None:
-    """Prefix paths a suite covers; None when nothing can be derived (conservative: affected)."""
-    explicit = _explicit_covers(entry)
-    if explicit is not None:
-        return explicit or None
-    dirs = [posixpath.dirname(_norm(m)) for m in _SPEC_RE.findall(entry)]
+def suite_cover_paths(suite: dict[str, Any]) -> list[str] | None:
+    """Prefix paths a suite covers: explicit covers[] first, else `--spec` directories; None when nothing derives."""
+    explicit = [_norm(item) for item in (suite.get("covers") or []) if isinstance(item, str) and _norm(item)]
+    if explicit:
+        return explicit
+    dirs = [posixpath.dirname(_norm(m)) for m in _SPEC_RE.findall(suite.get("entry", ""))]
     dirs = [d for d in dirs if d]
     return dirs or None
 
 
 def step_cover_tokens(step: dict[str, Any]) -> list[str] | None:
-    """Coverage tokens of one Journey step: explicit `covers:` in any cell first, else path/route tokens; None when nothing derives."""
-    cells = [step["operationEntry"], step["observationSurface"], step.get("expected", ""), step.get("control", "")]
-    explicit = [p for cell in cells for p in (_explicit_covers(cell) or [])]
-    if explicit:
-        return explicit
-    found = [_norm(t) for cell in cells[:2] for t in _TOKEN_RE.findall(cell.replace("`", ""))]
-    return found or None
+    """Coverage paths of one Journey step from its explicit covers[]; None when nothing is declared."""
+    covers = [_norm(item) for item in (step.get("covers") or []) if isinstance(item, str) and _norm(item)]
+    return covers or None
 
 
 def _hits(files: list[str], tokens: list[str], *, prefix: bool) -> list[str]:
@@ -73,11 +59,11 @@ def _summarize(files: list[str]) -> str:
 
 
 def evidence_impact(package: Path, to: str, judged_by: str | None = None) -> dict[str, Any]:
-    from .validate_state import _validate_state
-
-    state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state, projections=False)
-    spec = summary["_journeySpec"]
+    model = package_model.load(package)
+    if not isinstance(model.state, dict):
+        raise StateError("state.json is missing")
+    state = model.state
+    spec = model.acceptance
     repo = _repo_root(package)
     target = _validate_commit(repo, _run_git(repo, "rev-parse", to) if to == "HEAD" else to)
     package_rel = package.resolve().relative_to(repo).as_posix()
@@ -121,17 +107,17 @@ def evidence_impact(package: Path, to: str, judged_by: str | None = None) -> dic
             unit["reason"] = f"改动 {len(files)} 个运行时文件，均不在覆盖路径 {', '.join(covers)} 内：{_summarize(files)}"
             carry.append(unit)
 
-    for suite_id, suite in spec["suites"].items():
+    for suite_id, suite in spec["suitesById"].items():
         key = f"suite:{suite_id}"
         records = stale_records(key)
         if not records:
             current += 1
             continue
         files = union_changed(records)
-        covers = suite_cover_paths(suite["entry"])
+        covers = suite_cover_paths(suite)
         hit = _hits(files or [], covers or [], prefix=True)
         unit = {"kind": "suite", "id": suite_id, "key": key, "select": f"key:{key}",
-                "command": re.sub(r"\s*#?\s*covers:.*$", "", suite["entry"], flags=re.I).strip(),
+                "command": suite["entry"].strip(),
                 "covers": covers or []}
         classify(unit, files, hit, covers)
 
@@ -193,7 +179,7 @@ def evidence_impact(package: Path, to: str, judged_by: str | None = None) -> dic
                     "kind": "step" if step_id else "run-setup", "id": step_id or run_id, "key": key, "run": run_id,
                     "operationEntry": steps_by_id.get(step_id, {}).get("operationEntry", "") if step_id else "",
                     "reason": "无法判定改动文件" if step_files is None
-                    else "无法推导覆盖路径（在该步单元格写 covers: <路径> 可自动判定）",
+                    else "无法推导覆盖路径（在 acceptance.yaml 该 step 的 covers[] 写路径可自动判定）",
                     "changedFiles": step_files or [],
                 })
                 continue

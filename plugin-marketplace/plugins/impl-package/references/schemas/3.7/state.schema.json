@@ -1,0 +1,587 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "impl-package/3.7/state.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "formatVersion",
+    "attempt",
+    "attemptHistory",
+    "tickets",
+    "evidenceIndex",
+    "activeCheckpoints",
+    "acceptance"
+  ],
+  "properties": {
+    "formatVersion": {
+      "const": "3.7"
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "plan"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/attemptId"
+        },
+        "plan": {
+          "$ref": "common.schema.json#/$defs/nonEmptyString"
+        }
+      }
+    },
+    "attemptHistory": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "plan",
+          "gate",
+          "executionRecord"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/attemptId"
+          },
+          "plan": {
+            "$ref": "common.schema.json#/$defs/nonEmptyString"
+          },
+          "executionRecord": {
+            "$ref": "common.schema.json#/$defs/nonEmptyString"
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "verdict",
+                  "comparisonCommit",
+                  "reason",
+                  "evidence",
+                  "durableDeltas"
+                ],
+                "properties": {
+                  "verdict": {
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "blocked",
+                      "defer"
+                    ]
+                  },
+                  "comparisonCommit": {
+                    "$ref": "common.schema.json#/$defs/commit"
+                  },
+                  "reason": {
+                    "$ref": "common.schema.json#/$defs/nonEmptyString"
+                  },
+                  "environment": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "common.schema.json#/$defs/nonEmptyString"
+                    }
+                  },
+                  "durableDeltas": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "deltaId",
+                        "statement"
+                      ],
+                      "properties": {
+                        "deltaId": {
+                          "$ref": "common.schema.json#/$defs/nonEmptyString"
+                        },
+                        "statement": {
+                          "$ref": "common.schema.json#/$defs/nonEmptyString"
+                        }
+                      }
+                    }
+                  },
+                  "noDurableDeltaReason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "tickets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "PENDING",
+              "BLOCKED",
+              "NEEDS-REVALIDATION",
+              "SATISFIED",
+              "RETIRED"
+            ]
+          },
+          "acceptance": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "revision"
+            ],
+            "properties": {
+              "revision": {
+                "$ref": "common.schema.json#/$defs/commit"
+              },
+              "environment": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              }
+            }
+          },
+          "evidence": {
+            "type": "string",
+            "minLength": 1
+          },
+          "disposition": {
+            "enum": [
+              "waived",
+              "superseded"
+            ]
+          },
+          "successor": {
+            "$ref": "common.schema.json#/$defs/nonEmptyString"
+          },
+          "revalidationPlan": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "evidenceIndex": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/evidenceRecord"
+        }
+      }
+    },
+    "activeCheckpoints": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "next",
+          "blocker",
+          "evidence"
+        ],
+        "properties": {
+          "next": {
+            "$ref": "common.schema.json#/$defs/nonEmptyString"
+          },
+          "blocker": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "$ref": "common.schema.json#/$defs/nonEmptyString"
+            }
+          }
+        }
+      }
+    },
+    "acceptance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contractBaseline",
+        "amendments"
+      ],
+      "properties": {
+        "contractBaseline": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "head",
+            "files"
+          ],
+          "properties": {
+            "head": {
+              "$ref": "common.schema.json#/$defs/commit"
+            },
+            "files": {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "decision.md",
+                  "spec.md",
+                  "package.yaml",
+                  "acceptance.yaml",
+                  "contract-design.yaml"
+                ]
+              },
+              "additionalProperties": {
+                "$ref": "common.schema.json#/$defs/blobHash"
+              }
+            }
+          }
+        },
+        "amendments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "summary",
+              "affected",
+              "artifact",
+              "status"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "summary": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "affected": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "enum": [
+                    "decision.md",
+                    "spec.md",
+                    "package.yaml",
+                    "acceptance.yaml",
+                    "contract-design.yaml"
+                  ]
+                }
+              },
+              "affectedBlobs": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "$ref": "common.schema.json#/$defs/blobHash"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "artifact": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "status": {
+                "enum": [
+                  "PENDING",
+                  "CONFIRMED",
+                  "WITHDRAWN"
+                ]
+              },
+              "createdAt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "confirmedBy": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "confirmedRevision": {
+                "$ref": "common.schema.json#/$defs/commit"
+              },
+              "confirmedAt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "withdrawnReason": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "withdrawnAt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "supersedes": {
+                "type": "array",
+                "items": {
+                  "$ref": "common.schema.json#/$defs/nonEmptyString"
+                }
+              },
+              "tickets": {
+                "type": "array",
+                "items": {
+                  "$ref": "common.schema.json#/$defs/nonEmptyString"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "evidenceCarriedForward": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "to",
+        "reason",
+        "judgedBy"
+      ],
+      "properties": {
+        "to": {
+          "$ref": "common.schema.json#/$defs/commit"
+        },
+        "reason": {
+          "$ref": "common.schema.json#/$defs/nonEmptyString"
+        },
+        "judgedBy": {
+          "$ref": "common.schema.json#/$defs/nonEmptyString"
+        }
+      }
+    },
+    "evidenceRecord": {
+      "type": "object",
+      "required": [
+        "kind",
+        "artifact",
+        "revision",
+        "environment",
+        "conclusion"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "journey-step",
+            "run-setup",
+            "suite",
+            "review",
+            "release"
+          ]
+        },
+        "artifact": {
+          "$ref": "common.schema.json#/$defs/nonEmptyString"
+        },
+        "revision": {
+          "$ref": "common.schema.json#/$defs/commit"
+        },
+        "environment": {
+          "$ref": "common.schema.json#/$defs/nonEmptyString"
+        },
+        "conclusion": {
+          "enum": [
+            "supporting",
+            "contradictory",
+            "inconclusive"
+          ]
+        },
+        "invalidatedBy": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/nonEmptyString"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "timing": {
+          "enum": [
+            "early-falsification",
+            "remaining-completion"
+          ]
+        },
+        "recordedAt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "carriedForward": {
+          "$ref": "#/$defs/evidenceCarriedForward"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "journey-step"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "runId",
+              "journeyId",
+              "stepId",
+              "actor",
+              "entry",
+              "surface"
+            ],
+            "properties": {
+              "runId": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "journeyId": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "stepId": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "actor": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "entry": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "surface": {
+                "enum": [
+                  "page",
+                  "file",
+                  "log",
+                  "api"
+                ]
+              },
+              "inputRef": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "outputRef": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "manualBy": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "artifactSha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "route": {
+                "enum": [
+                  "R1",
+                  "R2",
+                  "R3"
+                ]
+              },
+              "testFile": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "testCase": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "run-setup"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "runId"
+            ],
+            "properties": {
+              "runId": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "suite"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "suiteId"
+            ],
+            "properties": {
+              "suiteId": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "review"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "ticket"
+            ],
+            "properties": {
+              "ticket": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "reviewGroup": {
+                "$ref": "common.schema.json#/$defs/nonEmptyString"
+              },
+              "reviewRound": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
+    }
+  }
+}

@@ -7,7 +7,7 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 
 开工只需读 `$dispatcher` 的执行原则（四行）；其余材料按需读：登记 evidence 或核对 claim 时读 `../../references/impl-package-composition-contract.md` §7，恢复或核对 state 时读 `../../references/impl-package-current-state.md` 的“State schema”与“Ticket 与 evidence”节，当前 Attempt 涉及 material seam、browser/provider/native-tool 或真实系统运行验证时读 [`../../references/progressive-system-evidence.md`](../../references/progressive-system-evidence.md)。
 
-本 Skill 按 3.6（Journey 验收）书写；`formatVersion` 不是 3.6 的旧 package 不再支持。
+本 Skill 按 3.7（Journey 验收）书写；`formatVersion` 不是 3.7 的旧 package 不再支持，旧包冻结、不迁移。
 
 **执行顺序由 `$dev-loop` 驱动**：开工、恢复和每次收到返回后先运行 `dev-loop status`，从它列出的可行动作中选择，到动作所属工具（正式审阅归 `/impl-package:do-review`）登记并执行，再重读状态。本 Skill 提供这些动作所需的业务裁决、Ticket 合同、Evidence 与 Gate 判断；直接调用本 Skill 恢复时同样先回到 `dev-loop status`。合同改动先 `amendment add`、审阅意见先 `triage add`、派活先看 `status` 下一步——这三件只走脚本，并行派发与分层验证的节奏同样遵循 `$dev-loop` 模式二的“只走脚本的动作”与“调度与验证节奏”。
 
@@ -44,13 +44,13 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 
 ## Journey 验收
 
-- 每次合入后，按 `$run-acceptance` 的走查手册从 Journey 第 1 步走到当前能到的最远一步；每个 run 先执行 plan 的 `Harness setup` 与 `Harness precheck` 并登记 `run-setup` evidence，使用自己新建的业务对象（方法见 `validation-harness`）。
-- 按 current-state 登记 `journey-step` evidence：同一 environment（reach 只按同一 run 计：承接为 `—` 的步骤可用原 runId 追加补走，受影响的承接链新开 run 从第 1 步走；运行时改动后未受影响步骤 `evidence carry-forward`（多条用 `--select run:<runId> --reason <理由>` 等批量写法一次完成，先 `--dry-run` 看各组的运行时改动文件）；波及夹具、迁移、权限、时钟等前置/全局行为时整条重走），artifact 在 package 内，承接步带 `inputRef`/`outputRef`；UI 出现前的 API 预演登记 `surface: api`，只进 `rehearsalReach`。`actor` 取 Journey 表“角色”列原文，`entry` 取“操作入口”列原文（不是“控件”列）；带 `manualBy` 的 page 证据，artifact 必须是图片（`.png`/`.jpg`/`.jpeg`/`.webp`），可以是包内文件，也可以直接写被 git 忽略的本地路径 `output/qa/<runId>/…`（相对主工作区，文件存在即可），截图不进 git。失败后另起 run 从第 1 步重走（失败步承接为 `—` 且其后无承接记录时可在原 run 追加重登），局部测试、mock 和套件结果只用来定位原因。
+- 每次合入后，按 `$run-acceptance` 的走查手册从 Journey 第 1 步走到当前能到的最远一步；每个 run 先执行 `plan.yaml` 的 `harness.setup` 与 `harness.precheck` 并登记 `run-setup` evidence，使用自己新建的业务对象（方法见 `validation-harness`）。
+- 按 current-state 登记 `journey-step` evidence：同一 environment（reach 只按同一 run 计：承接为 null 的步骤可用原 runId 追加补走，受影响的承接链新开 run 从第 1 步走；运行时改动后未受影响步骤 `evidence carry-forward`（多条用 `--select run:<runId> --reason <理由>` 等批量写法一次完成，先 `--dry-run` 看各组的运行时改动文件）；波及夹具、迁移、权限、时钟等前置/全局行为时整条重走），artifact 在 package 内，承接步带 `inputRef`/`outputRef`；UI 出现前的 API 预演登记 `surface: api`，只进 `rehearsalReach`。`actor` 取 `acceptance.yaml` 该步 `role` 原文，`entry` 取 `operationEntry` 原文（不是 `control`）；带 `manualBy` 的 page 证据，artifact 必须是图片（`.png`/`.jpg`/`.jpeg`/`.webp`），可以是包内文件，也可以直接写被 git 忽略的本地路径 `output/qa/<runId>/…`（相对主工作区，文件存在即可），截图不进 git。失败后另起 run 从第 1 步重走（失败步承接为 null 且其后无承接记录时可在原 run 追加重登），局部测试、mock 和套件结果只用来定位原因。
 - journey-step 只能登记在当前比较点上：某个 run 之后有运行时提交时，这个 run 整条都登记不进去；所以每次走通后立即登记，后续复测才能按 R1/R2/R3 只补受影响步骤，否则只能在最新 HEAD 整条重走。
 - reach 让 Owner 看到产品结果逐步前移；Gate 要的是最终版本上每条 Journey 的一次完整走通。
-- page 证据是每步截图加 `manualBy`；只有 Spec 的 `取证：` 行声明 Playwright 的步骤才录 trace。命令与格式见项目 QA 入口和 current-state。
+- page 证据是每步截图加 `manualBy`；只有 `acceptance.yaml` 中 `journeys[].evidence.mode = playwright` 且 `playwrightSteps[]` 点名的步骤才录 trace。命令与格式见项目 QA 入口和 current-state。
 - 套件按 Required Suites 的入口与环境运行，结果以 `suite:<id>` 登记；required review 的审阅组收敛后（首组完成还要有新组确认，见 do-review 的 Review group continuation）用 `review_rounds.py export --ledger <ledger> --apply` 整批写入 review 记录（artifact 为 `review-home:<相对路径>`，带 `reviewGroup`/`reviewRound`，不手写字段）；`export --ledger <ledger>` 只预览 `records`；未收敛或仍有未分诊 FAIL 轮时 export 拒绝并给出下一步命令。revision 已合入、入边已释放、负责的套件通过且 required review 完成后 `ticket satisfy`。后续提交让旧记录待复验时重跑受影响的 Journey；只动 package 内文件的提交不使记录失效。
-- 实现中确认的合同澄清若改变用户可见结果，先 `package amendment add` 登记并告知 Owner，再继续不依赖它的工作；写进 ER 而不登记，Gate 就看不到这条修订。`add` 会记录受影响合同文件当时的 blob，之后再改该文件，旧条目的 `confirm` 会以 `no longer matches affected file contents` 拒绝；此时再 `add` 一条覆盖当前内容的新条目，用 `amendment supersede --id <旧> --by <新>` 取代旧条目（已不适用的条目用 `amendment withdraw --id <id> --reason <原因>` 撤回），只确认新条目，旧条目不再挡 `gate pass`。改 Spec 时不要动 Required Suites 的 Environment 列，已登记的 suite evidence 会因 environment 不逐字一致而被拒。Amendment 待确认或漏登只阻止最终 `gate pass`，`gate blocked` 记录缺口与 next action，不停工。Gate pass 后发现的纯文字更正（不改步骤入口、Suites、Rule 绑定）用 `amendment add --post-gate` 登记并 `confirm`，不重开 Gate。
+- 实现中确认的合同澄清若改变用户可见结果，先 `package amendment add --affected <contract file>` 登记并告知 Owner，再继续不依赖它的工作；只写进 ER 而不登记，Gate 就看不到这条修订。`add` 会记录受影响合同文件当时的 blob，之后再改该文件，旧条目的 `confirm` 会以 `no longer matches affected file contents` 拒绝；此时再 `add` 一条覆盖当前内容的新条目，用 `amendment supersede --id <旧> --by <新>` 取代旧条目（已不适用的条目用 `amendment withdraw --id <id> --reason <原因>` 撤回），只确认新条目，旧条目不再挡 `gate pass`。改合同时不要动 `acceptance.yaml` 的 `suites[].environment`，已登记的 suite evidence 会因 environment 不逐字一致而被拒。Amendment 待确认或漏登只阻止最终 `gate pass`，`gate blocked` 记录缺口与 next action，不停工。Gate pass 后发现的纯文字更正（不改步骤入口、Suites、Rule 绑定）用 `amendment add --post-gate` 登记并 `confirm`，不重开 Gate。
 
 ## Review、Findings 与人工验收
 
@@ -99,8 +99,8 @@ Completion claim 不能宽于 evidence；准备写 terminal pass 或声称 compl
 - 仓库存在 `docs/implementations/retired.json`（至少 `{"packages": []}`）；
 - `ticket satisfy` 需带 `--expect <当前状态>`；`--revision` 默认 HEAD。
 
-Spec 有 `### Journey 变体` 时，`gate pass` 前确认 `run-acceptance` 收口的变体核对已完成（runtime 不检查）。
+`acceptance.yaml` 有 `journeyVariants[]` 时，`gate pass` 前确认 `run-acceptance` 收口的变体核对已完成（runtime 不检查）。
 
-terminal Gate 完成 Stage 7：记录 Durable Delta 与 truth pointer，或写明无增量理由；随后冻结 state、checkpoint 与 Execution Record。transport disconnect 后从幂等事实恢复。
+terminal Gate 完成 Stage 7：把 Gate verdict、comparison commit、evidence、Durable Delta 与 truth pointer（或 `noDurableDeltaReason`）写入 state `attemptHistory[].gate`；随后冻结 state、checkpoint 与 Execution Record。transport disconnect 后从幂等事实恢复。
 
-先由本 Skill 根据 canonical facts 判断 Ticket 总数、剩余数、blocker、是否 closed 和需要 Owner 的决定；Gate 第一屏由 runtime 生成 Owner Summary（Journey 走通进度、套件、待确认 Amendment、发布顺序、最终版本），汇报先说产品结果。
+先由本 Skill 根据 canonical facts 判断 Ticket 总数、剩余数、blocker、是否 closed 和需要 Owner 的决定；`package render --view gate` 按需生成 Owner Summary（Journey 走通进度、套件、待确认 Amendment、发布顺序、最终版本），汇报先说产品结果。

@@ -1,4 +1,4 @@
-"""checkpoint and gate commands."""
+"""checkpoint and gate commands (format 3.7)."""
 
 from __future__ import annotations
 
@@ -11,21 +11,16 @@ from situation import (
     terminal_coverage_fact,
 )
 
-from .acceptance import (
-    _v36_acceptance_status,
-)
+from . import package_model
+from .acceptance import _acceptance_status
 from .attempt_store import (
     _best_effort_result,
     _best_effort_trail,
     _best_effort_trail_rotation,
-    _set_execution_record_status,
     _write_attempt_archive,
 )
-from .cmd_evidence import (
-    _assert_mutable,
-)
+from .cmd_evidence import _assert_mutable
 from .state_core import (
-    GATE_PATH,
     Lifecycle,
     STATE_PATH,
     StateError,
@@ -36,10 +31,8 @@ from .state_core import (
     _run_git,
     _validate_commit,
     _write_json,
-    _write_text,
 )
 from .validate_state import (
-    _refresh_projections,
     _ticket_released,
     _validate_state,
 )
@@ -68,6 +61,18 @@ def _durable_delta_error(value: str) -> str | None:
     )
 
 
+def _parse_durable_deltas(values: list[str]) -> list[dict[str, str]]:
+    result: list[dict[str, str]] = []
+    for value in values:
+        error = _durable_delta_error(value)
+        if error:
+            raise StateError(error)
+        match = DURABLE_DELTA_RE.fullmatch(f"- {value.strip()}")
+        assert match is not None
+        result.append({"deltaId": match.group("delta"), "statement": match.group("text").strip()})
+    return result
+
+
 def command_checkpoint(
     package: Path,
     subject: str,
@@ -77,7 +82,7 @@ def command_checkpoint(
     handoff: bool = False,
 ) -> dict[str, Any]:
     state = _load_json(package / STATE_PATH)
-    summary = _validate_state(package, state, repair_progress=True)
+    summary = _validate_state(package, state, projections=False)
     _assert_mutable(summary)
     if subject != "attempt" and (not re.fullmatch(r"ticket:[^\s]+", subject) or subject.split(":", 1)[1] not in state["tickets"]):
         raise StateError(f"invalid checkpoint subject: {subject}")
@@ -85,7 +90,6 @@ def command_checkpoint(
     state["activeCheckpoints"][subject] = {"next": next_action.strip(), "blocker": blocker.strip() if blocker else None, "evidence": [_repo_relative(repo, item, "checkpoint evidence") for item in evidence]}
     _validate_state(package, state, projections=False)
     _write_json(package / STATE_PATH, state)
-    _refresh_projections(package, state)
     _best_effort_trail(
         package,
         summary["attempt"],
@@ -111,25 +115,34 @@ def command_checkpoint(
     return {"subject": subject, "checkpoint": state["activeCheckpoints"][subject], "idempotent": False}
 
 
-def _update_history(state: dict[str, Any], attempt: str, lifecycle: str, gate: dict[str, Any] | None) -> None:
+def _update_history(state: dict[str, Any], attempt: str, gate: dict[str, Any] | None) -> None:
     for row in state["attemptHistory"]:
         if row["id"] == attempt:
-            row["lifecycle"] = lifecycle
             row["gate"] = gate
             return
 
 
-def _v36_gate_items(
+def _contract_model(package: Path, comparison_commit: str, fallback: package_model.PackageModel) -> package_model.PackageModel:
+    try:
+        return package_model.load(package, at=comparison_commit)
+    except StateError:
+        return fallback
+
+
+def _gate_items(
     package: Path,
     state: dict[str, Any],
     summary: dict[str, Any],
     comparison_commit: str,
-    durable: list[str],
+    durable: list[Any],
     no_durable_reason: str | None,
+    *,
+    contract_model: package_model.PackageModel | None = None,
 ) -> tuple[list[dict[str, str]], dict[str, Any], Any, Any]:
     """Gate gaps as {category, message, fix}; `pass` joins the messages, `gate preflight` reports the rest."""
     lifecycle: Lifecycle = summary["_lifecycle"]
-    status = _v36_acceptance_status(package, state, summary, comparison_commit, attempt_active=not lifecycle.frozen)
+    model = contract_model or summary["_model"]
+    status = _acceptance_status(package, model, state, comparison_commit, attempt_active=not lifecycle.frozen)
     items: list[dict[str, str]] = []
     state_cmd = "impl_package_state.py --package <package>"
 
@@ -145,7 +158,7 @@ def _v36_gate_items(
             gap("journey", f"Journey {journey['id']} 尚未在同一 run 走通全部页面/文件/记录步骤 "
                 f"（有效步骤走通 {journey['reach']}/{journey['total']}，API 预演 {journey['rehearsalReach']}/{journey['total']}）{hint}",
                 f"走查 Journey {journey['id']} 后 {state_cmd} evidence add（模板见 evidence add --help）")
-    suites = summary["_journeySpec"]["suites"]
+    suites = model.acceptance["suitesById"]
     for suite in status["suites"]:
         if not suite["valid"]:
             entry = suites[suite["id"]]["entry"]
@@ -191,15 +204,15 @@ def _v36_gate_items(
     return items, status, coverage, live_references
 
 
-def _v36_gate_gaps(
+def _gate_gaps(
     package: Path,
     state: dict[str, Any],
     summary: dict[str, Any],
     comparison_commit: str,
-    durable: list[str],
+    durable: list[Any],
     no_durable_reason: str | None,
 ) -> tuple[list[str], dict[str, Any], Any, Any]:
-    items, status, coverage, live_references = _v36_gate_items(
+    items, status, coverage, live_references = _gate_items(
         package, state, summary, comparison_commit, durable, no_durable_reason,
     )
     return [item["message"] for item in items], status, coverage, live_references
@@ -219,10 +232,13 @@ def gate_preflight(
     head = _run_git(repo, "rev-parse", "HEAD")
     resolved = _validate_commit(repo, commit or head)
     items: list[dict[str, str]] = []
+    delta_rows = []
     for value in durable:
         error = _durable_delta_error(value)
         if error:
             items.append({"category": "durable", "message": error, "fix": DURABLE_DELTA_HINT})
+        else:
+            delta_rows.extend(_parse_durable_deltas([value]))
     try:
         summary = _validate_state(package, state, projections=False)
         lifecycle: Lifecycle = summary["_lifecycle"]
@@ -233,7 +249,8 @@ def gate_preflight(
             return _preflight_result(resolved, items, already_passed=bool(ok and not items))
         if resolved != head:
             items.append({"category": "state", "message": "terminal Gate comparison commit 必须等于当前 HEAD", "fix": f"--comparison-commit {head}"})
-        gate_items, *_ = _v36_gate_items(package, state, summary, resolved, durable, no_durable_reason)
+        model = _contract_model(package, resolved, summary["_model"])
+        gate_items, *_ = _gate_items(package, state, summary, resolved, durable or delta_rows, no_durable_reason, contract_model=model)
         items.extend(gate_items)
         stale = [i for i in items if i["category"] == "stale"]
         if stale:
@@ -328,13 +345,17 @@ def command_gate(package: Path, verdict: str, commit: str, reason: str, evidence
     summary = _validate_state(package, state, projections=False)
     repo = _repo_root(package)
     resolved = _validate_commit(repo, commit)
-    for value in durable:
-        error = _durable_delta_error(value)
-        if error:
-            raise StateError(error)
+    deltas = _parse_durable_deltas(durable)
+    if not isinstance(reason, str) or not reason.strip():
+        raise StateError("gate --reason must be non-empty")
+    if environment is not None and not environment.strip():
+        raise StateError("gate --environment must be non-empty when provided")
+    reason_text = reason.strip()
+    durable_reason = no_durable_reason.strip() if isinstance(no_durable_reason, str) and no_durable_reason.strip() else None
     lifecycle: Lifecycle = summary["_lifecycle"]
     if lifecycle.frozen:
-        if lifecycle.gate and lifecycle.gate["verdict"] == verdict and lifecycle.gate["commit"] == resolved:
+        gate = lifecycle.gate or {}
+        if gate.get("verdict") == verdict and gate.get("comparisonCommit") == resolved:
             _write_attempt_archive(package, summary["attempt"], state["tickets"])
             _best_effort_result(package, summary["attempt"], {
                 "subject": f"attempt:{summary['attempt']}", "transition": "gate", "verdict": verdict,
@@ -345,23 +366,29 @@ def command_gate(package: Path, verdict: str, commit: str, reason: str, evidence
         raise StateError(f"Attempt {summary['attempt']} is already frozen by terminal Gate {lifecycle.gate_verdict}")
     if verdict in TERMINAL_VERDICTS and resolved != _run_git(repo, "rev-parse", "HEAD"):
         raise StateError("terminal Gate comparison commit must equal current HEAD")
-    if verdict in TERMINAL_VERDICTS and not durable and not (no_durable_reason and no_durable_reason.strip()) and verdict != "pass":
-        raise StateError("terminal Gate requires --durable-delta or --no-durable-delta-reason")
+    if not deltas and not durable_reason:
+        if verdict in TERMINAL_VERDICTS:
+            raise StateError("terminal Gate requires --durable-delta or --no-durable-delta-reason")
+        raise StateError("Gate requires --durable-delta or --no-durable-delta-reason")
     if verdict == "pass":
-        gaps, v36_status, _coverage, _live_references = _v36_gate_gaps(
-            package, state, summary, resolved, durable, no_durable_reason,
-        )
+        contract_model = _contract_model(package, resolved, summary["_model"])
+        items, *_ = _gate_items(package, state, summary, resolved, deltas, durable_reason, contract_model=contract_model)
+        gaps = [item["message"] for item in items]
         if gaps:
             raise StateError("pass Gate rejected: " + "; ".join(gaps))
-    else:
-        v36_status = _v36_acceptance_status(
-            package, state, summary, resolved, attempt_active=not lifecycle.frozen,
-        )
     normalized_evidence = [_repo_relative(repo, item, "gate evidence") for item in evidence]
     if verdict in TERMINAL_VERDICTS:
         state["activeCheckpoints"] = {}
-    gate = {"verdict": verdict, "commit": resolved, "environment": environment}
-    _update_history(state, summary["attempt"], "frozen" if verdict in TERMINAL_VERDICTS else "active", gate)
+    gate_record = {
+        "verdict": verdict,
+        "comparisonCommit": resolved,
+        "reason": reason_text,
+        "environment": environment,
+        "evidence": normalized_evidence,
+        "durableDeltas": deltas,
+        "noDurableDeltaReason": durable_reason,
+    }
+    _update_history(state, summary["attempt"], gate_record)
     if verdict in TERMINAL_VERDICTS:
         _validate_state(
             package,
@@ -369,25 +396,7 @@ def command_gate(package: Path, verdict: str, commit: str, reason: str, evidence
             projections=False,
             frozen_contract_commit=resolved,
         )
-    lines = ["# Gate\n", f"- Verdict: {verdict}\n", f"- Attempt: {summary['attempt']}\n", f"- Comparison commit: {resolved}\n", f"- Reason: {reason.strip()}\n"]
-    lines.append("\n")
-    lines.extend(_owner_summary(v36_status, resolved, verdict, reason))
-    lines.append("\n## Evidence\n")
-    if normalized_evidence:
-        lines.extend(f"- {item}\n" for item in normalized_evidence)
-    else:
-        lines.append("- none\n")
-    lines.append("\n## Durable Deltas\n")
-    if durable:
-        lines.extend(f"- {item}\n" for item in durable)
-    else:
-        durable_reason = no_durable_reason.strip() if no_durable_reason and no_durable_reason.strip() else "none"
-        lines.extend(("- none\n", f"- Reason: {durable_reason}\n"))
-    _write_text(package / GATE_PATH, "".join(lines))
-    _set_execution_record_status(package, summary["attempt"], "frozen" if verdict in TERMINAL_VERDICTS else "active", verdict)
-    _validate_state(package, state, projections=False)
     _write_json(package / STATE_PATH, state)
-    _refresh_projections(package, state)
     if verdict in TERMINAL_VERDICTS:
         _write_attempt_archive(package, summary["attempt"], state["tickets"])
     _best_effort_result(package, summary["attempt"], {
