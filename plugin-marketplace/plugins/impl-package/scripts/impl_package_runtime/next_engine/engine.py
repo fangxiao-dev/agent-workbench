@@ -208,7 +208,7 @@ def derive_pipeline(facts_: dict, batch_rows: list[dict] | None = None,
     elif coverage_unknown_reason:
         review_stage = ("attention", f"terminal coverage 未知：{coverage_unknown_reason}，不能确认终审完成")
     elif terminal_coverage_incomplete:
-        review_stage = ("active", "terminal-final coverage 不完整，需补齐 terminal-final coverage")
+        review_stage = ("active", "terminal-final coverage 不完整：对修复 diff 做 delta review 并把 PASS 结果追加到 terminal_summary.deltaReviews，或改动大时重启终审")
     elif all_terminal and review_converged:
         review_stage = ("done", "terminal-final 收齐 PASS 且无 open findings")
     elif review_failed:
@@ -247,7 +247,7 @@ def derive_pipeline(facts_: dict, batch_rows: list[dict] | None = None,
     elif review_converged:
         verify_stage = ("active", "终审已收敛，等待最终验证事实")
     else:
-        verify_stage = ("pending", "等待 terminal-final 审阅收敛。【重要】收口顺序：终审闭合 → 冻结 HEAD → Journey 走查 → 全量门禁；终审闭合前不要跑全量门禁")
+        verify_stage = ("pending", "等待 terminal-final 审阅收敛。【重要】terminal-final 与最终 Journey 走查可并行或交替，只要求落在同一代码 HEAD；全量门禁在两者完成并冻结 HEAD 后再跑")
     if acceptance_unknown_reason:
         gate_stage = ("attention", f"验收事实未知：{acceptance_unknown_reason}，不能确认 Gate 状态")
     elif coverage_unknown_reason:

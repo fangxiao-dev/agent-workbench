@@ -74,7 +74,7 @@ class ThreeTrackContractTests(unittest.TestCase):
         terminal = f"{safety}\n{phases}"
         self.assertRegex(
             terminal,
-            r"(?s)`terminal-final`.*terminal_tracks.*Track A/C.*Track A unconditionally on the entire diff.*Tracks B, C and Safety.*earlier `HEAD`.*PASS for that track.*delta from that PASS `HEAD` to the final `HEAD`.*admission condition.*reuse that PASS and skip.*Track C's admission range.*Ticket's section-level contract references.*record which PASS `HEAD` is reused.*delta used for the admission decision.*Admission is the only skip basis.*finding closure was clean.*review group was complete",
+            r"(?s)`terminal-final`.*terminal_tracks.*Track A/C.*run the resolved applicable topology on its pinned `HEAD`.*Tracks B, C and Safety.*earlier `HEAD`.*PASS for that track.*delta from that PASS `HEAD` to this `HEAD`.*admission condition.*reuse that PASS and skip.*Track C's admission range.*Ticket's section-level contract references.*record which PASS `HEAD` is reused.*delta used for the admission decision.*deltaReviews.*contiguous PASS chain.*Restart the whole terminal-final or re-walk the Journey from step 1.*closeout principles live in dev-with-track Verify and Gate",
         )
         self.assertIn("independent of which tracks `initial`", safety)
 
@@ -162,7 +162,7 @@ class ThreeTrackContractTests(unittest.TestCase):
         self.assertRegex(phases, r"(?s)`finding-closure`.*one independent `reviewer` leaf.*named findings")
         self.assertRegex(
             phases,
-            r"(?s)`terminal-final`: pin the final implementation `HEAD`.*resolve topology from `terminal_tracks`.*Admission is the only skip basis",
+            r"(?s)`terminal-final`: resolve topology from `terminal_tracks`.*deltaReviews.*contiguous PASS chain",
         )
         self.assertIn("cannot stand in for the terminal-final review", phases)
         # Slim skill keeps the closure≠terminal judgment; host-specific worker

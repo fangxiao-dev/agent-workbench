@@ -23,6 +23,7 @@ GROUPS = {
     "recovery",
     "trail",
     "gate",
+    "retro",
 }
 
 
@@ -106,6 +107,12 @@ def _run_status(values: list[str]) -> int:
     return 0
 
 
+def _run_retro(values: list[str]) -> int:
+    cleaned = [value for value in values if value != "retro"]
+    args = _command_groups().retro_parser().parse_args(cleaned)
+    return _command_groups().run_retro(args.package.resolve(), args.json, args.archive)
+
+
 def _main(values: list[str]) -> int:
     no_situation = "--no-situation" in values
     values = [value for value in values if value != "--no-situation"]
@@ -114,6 +121,8 @@ def _main(values: list[str]) -> int:
         return 0
     if _command_token(values) == "status":
         return _run_status(values)
+    if _command_token(values) == "retro":
+        return _run_retro(values)
     package, group, remainder = _route(values)
     return _command_groups().main(package, group, remainder, no_situation=no_situation)
 

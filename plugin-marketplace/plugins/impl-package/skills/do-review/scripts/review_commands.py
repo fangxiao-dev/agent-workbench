@@ -27,6 +27,7 @@ from review_state import (
     chain_view,
     default_phase,
     default_tracks,
+    expected_round_identity,
     fresh_group,
     full_scope_phase,
     group_numbers,
@@ -39,6 +40,7 @@ from review_state import (
     group_status,
     plan_cleared,
     latest_group,
+    ledger_review_head,
     next_finding_id,
     next_seq,
     overall,
@@ -52,6 +54,13 @@ from review_state import (
     triage_done_rows,
     unhandled_fail_rounds,
 )
+
+
+OVERRIDE_HINT = '；若只是流程顺序问题，可加 --override "<理由>" 跳过'
+
+
+def override_reason(value) -> str:
+    return value.strip() if isinstance(value, str) and value.strip() else ""
 
 
 def emit(value: dict) -> int:
@@ -86,25 +95,27 @@ def require_own_group(ledger: Path, group: str, verb: str) -> None:
             raise ValueError(f"组 {group} 属于 {owner}，只能{verb}本 ledger 的组")
 
 
-def check_predecessor(ledger: Path, group: str, predecessor: str) -> None:
+def check_predecessor(ledger: Path, group: str, predecessor: str, *, override: str = "") -> None:
     if predecessor == group:
         raise ValueError("a group cannot succeed itself")
     if group_rounds(ledger, group):
         raise ValueError("--succeeds belongs on the first round of a fresh group")
     require_own_group(ledger, predecessor, "接替")
     previous = group_status(ledger, predecessor)
-    if not (previous["complete"] or previous["capReached"]):
+    if not (previous["complete"] or previous["capReached"]) and not override:
         raise ValueError(
             f"predecessor group {predecessor} is {previous['state']}; a fresh group follows a complete group or one at the code-round cap"
+            + OVERRIDE_HINT
         )
     rounds = all_rounds(ledger)
     leftovers = unhandled_fail_rounds(predecessor, rounds, [f for _, _, f in all_findings(ledger)],
                                       triage_done_rows(ledger), build_report_facts(ledger, rounds))
-    if leftovers:
+    if leftovers and not override:
         round_ = max(leftovers, key=lambda r: r.get("closeSeq", 0))
         raise ValueError(
             f"group {predecessor} still has an untriaged FAIL round ({round_['round']}); "
             "triage it with `triage add` or `triage done` before starting a fresh group"
+            + OVERRIDE_HINT
         )
 
 
@@ -149,6 +160,50 @@ def open_defaults(ledger: Path, group: str | None, phase: str | None, succeeds: 
     return group, phase, succeeds, tracks or default_tracks(phase, chain_view(ledger)[0])[0]
 
 
+SAFETY_RISK_SIGNALS = (
+    "permission-tenant-privacy",
+    "idempotency-data-integrity",
+    "concurrency-timing-retry-recovery",
+    "external-side-effect",
+    "migration-compatibility",
+)
+
+
+def _has_track(tracks: dict, label: str) -> bool:
+    return any(name == label or name.startswith(label + "=") for name in tracks)
+
+
+def terminal_final_warnings(ledger: Path, tracks: dict) -> list[str]:
+    """Remind the parent when terminal-final tracks may omit an applicable Track B or Safety leaf."""
+    package = ledger_package(ledger)
+    if package is None:
+        return []
+    runtime_scripts = Path(__file__).resolve().parents[3] / "scripts"
+    if str(runtime_scripts) not in sys.path:
+        sys.path.insert(0, str(runtime_scripts))
+    try:
+        from impl_package_runtime import package_model
+        assessment = package_model.check_spec(package).package.get("assessment") or {}
+    except Exception:
+        return []
+    warnings: list[str] = []
+    surfaces = assessment.get("surfaces") or {}
+    if isinstance(surfaces, dict) and any(isinstance(items, list) and items for items in surfaces.values()) \
+            and not _has_track(tracks, "Track B"):
+        warnings.append(
+            'package.yaml assessment.surfaces 非空，本轮 terminal-final tracks 未包含 Track B；'
+            '按 Track B admission 判断是否应加 --track "Track B"'
+        )
+    risk_signals = set(assessment.get("riskSignals") or []) if isinstance(assessment, dict) else set()
+    hits = [signal for signal in SAFETY_RISK_SIGNALS if signal in risk_signals]
+    if hits and not _has_track(tracks, "Safety"):
+        warnings.append(
+            f"package.yaml assessment.riskSignals 命中 {', '.join(hits)}，本轮 terminal-final tracks 未包含 Safety；"
+            '按 Safety admission 判断是否应加 --track "Safety"'
+        )
+    return warnings
+
+
 def open_round(args) -> int:
     ledger = validate_ledger_path(args.ledger, args.package)
     path = state_path(ledger)
@@ -156,6 +211,7 @@ def open_round(args) -> int:
     if state["rounds"] and not state["rounds"][-1]["closed"]:
         raise ValueError(f"round {state['rounds'][-1]['round']} is still open; record every track first")
     group, phase, succeeds, labels = open_defaults(ledger, args.group, args.phase, args.succeeds, args.track)
+    override = override_reason(getattr(args, "override", None))
     ledger_phase = full_scope_phase(ledger)
     if phase == "topic" and ledger_phase != "topic":
         raise ValueError("topic phase requires a topic ledger")
@@ -172,6 +228,8 @@ def open_round(args) -> int:
     is_plan = phase == "plan"
     used = rounds_used(ledger, group, is_plan)
     warnings: list[str] = []
+    if phase == "terminal-final":
+        warnings.extend(terminal_final_warnings(ledger, tracks))
     if is_plan:
         streak = plan_streak(ledger, group)
         if streak + 1 >= PLAN_WARN_ROUND:
@@ -179,19 +237,25 @@ def open_round(args) -> int:
                 f"plan round {streak + 1} of group {group} since its last passed plan round: check whether the review is stuck in local detail and whether the requirement can be narrowed at its root"
             )
     else:
-        if used >= CODE_ROUND_CAP:
-            raise ValueError(f"group {group} has used {used} code rounds (cap {CODE_ROUND_CAP}); open the next round with a fresh group id (--succeeds)")
+        if used >= CODE_ROUND_CAP and not override:
+            raise ValueError(
+                f"group {group} has used {used} code rounds (cap {CODE_ROUND_CAP}); open the next round with a fresh group id (--succeeds)"
+                + OVERRIDE_HINT
+            )
         existing = group_rounds(ledger, group)
         gaps = [f["id"] for _, _, f in group_findings(ledger, group) if f["source"] == "plan-gap" and blocking(f)]
         if gaps:
             raise ValueError(f"plan gaps are still open ({', '.join(gaps)}); revise the plan and verify it in a plan round first")
         if any(r["phase"] == "plan" for r in existing) and not plan_cleared(
             existing, [f for _, _, f in group_findings(ledger, group)]
-        ):
-            raise ValueError(f"group {group} has no plan round closed with PASS; the plan must pass before code is reviewed")
+        ) and not override:
+            raise ValueError(
+                f"group {group} has no plan round closed with PASS; the plan must pass before code is reviewed"
+                + OVERRIDE_HINT
+            )
     taken: list[str] = []
     if succeeds:
-        check_predecessor(ledger, group, succeeds)
+        check_predecessor(ledger, group, succeeds, override=override)
         depth = chain_depth(ledger, succeeds) + 1
         if depth >= GROUP_CHAIN_WARN:
             warnings.append(
@@ -207,7 +271,11 @@ def open_round(args) -> int:
         "tracks": tracks,
         "closed": False,
         "openSeq": next_seq(ledger),
+        "reviewRun": ledger.stem,
     }
+    comparison_head = ledger_review_head(ledger)
+    if comparison_head:
+        round_["comparisonHead"] = comparison_head
     if succeeds:
         round_["succeeds"] = succeeds
     state["rounds"].append(round_)
@@ -238,6 +306,19 @@ def record(args) -> int:
     else:
         header = read_report_header(report)
     report_track = header["review-track"]
+    override = override_reason(getattr(args, "override", None))
+    expected_run, expected_head = expected_round_identity(ledger, round_)
+    if header["review-run"] != expected_run and not override:
+        raise ValueError(
+            f"report review-run {header['review-run']!r} does not match this ledger's expected ReviewRun ID {expected_run!r}"
+            + OVERRIDE_HINT
+        )
+    if (round_["phase"] != "plan" and expected_head and header["reviewed-head"] != expected_head
+            and not override):
+        raise ValueError(
+            f"report reviewed-head {header['reviewed-head']!r} does not match this round's expected comparison head {expected_head!r}"
+            + OVERRIDE_HINT
+        )
 
     def short(label: str) -> str:
         return label[len("Track "):] if label.startswith("Track ") else label

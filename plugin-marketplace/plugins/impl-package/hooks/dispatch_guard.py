@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import sys
 import uuid
 from pathlib import Path
@@ -30,7 +31,7 @@ PREFIX = "impl-dispatch:"
 DECLARATION_HELP = (
     "Agent prompt must start with one line: "
     "`impl-dispatch: candidate=<id> subject=<ticket:<id>|finding:<id>|attempt> "
-    "mode=<investigate|implement|fix|verify> [resources=<key,key>]`"
+    "mode=<investigate|implement|fix|verify> [resources=<key,key>] [override=\"<理由>\"]`"
 )
 DECLARATION_FIELDS = ("candidate", "subject", "mode")
 
@@ -41,14 +42,18 @@ def parse_declaration(prompt: str) -> dict[str, str]:
     if not first.startswith(PREFIX):
         raise StateError(DECLARATION_HELP)
     fields: dict[str, str] = {}
-    for token in first[len(PREFIX):].split():
+    try:
+        tokens = shlex.split(first[len(PREFIX):], posix=True)
+    except ValueError as exc:
+        raise StateError(f"invalid dispatch declaration quoting: {exc}; {DECLARATION_HELP}") from exc
+    for token in tokens:
         key, separator, value = token.partition("=")
         if not separator or not key or not value:
             raise StateError(f"invalid dispatch declaration token {token!r}; {DECLARATION_HELP}")
         if key in fields:
             raise StateError(f"duplicate dispatch declaration field: {key}")
         fields[key] = value
-    unknown = sorted(set(fields) - set(DECLARATION_FIELDS) - {"resources"})
+    unknown = sorted(set(fields) - set(DECLARATION_FIELDS) - {"resources", "override"})
     if unknown:
         raise StateError(f"unknown dispatch declaration fields {unknown}; {DECLARATION_HELP}")
     missing = [field for field in DECLARATION_FIELDS if field not in fields]
@@ -73,7 +78,7 @@ def build_intent(fields: dict[str, str], worker: str) -> dict[str, Any]:
     }
 
 
-def _preflight(package: Path, intent: dict[str, Any]) -> str:
+def _preflight(package: Path, intent: dict[str, Any], override: str | None = None) -> str:
     _validate_trail_event(dict(intent), dispatch_preflight=True)
     state = _load_json(package / STATE_PATH)
     summary = _validate_state(package, state, projections=False)
@@ -83,7 +88,7 @@ def _preflight(package: Path, intent: dict[str, Any]) -> str:
     if any(row.get("dispatch_id") == intent["dispatch_id"] for row in rows):
         raise StateError(f"dispatch_id already exists: {intent['dispatch_id']}")
     _validate_dispatch_lease(package, attempt, intent)
-    _validate_actual_dispatch(package, intent, rows, summary)
+    _validate_actual_dispatch(package, intent, rows, summary, override=override)
     return attempt
 
 
@@ -99,18 +104,19 @@ def admit(pending_path: Path, package: Path, tool_input: dict[str, Any]) -> dict
     worker = tool_input.get("subagent_type")
     if not isinstance(worker, str) or not worker.strip():
         worker = "claude-agent"
-    intent = build_intent(parse_declaration(prompt), worker.strip())
-    attempt = _preflight(package, intent)
+    fields = parse_declaration(prompt)
+    override = fields.pop("override", None)
+    intent = build_intent(fields, worker.strip())
     owner_token: str | None = None
     if intent["resource_keys"]:
         lease = command_lease_acquire(package, intent["resource_keys"], intent["worker"])
         intent["lease_id"] = lease["lease_id"]
         owner_token = lease["owner_token"]
-        try:
-            _validate_dispatch_lease(package, attempt, intent)
-        except Exception:
-            _release(package, intent, owner_token)
-            raise
+    try:
+        attempt = _preflight(package, intent, override)
+    except Exception:
+        _release(package, intent, owner_token)
+        raise
     try:
         _write_json(pending_path, {
             "package": str(package),

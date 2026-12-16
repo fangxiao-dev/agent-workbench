@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 from . import package_model
+from . import override as override_util
+from . import retro as retro_util
 from .acceptance import _acceptance_status, _render_progress
 from .attempt_store import (
     _approve_ticket,
@@ -21,6 +23,7 @@ from .attempt_store import (
 )
 from .cmd_evidence import _assert_mutable
 from .cmd_gate import _owner_summary
+from .gate_facts import terminal_delta_reviews
 from .journey_evidence import _package_relative_artifact
 from .plan_tickets import (
     _contract_baseline,
@@ -344,7 +347,15 @@ def command_render(package: Path, view: str, attempt: str | None = None) -> str:
             f"- Reason: {gate['reason']}\n",
             "\n",
         ]
-        lines.extend(_owner_summary(status, comparison_commit, gate["verdict"], gate["reason"]))
+        try:
+            retro_data = retro_util.collect(package, target)
+        except Exception:
+            retro_data = None
+        lines.extend(_owner_summary(
+            status, comparison_commit, gate["verdict"], gate["reason"],
+            override_util.trail_escapes(package, target), terminal_delta_reviews(package, target),
+            retro_data,
+        ))
         lines.append("\n## Evidence\n")
         if gate.get("evidence"):
             lines.extend(f"- {item}\n" for item in gate["evidence"])

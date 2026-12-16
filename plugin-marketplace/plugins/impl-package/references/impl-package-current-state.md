@@ -117,7 +117,7 @@ Ticket 状态为 `PENDING | BLOCKED | NEEDS-REVALIDATION | SATISFIED | RETIRED`�
 
 ## 命令
 
-根 router 的语义组为 `package`、`ticket`、`evidence`、`recovery`、`gate`，另有低层 `trail` 组（dispatch/return 记账，见下文 Trail 合同）。长参数表以 `--help` 为准。
+根 router 的语义组为 `package`、`ticket`、`evidence`、`recovery`、`gate`，另有低层 `trail` 组（dispatch/return 记账，见下文 Trail 合同）。长参数表以 `--help` 为准。`gate pass`、`ticket satisfy`、`evidence add`、`trail append` 接 `--override "<理由>"`：只放行流程顺序类缺口，并把 `kind=escape`（deviation=命令名+缺口摘要，reason=理由）追加到当前 Attempt trail；trail 损坏或冻结、Attempt 已冻结、artifact/sha256/trace/revision 祖先、`--expect` CAS 与在途/lease 等硬检查不受影响。Owner Summary（`package render --view gate`）列出当前 Attempt 的 escape 记录。
 
 ```text
 python <plugin>/scripts/impl_package_state.py status --package <package> [--json]   # 只读下一步引擎：blocking / stages / next / alternatives / reminders
@@ -130,12 +130,12 @@ python <plugin>/scripts/impl_package_state.py --package <package> package amendm
 python <plugin>/scripts/impl_package_state.py --package <package> package amendment supersede --id <旧 id> --by <新 id>
 python <plugin>/scripts/impl_package_state.py --package <package> package amendment withdraw --id <id> --reason <原因>
 python <plugin>/scripts/impl_package_state.py --package <package> package amendment confirm --id <id> [--id <id> ...] --confirmed-by <owner> [--confirmed-revision <commit，默认 HEAD>]
-printf '<json>' | python <plugin>/scripts/impl_package_state.py --package <package> evidence add      # 单个对象、JSON 数组或 JSON Lines（每行一条）；整批合法才写入，报错带行号
+printf '<json>' | python <plugin>/scripts/impl_package_state.py --package <package> evidence add [--override "<理由>"]   # 单个对象、JSON 数组或 JSON Lines（每行一条）；整批合法才写入，报错带行号
 python <plugin>/scripts/impl_package_state.py --package <package> evidence invalidate --key <evidenceKey> --invalidated-by <reason>
 python <plugin>/scripts/impl_package_state.py --package <package> evidence carry-forward --key <evidenceKey> --to <commit> --reason <text> --judged-by <who>
 python <plugin>/scripts/impl_package_state.py --package <package> evidence carry-forward --to <commit> --judged-by <who> --select run:<runId> --reason <text> --select kind:suite --reason <text> [--dry-run]
 python <plugin>/scripts/impl_package_state.py --package <package> evidence impact --to <commit> [--judged-by <who>] [--json]
-python <plugin>/scripts/impl_package_state.py --package <package> ticket satisfy <id> [--expect <state>] [--revision <commit，默认 HEAD>] [--environment <id>]
+python <plugin>/scripts/impl_package_state.py --package <package> ticket satisfy <id> [--expect <state>] [--revision <commit，默认 HEAD>] [--environment <id>] [--override "<理由>"]
 python <plugin>/scripts/impl_package_state.py --package <package> ticket block <id> [--expect <state>] --evidence <path>
 python <plugin>/scripts/impl_package_state.py --package <package> ticket needs-revalidation <id> [--expect <state>] --invalidated-by <reason> [--evidence <path>]
 python <plugin>/scripts/impl_package_state.py --package <package> ticket pending <id> [--expect <state>] [--revalidation-plan <path>]
@@ -145,7 +145,7 @@ python <plugin>/scripts/impl_package_state.py --package <package> recovery lease
 python <plugin>/scripts/impl_package_state.py --package <package> recovery lease release --lease-id <id> --owner-token <token>
 printf '<json>' | python <plugin>/scripts/impl_package_state.py --package <package> recovery judgment
 python <plugin>/scripts/impl_package_state.py --package <package> gate preflight [--comparison-commit <commit，默认 HEAD>] [--durable-delta "<delta-id>: <事实增量及 truth pointer>" | --no-durable-delta-reason <text>] [--json] [--quiet --summary]
-python <plugin>/scripts/impl_package_state.py --package <package> gate pass --comparison-commit <commit> --reason <text> (--durable-delta "<delta-id>: <事实增量及 truth pointer>" ... | --no-durable-delta-reason <text>)
+python <plugin>/scripts/impl_package_state.py --package <package> gate pass --comparison-commit <commit> --reason <text> [--override "<理由>"] (--durable-delta "<delta-id>: <事实增量及 truth pointer>" ... | --no-durable-delta-reason <text>)
 python <plugin>/scripts/impl_package_state.py --package <package> gate blocked --comparison-commit <commit> --reason <gap and next action>
 ```
 

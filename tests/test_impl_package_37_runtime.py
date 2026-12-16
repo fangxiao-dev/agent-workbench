@@ -748,6 +748,141 @@ class Runtime37Tests(unittest.TestCase):
         self.assertIn("aci-01", reason)
         trail = pkg / "execution/initial/trail.jsonl"
         self.assertTrue(not trail.exists() or trail.read_text(encoding="utf-8") == "")
+    # -- reasoned override (class B ordering gaps) ------------------------
+
+    def test_gate_pass_override_records_escape_and_owner_summary(self) -> None:
+        repo, pkg, revision = self._build_repo()
+        with self.assertRaises(StateError) as ctx:
+            engine.command_gate(pkg, "pass", revision, "green", [], ["DD-1: fact"], None, None)
+        self.assertIn("--override", str(ctx.exception))
+        result = engine.command_gate(
+            pkg, "pass", revision, "green", [], ["DD-1: fact"], None, None, override="收口顺序例外",
+        )
+        self.assertEqual(result["verdict"], "pass")
+        self.assertIn("收口顺序例外", result["ownerSummary"])
+        trail = [
+            json.loads(line)
+            for line in (pkg / "execution/initial/trail.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        escape = next(row for row in trail if row.get("kind") == "escape")
+        self.assertTrue(escape["deviation"].startswith("gate pass:"))
+        self.assertEqual(escape["reason"], "收口顺序例外")
+        rendered = self._cli(repo, pkg, "package", "render", "--view", "gate", "--no-situation")
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        self.assertIn("收口顺序例外", rendered.stdout)
+        self.assertIn("跳过检查", rendered.stdout)
+
+    def test_gate_override_keeps_comparison_head_hard_check(self) -> None:
+        repo, pkg, revision = self._build_repo()
+        (pkg / "artifacts/setup.txt").write_text("changed\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "head moves")
+        with self.assertRaises(StateError) as ctx:
+            engine.command_gate(
+                pkg, "pass", revision, "green", [], ["DD-1: fact"], None, None, override="想跳过",
+            )
+        self.assertIn("must equal current HEAD", str(ctx.exception))
+
+    def test_gate_override_waives_unregistered_amendment_gap(self) -> None:
+        repo, pkg, revision = self._build_repo()
+        spec = pkg / "spec.md"
+        spec.write_text(spec.read_text(encoding="utf-8") + "\nOwner note.\n", encoding="utf-8")
+        _git(repo, "add", str(spec.relative_to(repo)))
+        _git(repo, "commit", "-m", "spec change without amendment")
+        head = _git(repo, "rev-parse", "HEAD")
+        with self.assertRaises(StateError) as ctx:
+            engine.command_gate(pkg, "pass", head, "green", [], ["DD-1: fact"], None, None)
+        self.assertIn("spec.md", str(ctx.exception))
+        result = engine.command_gate(
+            pkg, "pass", head, "green", [], ["DD-1: fact"], None, None, override="合同修订后补登记",
+        )
+        self.assertEqual(result["verdict"], "pass")
+        package_model.load(pkg)
+
+    def test_ticket_satisfy_override_and_hard_checks(self) -> None:
+        repo, pkg, revision = self._build_repo()
+        with self.assertRaises(StateError) as ctx:
+            engine.command_set_state(pkg, "aci-01", "SATISFIED", "PENDING", revision, "local", None, None, None, None)
+        self.assertIn("--override", str(ctx.exception))
+        with self.assertRaises(StateError) as ctx:
+            engine.command_set_state(
+                pkg, "aci-01", "SATISFIED", "BLOCKED", revision, "local", None, None, None, None,
+                override="想跳过",
+            )
+        self.assertIn("stale ticket transition", str(ctx.exception))
+        satisfied = engine.command_set_state(
+            pkg, "aci-01", "SATISFIED", "PENDING", revision, "local", None, None, None, None,
+            override="验收证据后补",
+        )
+        self.assertEqual(satisfied["state"], "SATISFIED")
+        trail = [
+            json.loads(line)
+            for line in (pkg / "execution/initial/trail.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        escape = next(row for row in trail if row.get("kind") == "escape")
+        self.assertTrue(escape["deviation"].startswith("ticket satisfy:"))
+        self.assertEqual(escape["reason"], "验收证据后补")
+
+    def test_evidence_add_override_records_escape_and_keeps_revision_hard(self) -> None:
+        repo, pkg, revision = self._build_repo()
+        record = self._page_record(revision, run_id="r-missing")
+        with self.assertRaises(StateError) as ctx:
+            self._add(pkg, record)
+        self.assertIn("--override", str(ctx.exception))
+        added = engine.command_evidence_add(
+            pkg, json.dumps(record, ensure_ascii=False), override="先登记步骤，run-setup 后补",
+        )
+        self.assertEqual(added["evidenceKey"], "journey:r-missing:J1-S1")
+        self.assertIn("journey:r-missing:J1-S1", self._state(pkg)["evidenceIndex"])
+        trail = [
+            json.loads(line)
+            for line in (pkg / "execution/initial/trail.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        escape = next(row for row in trail if row.get("kind") == "escape")
+        self.assertTrue(escape["deviation"].startswith("evidence add:"))
+        self.assertEqual(escape["reason"], "先登记步骤，run-setup 后补")
+        package_model.load(pkg)
+        tree = _git(repo, "rev-parse", "HEAD^{tree}")
+        orphan = _git(repo, "commit-tree", tree, "-m", "orphan")
+        with self.assertRaises(StateError) as ctx:
+            engine.command_evidence_add(
+                pkg, json.dumps(self._page_record(orphan, run_id="r2"), ensure_ascii=False), override="想跳过",
+            )
+        self.assertIn("is not an ancestor", str(ctx.exception))
+
+    def test_dispatch_override_via_cli_records_escape_and_keeps_trail_corrupt_hard(self) -> None:
+        repo, pkg, revision = self._build_repo()
+        self._draft_ticket(pkg)
+        event = {
+            "kind": "dispatch", "subject": "ticket:aci-01", "worker": "researcher",
+            "dispatch_id": "d-cli-override", "candidate_id": "c-cli-override", "mode": "verify",
+            "chosen": "verify", "resource_keys": [],
+            "receipt": "worker-1", "outcome": "RUNNING", "returned": False,
+        }
+        with self.assertRaises(StateError) as ctx:
+            engine.command_trail_append(pkg, json.dumps(event, ensure_ascii=False))
+        self.assertIn("--override", str(ctx.exception))
+        appended = engine.command_trail_append(
+            pkg, json.dumps(event, ensure_ascii=False), override="draft 票先派",
+        )
+        self.assertTrue(appended["appended"])
+        trail = [
+            json.loads(line)
+            for line in (pkg / "execution/initial/trail.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        escape = next(row for row in trail if row.get("kind") == "escape")
+        self.assertTrue(escape["deviation"].startswith("dispatch:"))
+        self.assertIn("draft", escape["deviation"])
+        self.assertEqual(escape["reason"], "draft 票先派")
+        (pkg / "execution/initial/trail.jsonl").write_text('{"kind":"dispatch"\n', encoding="utf-8")
+        second = {**event, "dispatch_id": "d-cli-override-2", "candidate_id": "c-cli-override-2", "receipt": "worker-2"}
+        with self.assertRaises(StateError):
+            engine.command_trail_append(pkg, json.dumps(second, ensure_ascii=False), override="跳过")
+
 
 if __name__ == "__main__":
     unittest.main()

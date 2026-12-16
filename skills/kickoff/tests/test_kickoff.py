@@ -140,6 +140,22 @@ class KickoffTest(unittest.TestCase):
         out = self.run_fail("advance", "discover", "--pkg", pkg)
         self.assertIn("Owner 确认", out)
         self.assertIn("confirm", out)
+    def test_advance_override_skips_order_gates_but_not_owner_confirm(self):
+        pkg = self.path("pkg")
+        self.init_pkg(pkg)
+        out = self.run_fail("advance", "discover", "--pkg", pkg, "--override", "想跳过 owner")
+        self.assertIn("Owner 确认", out)
+        self.run_cli("confirm", "--pkg", pkg)
+        self.run_cli("advance", "discover", "--pkg", pkg)
+        self.run_cli("advance", "align", "--pkg", pkg)
+        out = self.run_fail("advance", "plan", "--pkg", pkg)
+        self.assertIn("--override", out)
+        self.run_cli("advance", "plan", "--pkg", pkg, "--override", "review 稍后补")
+        state = self.read_state(self.path("pkg", "kickoff-state.json"))
+        self.assertEqual(state["stage"], "plan")
+        self.assertEqual(state["overrides"][-1]["reason"], "review 稍后补")
+        self.assertTrue(any("reviewer" in msg or "分诊" in msg for msg in state["overrides"][-1]["skipped"]))
+
 
     def test_gate_requires_pkg_bind(self):
         staging = self.path("staging")

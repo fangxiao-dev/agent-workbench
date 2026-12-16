@@ -38,10 +38,15 @@ def test_sdd_method_material_moved_to_dispatcher() -> None:
 
 def test_material_review_requirement_moved_to_business_owner() -> None:
     dev = (PLUGIN / "skills" / "dev-with-track" / "SKILL.md").read_text(encoding="utf-8")
+    contract = (PLUGIN / "references" / "impl-package-composition-contract.md").read_text(encoding="utf-8")
+    formal = contract.split("## 8. Formal review requirement", 1)[1]
     for marker in ("shared seam", "安全", "数据完整性", "并发", "migration", "权限", "不可逆外部副作用"):
-        assert marker in dev
+        assert marker in formal
+    assert "formal review requirement" in formal
+    assert "do-review" in formal
     assert "formal review requirement" in dev
     assert "do-review" in dev
+    assert "impl-package-composition-contract.md#8-formal-review-requirement" in dev
 
 
 def test_dev_uses_business_focus_and_candidate_scope() -> None:

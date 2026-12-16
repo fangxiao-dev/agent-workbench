@@ -23,9 +23,10 @@ Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘
 已绑定实施包的 Claude Code 会话，`Agent`/`Task` 由插件的 PreToolUse / PostToolUse hook 自动审批与记账。先读 `dev-loop status` 选候选；每次派发的 prompt 第一行写一行声明：
 
 ```text
-impl-dispatch: candidate=<candidate_id> subject=<ticket:<id>|finding:<id>|attempt> mode=<investigate|implement|fix|verify> [resources=<key,key>]
+impl-dispatch: candidate=<candidate_id> subject=<ticket:<id>|finding:<id>|attempt> mode=<investigate|implement|fix|verify> [resources=<key,key>] [override="<理由>"]
 ```
 
+- 可选的 `override="<理由>"`（引号内可含空格）用于放行流程顺序类拒绝（Ticket 非 PENDING、implementation 依赖未释放、候选已 DONE、draft Ticket、root-cut 未过 plan 轮）：hook 会在 trail 追加 `kind=escape` 记录后放行；在途重复派发、trail 损坏、state 无效、Attempt 冻结、lease 冲突仍硬拦。
 - `mode` 与 subject 遵循 Trail 合同：`implement`/`fix` 只能用于 `ticket:<id>`，`attempt` 与 `finding:<id>` 只用于 `investigate`/`verify`。方案复审用 `mode=verify`；`plan` 阶段记录在 do-review ledger，不能写成执行 trail 的 `review_phase`。
 - PreToolUse 从声明构造 dispatch intent（`dispatch_id` 由 hook 生成，`worker` 取 `subagent_type`，`chosen` 取 `mode`，`resource_keys` 取声明的 `resources`；带 `resources` 时当场 acquire lease），并当场执行现有准入检查（draft Ticket、全局阻断、trail 坏行、subject/mode、依赖与在途工作、方案门禁）。不通过即 deny 并给出原因；没有声明行也 deny 并提示格式。未绑定包的会话照旧放行。
 - PostToolUse 用宿主返回的 agent id 作为 `receipt`，把 `outcome=RUNNING`、`returned=false` 的 dispatch 自动追加到 canonical trail；宿主未返回 agent id 或记账失败时，自动释放本次预取的 lease。

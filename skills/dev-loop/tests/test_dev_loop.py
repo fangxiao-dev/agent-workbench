@@ -302,7 +302,7 @@ class TerminalReviewPriorityTest(unittest.TestCase):
             terminal_coverage=False, rounds=[summary]))}, "final-review")
 
         self.assertEqual(stage["status"], "active")
-        self.assertIn("补齐 terminal-final coverage", stage["reason"])
+        self.assertIn("deltaReviews", stage["reason"])
 
     def test_multiple_terminal_final_files_require_unique_batch_source(self) -> None:
         rounds = [_terminal_summary("reviews/one.rounds.json", open_seq=2),
@@ -388,6 +388,17 @@ class TerminalReviewPriorityTest(unittest.TestCase):
                 self.assertEqual(stages["gate"]["status"], "attention")
                 self.assertIn(reason_hint, stages["gate"]["reason"])
                 self.assertNotEqual(stages["final-verify"]["status"], "done")
+
+    def test_walkthrough_and_terminal_final_can_run_in_parallel_on_the_same_head(self) -> None:
+        verify = _stage({"stages": ne_engine.derive_pipeline(_pipeline_facts())}, "final-verify")
+        self.assertIn("可并行或交替", verify["reason"])
+        self.assertIn("同一代码 HEAD", verify["reason"])
+        self.assertNotIn("Journey 走查 →", verify["reason"])
+        row = _terminal_summary("reviews/final.rounds.json")
+        row["final_track_verdicts"] = {"Track A": "PASS", "Track C": "FAIL"}
+        actions = ne_closeout.final_pass_actions([row])
+        self.assertIn("可并行或交替", actions[0]["reason"])
+        self.assertIn("同一代码 HEAD", actions[0]["reason"])
 
     def test_terminal_review_plus_gate_decision_marks_final_verify_done(self) -> None:
         facts_ = _pipeline_facts(verdict="undecided",

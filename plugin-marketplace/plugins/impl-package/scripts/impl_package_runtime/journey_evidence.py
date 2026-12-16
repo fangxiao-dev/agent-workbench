@@ -9,6 +9,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from . import override as override_util
 from .evidence_facts import (
     carried_forward_error,
     evidence_artifact_base,
@@ -404,6 +405,9 @@ def validate_evidence_index_hard(model: Any) -> list[str]:
             issues.append(f"run-setup {run_id} must use one environment")
 
     comparison = _comparison_commit(model)
+    attempt_row = state.get("attempt") if isinstance(state, dict) else None
+    attempt_id = attempt_row.get("id") if isinstance(attempt_row, dict) else None
+    waived = override_util.ordering_waived(package, attempt_id, "evidence add")
 
     def setup_is_usable(setup: dict[str, Any], environment: str) -> bool:
         if setup.get("kind") != "run-setup" or setup.get("environment") != environment:
@@ -426,12 +430,13 @@ def validate_evidence_index_hard(model: Any) -> list[str]:
             issues.append(f"Journey run {run_id} must use one Journey and environment")
         environments = {record.get("environment") for record in records if isinstance(record.get("environment"), str)}
         setups = setups_by_run.get(run_id, [])
-        if not setups:
-            issues.append(f"Journey runs missing run-setup: {run_id}")
-        elif not any(setup.get("environment") in environments for setup in setups):
-            issues.append(f"Journey run-setup environment must match its Journey run: {run_id}")
-        elif not any(setup_is_usable(setup, setup.get("environment")) for setup in setups if setup.get("environment") in environments):
-            issues.append(f"Journey run {run_id} 缺少有效 run-setup（revision 不是 comparison commit 的 ancestor）")
+        if not waived:
+            if not setups:
+                issues.append(f"Journey runs missing run-setup: {run_id}")
+            elif not any(setup.get("environment") in environments for setup in setups):
+                issues.append(f"Journey run-setup environment must match its Journey run: {run_id}")
+            elif not any(setup_is_usable(setup, setup.get("environment")) for setup in setups if setup.get("environment") in environments):
+                issues.append(f"Journey run {run_id} 缺少有效 run-setup（revision 不是 comparison commit 的 ancestor）")
 
     # Handoff chain and ordering within each (runId, journeyId).
     records_by_run_journey: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -439,6 +444,8 @@ def validate_evidence_index_hard(model: Any) -> list[str]:
         records_by_run_journey.setdefault((str(record.get("runId")), str(record.get("journeyId"))), []).append(record)
 
     for (run_id, journey_id), records in sorted(records_by_run_journey.items()):
+        if waived:
+            continue
         journey = journeys.get(journey_id)
         if journey is None:
             continue
@@ -529,7 +536,7 @@ def validate_evidence_index_hard(model: Any) -> list[str]:
     missing_setups = sorted(
         set(steps_by_run) - set(setups_by_run)
     )
-    if missing_setups and not any("Journey runs missing run-setup" in issue for issue in issues):
+    if missing_setups and not waived and not any("Journey runs missing run-setup" in issue for issue in issues):
         issues.append("Journey runs missing run-setup: " + ", ".join(missing_setups))
     return issues
 
@@ -701,6 +708,9 @@ def _normalize_journey_evidence(
     state: dict[str, Any],
     comparison_commit: str,
     payload: Any,
+    *,
+    allow_ordering: bool = False,
+    skipped: list[str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     if not isinstance(payload, dict):
         raise StateError("evidence record must be an object")
@@ -786,9 +796,14 @@ def _normalize_journey_evidence(
             )
             for setup in run_setup
         ):
-            raise StateError(
+            message = (
                 f"Journey run {run_id} 缺少有效 run-setup；请先运行 Plan 中的 Harness setup 与 Harness precheck 并登记 run-setup"
             )
+            if allow_ordering:
+                if skipped is not None:
+                    skipped.append(message)
+            else:
+                raise StateError(message + override_util.hint())
         digest = _validate_journey_surface_evidence(package, step, record)
         if record["surface"] == "file":
             record["artifactSha256"] = digest

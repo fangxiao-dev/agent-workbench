@@ -16,7 +16,7 @@ report: <review report artifact path>
 
 Use `findings: none` when no candidate exists. Each finding line must contain the slug, file and line, severity, and one sentence; leaf output is candidate evidence, not a ledger decision. Track C adds a `rule-coverage:` line after `coverage:` (3.7 packages report traced rules from `acceptance.yaml` and gaps, other targets `n/a`); a missing line from a 3.7 package Track C leaf makes that track incomplete.
 
-Impl-Package 的 leaf report 存在 parent 指定的包外审阅目录（ledger 同目录）独占路径，完整正文前写明以下四行；`record --report` 在这里当场读取并校验 verdict/track/head，Gate 对 `review-home:` 只做语法校验：
+Impl-Package 的 leaf report 存在 parent 指定的包外审阅目录（ledger 同目录）独占路径，完整正文前写明以下四行；`record --report` 在这里当场读取并校验 verdict、review-run、reviewed-head、review-track，Gate 对 `review-home:` 只做语法校验：
 
 ```text
 verdict: PASS | FAIL | UNCERTAIN
@@ -43,7 +43,7 @@ Use `## Findings` with `findings: none` when no candidate exists. A `finding-clo
 
 ## Terminal coverage record
 
-terminal-final 的 canonical ledger 更新且所需结果已返回后，parent 用 `trail append` 落盘下列 `review.terminal_summary` fact。它复用已有 trail，不创建第二份 ledger。新审阅的 artifact 和 reuseEvidence 写成 `review-home:<相对审阅根的路径>`（旧包内相对路径继续有效）；Gate 对 `review-home:` 只做语法校验（相对、无 `..`），不要求文件存在。report 前四行必须含上面的真实 verdict/head/run/track，各 track 使用独占 artifact。A/C required；Safety 适用时追加 Track D；Track B 按 Track B admission 适用时追加；ledger 与 `terminal_summary` 都要记录 Safety 和 Track B 是否适用及依据，适用的 Track B 未列入时 coverage 为 `INCOMPLETE`；旧 trail 的 Track B 结果仍可读。A 在最终 HEAD 重审，B/C/Safety 可在同一 ReviewRun 内复用旧 PASS，parent 在 reuseEvidence 中记录旧/新 SHA、该轨输入的 delta 与不受影响的依据。所有 results（含复用）报告前四行的 `review-run` 都必须等于 summary 的 `reviewRunId`，所以复用的 B/C/Safety PASS 必须来自同一个 ReviewRun：修复后不要为最终 HEAD 新建 ledger/ReviewRun，把最终轮作为原 ReviewRun 的下一轮记录。`trail append` 被拒时按报错信息处理。
+terminal-final 的 canonical ledger 更新且所需结果已返回后，parent 用 `trail append` 落盘下列 `review.terminal_summary` fact。它复用已有 trail，不创建第二份 ledger。新审阅的 artifact、reuseEvidence 与 delta review artifact 写成 `review-home:<相对审阅根的路径>`（旧包内相对路径继续有效）；Gate 对 `review-home:` 只做语法校验（相对、无 `..`），不要求文件存在。report 前四行必须含上面的真实 verdict、review-run、reviewed-head、review-track，各 track 使用独占 artifact。A/C required；Safety 适用时追加 Track D；Track B 按 Track B admission 适用时追加；ledger 与 `terminal_summary` 都要记录 Safety 和 Track B 是否适用及依据，适用的 Track B 未列入时 coverage 为 `INCOMPLETE`；旧 trail 的 Track B 结果仍可读。B/C/Safety 可在同一 ReviewRun 内按 admission 复用旧 PASS，parent 在 reuseEvidence 中记录旧/新 SHA、该轨输入的 delta 与不受影响的依据。所有 results（含复用）报告前四行的 `review-run` 都必须等于 summary 的 `reviewRunId`：修复后不要为最终 HEAD 新建 ledger/ReviewRun，把最终轮作为原 ReviewRun 的下一轮记录。修复后的补验以 delta review 链为准：每次修复的 delta review（`finding-closure` 或独立 reviewer）追加到 summary 的 `deltaReviews`，字段为 `from`、`to`、`artifact`、`verdict`、`reason`、`judgedBy`；只要有一条从上次终审 HEAD 连到当前 HEAD 且都 PASS 的 `deltaReviews` 链，Gate 即认为终审已覆盖当前 HEAD。只有修复改动边界、合同、数据模型或涉及面很广时，才由主控判断重启整包终审或从第 1 步重走 Journey（原则见 dev-with-track Verify and Gate）。`trail append` 被拒时按报错信息处理。
 
 ```json
 {
@@ -56,8 +56,11 @@ terminal-final 的 canonical ledger 更新且所需结果已返回后，parent �
     "safetyApplicable": false,
     "architectureApplicable": false,
     "results": [
-      {"track": "Track A", "verdict": "PASS", "reviewedHead": "<最终 HEAD>", "artifact": "execution/initial/review-a.md"},
+      {"track": "Track A", "verdict": "PASS", "reviewedHead": "<终审 HEAD>", "artifact": "execution/initial/review-a.md"},
       {"track": "Track C", "verdict": "PASS", "reviewedHead": "<旧 PASS HEAD>", "artifact": "execution/initial/review-c.md", "reused": true, "reuseEvidence": "execution/initial/review-reuse.md"}
+    ],
+    "deltaReviews": [
+      {"from": "<上次终审 HEAD>", "to": "<修复后 HEAD>", "artifact": "review-home:<相对路径>", "verdict": "PASS", "reason": "<本次修复范围>", "judgedBy": "<finding-closure 或独立 reviewer>"}
     ]
   }
 }

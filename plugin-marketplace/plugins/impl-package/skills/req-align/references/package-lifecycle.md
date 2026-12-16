@@ -11,7 +11,7 @@
 
 D/S/P 只是可选的可读别名；initial Decision/Spec/Plan bundle 只保留一次最终 owner approval，普通编辑和后续 package 更新均直接沿用该 approval。Git commit 是跨 session 比较和历史审计的唯一版本锚点。
 
-`package.yaml`、`acceptance.yaml` 与（`disposition = detailed` 时的）`contract-design.yaml` 是当前 `spec.md` 的从属合同文件：共用审批与 Spec Gate，没有独立 alias、revision、状态或生命周期。disposition 与理由写在 `package.yaml` 的 `assessment.contractDesign`；`not-required` 时不得存在 `contract-design.yaml`，并须写非空 `reason` 与可解析到 `spec.md` 标题的 `specSections[]`。旧格式包冻结、不迁移。
+`package.yaml`、`acceptance.yaml` 与（`disposition = detailed` 时的）`contract-design.yaml` 是当前 `spec.md` 的从属合同文件：共用审批与 Spec Gate，没有独立 alias、revision、状态或生命周期。disposition 与理由写在 `package.yaml` 的 `assessment.contractDesign`。旧格式包冻结、不迁移。
 
 ## 定位 package
 
@@ -29,7 +29,7 @@ D/S/P 只是可选的可读别名；initial Decision/Spec/Plan bundle 只保留�
 - 改动外观看起来像删除或普通实现变化，不足以跳过合同判断；只要 promise 或 acceptance boundary 变化，就不能走 no-contract fast path。
 - 找到相关 package 不等于获得 patch 授权；只有明确指向目标 package 的授权才能进入 follow-up，否则按 initial 路由或询问 Owner。
 
-只有实际受影响的 Plan/Ticket/Task/验证结果失效。未受影响范围保留；不得以“版本变化”为由机械清空全部执行状态。
+只有实际受影响的 Plan/Ticket 与验证结果失效。未受影响范围保留；不得以“版本变化”为由机械清空全部执行状态。
 
 ## Module knowledge baseline
 

@@ -66,15 +66,23 @@ def _classify(args) -> dict:
         choice = "deviation"
     row = {"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "state": decision["state"],
            "group": decision["group"], "action": action, "choice": choice, "offeredNext": offered}
-    reason = (args.reason or "").strip()
+    reason = (getattr(args, "reason", None) or "").strip()
+    override = (getattr(args, "override", None) or "").strip()
     if reason:
         row["reason"] = reason
+    if override:
+        row["override"] = override
+        row.setdefault("reason", override)
     return {"ledger": ledger, "row": row}
 
 
 def snapshot_decision(args) -> dict | None:
     """Classify before anything is written; None for commands that are not recorded."""
-    if not (args.command in ("open", "triage") or (args.command == "export" and args.apply)):
+    if not (
+        args.command in ("open", "triage")
+        or (args.command == "export" and (args.apply or getattr(args, "override", None)))
+        or (args.command == "record" and getattr(args, "override", None))
+    ):
         return None
     try:
         return _classify(args)

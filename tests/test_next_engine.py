@@ -606,3 +606,184 @@ def test_hook_dispatch_preflight_rejects_corrupt_trail(tmp_path: Path) -> None:
     assert "trail.jsonl" in reason
     assert "第 2 行" in reason
     assert "修复" in reason
+
+
+# -- terminal coverage deltaReviews chain ---------------------------------
+
+
+def _delta_review(source: str, target: str, **overrides) -> dict:
+    row = {
+        "from": source, "to": target, "artifact": "review-home:delta-review.md",
+        "verdict": "PASS", "reason": "修复 diff 已复核", "judgedBy": "parent",
+    }
+    row.update(overrides)
+    return row
+
+
+def _delta_package(tmp_path: Path, delta_reviews, *, extra_commits: int = 0):
+    package = _make_package(tmp_path, empty_surfaces=True)
+    repo = package.parents[2]
+    base = _git(repo, "rev-parse", "HEAD")
+    commits = [base]
+    (repo / "src").mkdir(exist_ok=True)
+    for index in range(1 + extra_commits):
+        (repo / "src" / "app.py").write_text(f"v{index}\n", encoding="utf-8")
+        _git(repo, "add", "src")
+        _git(repo, "commit", "-m", f"runtime fix {index}")
+        commits.append(_git(repo, "rev-parse", "HEAD"))
+    head = commits[-1]
+    state_path = package / ".impl-package" / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["tickets"] = _all_satisfied(head)
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    results = [
+        {"track": "Track A", "verdict": "PASS", "reviewedHead": base, "artifact": "review-home:a.md"},
+        {"track": "Track C", "verdict": "PASS", "reviewedHead": base, "artifact": "review-home:c.md"},
+    ]
+    fact = _terminal_fact(head, results=results)
+    fact["value"]["deltaReviews"] = delta_reviews
+    _write_terminal_summary(package, fact)
+    return package, repo, commits
+
+
+def test_terminal_coverage_accepts_complete_delta_review_chain(tmp_path: Path) -> None:
+    # 两个 runtime 提交：base→fix1→fix2 首尾相接，覆盖到当前 HEAD
+    package = _make_package(tmp_path, empty_surfaces=True)
+    repo = package.parents[2]
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / "src" / "app.py").write_text("v1\n", encoding="utf-8")
+    _git(repo, "add", "src")
+    _git(repo, "commit", "-m", "runtime fix 1")
+    fix1 = _git(repo, "rev-parse", "HEAD")
+    (repo / "src" / "app.py").write_text("v2\n", encoding="utf-8")
+    _git(repo, "add", "src")
+    _git(repo, "commit", "-m", "runtime fix 2")
+    head = _git(repo, "rev-parse", "HEAD")
+    state_path = package / ".impl-package" / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["tickets"] = _all_satisfied(head)
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    results = [
+        {"track": "Track A", "verdict": "PASS", "reviewedHead": base, "artifact": "review-home:a.md"},
+        {"track": "Track C", "verdict": "PASS", "reviewedHead": base, "artifact": "review-home:c.md"},
+    ]
+    fact = _terminal_fact(head, results=results)
+    fact["value"]["deltaReviews"] = [_delta_review(base, fix1), _delta_review(fix1, head)]
+    _write_terminal_summary(package, fact)
+
+    fact = gate_facts.terminal_coverage_fact(package)
+
+    assert fact.known is True and fact.value is True, fact
+
+
+def test_terminal_coverage_rejects_broken_delta_chain(tmp_path: Path) -> None:
+    package, _repo, commits = _delta_package(tmp_path, [], extra_commits=1)
+    base, fix1, head = commits
+    fact = _terminal_fact(head, results=[
+        {"track": "Track A", "verdict": "PASS", "reviewedHead": base, "artifact": "review-home:a.md"},
+        {"track": "Track C", "verdict": "PASS", "reviewedHead": base, "artifact": "review-home:c.md"},
+    ])
+    # 只有 base→fix1，缺 fix1→head
+    fact["value"]["deltaReviews"] = [_delta_review(base, fix1)]
+    _write_terminal_summary(package, fact)
+
+    result = gate_facts.terminal_coverage_fact(package)
+
+    assert result.known is True and result.value is False, result
+    assert "deltaReviews" in (result.reason or "")
+
+
+@pytest.mark.parametrize(
+    ("delta_override", "needle"),
+    [
+        ({"verdict": "FAIL"}, "verdict"),
+        ({"reason": ""}, "reason"),
+        ({"judgedBy": " "}, "judgedBy"),
+        ({"artifact": "../outside.md"}, "artifact"),
+    ],
+)
+def test_terminal_coverage_rejects_invalid_delta_review(tmp_path: Path, delta_override: dict, needle: str) -> None:
+    package = _make_package(tmp_path, empty_surfaces=True)
+    repo = package.parents[2]
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / "src" / "app.py").write_text("v1\n", encoding="utf-8")
+    _git(repo, "add", "src")
+    _git(repo, "commit", "-m", "runtime fix")
+    head = _git(repo, "rev-parse", "HEAD")
+    state_path = package / ".impl-package" / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["tickets"] = _all_satisfied(head)
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    results = [
+        {"track": "Track A", "verdict": "PASS", "reviewedHead": base, "artifact": "review-home:a.md"},
+        {"track": "Track C", "verdict": "PASS", "reviewedHead": base, "artifact": "review-home:c.md"},
+    ]
+    fact = _terminal_fact(head, results=results)
+    fact["value"]["deltaReviews"] = [_delta_review(base, head, **delta_override)]
+    _write_terminal_summary(package, fact)
+
+    result = gate_facts.terminal_coverage_fact(package)
+
+    assert result.known is True and result.value is False, result
+    assert needle in (result.reason or "")
+
+
+def test_terminal_coverage_rejects_delta_to_not_ancestor_of_head(tmp_path: Path) -> None:
+    package = _make_package(tmp_path, empty_surfaces=True)
+    repo = package.parents[2]
+    base = _git(repo, "rev-parse", "HEAD")
+    current_branch = _git(repo, "branch", "--show-current")
+    _git(repo, "checkout", "-b", "side")
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / "src" / "side.py").write_text("side\n", encoding="utf-8")
+    _git(repo, "add", "src")
+    _git(repo, "commit", "-m", "side commit")
+    side = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", current_branch)
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / "src" / "app.py").write_text("v1\n", encoding="utf-8")
+    _git(repo, "add", "src")
+    _git(repo, "commit", "-m", "runtime fix")
+    head = _git(repo, "rev-parse", "HEAD")
+    state_path = package / ".impl-package" / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["tickets"] = _all_satisfied(head)
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    results = [
+        {"track": "Track A", "verdict": "PASS", "reviewedHead": base, "artifact": "review-home:a.md"},
+        {"track": "Track C", "verdict": "PASS", "reviewedHead": base, "artifact": "review-home:c.md"},
+    ]
+    fact = _terminal_fact(head, results=results)
+    fact["value"]["deltaReviews"] = [_delta_review(base, side)]
+    _write_terminal_summary(package, fact)
+
+    result = gate_facts.terminal_coverage_fact(package)
+
+    assert result.known is True and result.value is False, result
+    assert "deltaReviews" in (result.reason or "")
+
+
+def test_owner_summary_lists_delta_reviews(tmp_path: Path) -> None:
+    package = _make_package(tmp_path, empty_surfaces=True)
+    execution = package / "execution" / "initial"
+    execution.mkdir(parents=True, exist_ok=True)
+    fact = _terminal_fact("a" * 40)
+    fact["value"]["deltaReviews"] = [_delta_review("a" * 40, "b" * 40)]
+    (execution / "trail.jsonl").write_text(json.dumps(fact, ensure_ascii=False) + "\n", encoding="utf-8")
+    from impl_package_runtime import cmd_gate
+
+    status = {
+        "journeys": [], "suites": [], "pendingAmendments": [], "unregisteredAmendments": [],
+        "releaseRequired": False, "releaseValid": False,
+    }
+    summary = "".join(cmd_gate._owner_summary(
+        status, "b" * 40, "pass", "ok", [],
+        gate_facts.terminal_delta_reviews(package, "initial"),
+    ))
+
+    assert "- 终审增量复核：" in summary
+    assert "aaaaaaa→bbbbbbb" in summary
+    assert "修复 diff 已复核" in summary
+    assert "parent判断" in summary
