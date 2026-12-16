@@ -58,7 +58,8 @@
   <tr><td>灵活性</td><td>流程类拒绝只能补齐或靠口头放行；现有 escape 只记账不放行</td><td>统一 <code>--override "&lt;理由&gt;"</code>，留痕并列入 Owner Summary</td><td class="num good">工具从桎梏变助手</td></tr>
   <tr><td>确定性</td><td>格式靠正则、终审漏轨靠人纠正、record 不核对版本</td><td>schema + loader 定位到字段；surfaces 非空强制 Track B；record 绑定 ReviewRun 与 head；trail 坏行拒绝</td><td class="num good">该硬的更硬</td></tr>
   <tr><td>代码量</td><td>19,775 行</td><td>18,913 行（新增 loader 2.5K、引擎 2.2K、schema 1.2K）</td><td class="num warn">基本持平</td></tr>
-  <tr><td>测试</td><td>每轮全量 ~700 个、单线程 6~10 分钟</td><td>只跑聚焦测试；批量用 <code>-n 4</code>（文档类 108 个约 8 秒）；全量只在 PR 前跑一次</td><td class="num good">日常反馈从分钟级到秒级</td></tr>
+  <tr><td>测试</td><td>每轮全量 ~700 个、单线程 6~10 分钟</td><td>日常只跑聚焦测试（文档类 108 个约 8 秒）；全量只在 PR 前跑一次，<code>-n 4</code> 约 5 分 50 秒</td><td class="num good">日常反馈从分钟级到秒级；全量提速有限，瓶颈在 I/O（见 #56）</td></tr>
+  <tr><td>可复盘性</td><td>风险靠人记，事后无据可查</td><td>Gate 时自动算 5 项复盘指标并列入 Owner Summary，归档到仓库外 retro-home，包删除后仍在</td><td class="num good">从靠记忆到机器留档</td></tr>
 </table>
 
 <div class="note">收益主要来自结构和步骤，不来自代码行数。删掉的 situation、正则解析、重复推导，大致被统一 loader、新引擎和更严格的失败关闭检查抵消了。</div>
@@ -69,7 +70,7 @@
   <tr><td>阶段一：删减</td><td>删审阅统计、kickoff 的 PE、dev-loop 手工登记、死代码；situation 按真实使用数据从 39 条削到 5 条；CLI 的 <code>--expect</code> 可省、<code>HEAD</code> 可用</td></tr>
   <tr><td>阶段二：3.7 结构化</td><td>Decision 以外的合同改成 YAML，schema + <code>package_model</code> 统一校验；Gate 结论只存 state；progress、gate、ER 按需渲染</td></tr>
   <tr><td>阶段三：合并引擎</td><td>situation 并入 <code>impl_package_state.py status</code>；派发准入、Gate 事实迁进 runtime；随后精简引擎、合并读取层、派发许可改为一行声明</td></tr>
-  <tr><td>本轮：口子与文档</td><td>统一 <code>--override</code>；终审 delta review 沿用；收口改为判断原则；执行阶段 skill 精简约 1/3，设计阶段只删代码已覆盖的说明；补 record 身份绑定、终审选轨提醒、export 路径检查</td></tr>
+  <tr><td>本轮：口子、收口、复盘</td><td>统一 <code>--override</code>；终审 delta review 沿用；收口改为判断原则；执行阶段 skill 精简约 1/3，设计阶段只删代码已覆盖的说明；补 record 身份绑定、终审选轨提醒、export 路径检查；单包复盘挂在 Gate 上并归档到仓库外</td></tr>
 </table>
 
 <h2>三、对未来使用的评估</h2>
@@ -90,22 +91,25 @@
 </ul>
 
 <h3>风险与需要观察的</h3>
+<p>以下观察都由单包复盘自动给出（<code>impl_package_state.py retro --package &lt;包&gt;</code>，Gate 时写入 Owner Summary 并归档到 <code>%LOCALAPPDATA%/impl-package/retro/</code> 或 <code>IMPL_PACKAGE_RETRO_HOME</code>），跨包汇总见 #59。</p>
 <table>
   <tr><th style="width:30%">风险</th><th>观察方式</th></tr>
-  <tr><td class="warn">override 被滥用，变成习惯性跳过</td><td>看 Owner Summary 里的跳过数量和理由质量</td></tr>
-  <tr><td class="warn">delta review 把大改动当成局部修复</td><td>抽查 deltaReviews 的 diff 规模；surfaces 强制 Track B 仍兜底</td></tr>
-  <tr><td class="warn">一次 evidence override 会放宽整个 Attempt 的 journey 顺序校验</td><td>真实包里看是否误放；需要时细化到单条记录</td></tr>
-  <tr><td class="warn">执行阶段删掉的常识，模型其实做不对</td><td>真实包里出现同类错误时，把那一条补回 skill</td></tr>
-  <tr><td class="warn">YAML 缩进、布尔值等格式坑</td><td>schema 会拦；看 check-spec 返工次数</td></tr>
+  <tr><td class="warn">override 被滥用，变成习惯性跳过</td><td>复盘统计 override 次数与分组；理由过短或重复标 ⚠</td></tr>
+  <tr><td class="warn">delta review 把大改动当成局部修复</td><td>复盘按 git 算每段 delta 的运行时文件数和行数，超过 15 个文件或 400 行标 ⚠“疑似应重启终审”；surfaces 强制 Track B 仍兜底</td></tr>
+  <tr><td class="warn">一次 evidence override 会放宽整个 Attempt 的 journey 顺序校验</td><td>复盘单列 evidence override 及其后登记的证据数；需要时细化到单条记录（#60）</td></tr>
+  <tr><td class="warn">执行阶段删掉的常识，模型其实做不对</td><td>会话中的纠正与 Gate 拒绝由跨包复盘扫描（#59）；出现同类错误就把那一条补回 skill</td></tr>
+  <tr><td class="warn">YAML 缩进、布尔值等格式坑</td><td>schema 会拦；复盘统计本机同期 check-spec/validate 等命令的失败次数与最常见报错</td></tr>
   <tr><td class="bad">新流程未在真实包上完整跑过</td><td>下一个真实需求完整走一遍，验证本页估算</td></tr>
 </table>
 
-<h3>仍有空间</h3>
+<h3>仍有空间（已开 issue）</h3>
 <ul>
-  <li>测试：共享模板仓库、少用子进程，进一步压缩单测耗时；删纯措辞断言的文档测试。</li>
-  <li>审阅记录：报告、rounds.json、ledger 三处去重。</li>
-  <li>Codex 侧补派发准入，与 Claude 一致。</li>
-  <li>系统 Temp 里大量残留的 impl-package 临时目录清理。</li>
+  <li>测试：共享模板仓库、少用子进程，删纯措辞断言的文档测试（#56）。</li>
+  <li>审阅记录：报告、rounds.json、ledger 三处去重（#57）。</li>
+  <li>Codex 侧补派发准入，与 Claude 一致（#58）。</li>
+  <li>跨包复盘脚本，周期性汇总上面这些指标（#59）。</li>
+  <li>派发 hook 中断后的 pending/lease 残留清理（#61）。</li>
+  <li>系统 Temp 里大量残留的 impl-package 临时目录清理（#62）。</li>
 </ul>
 
 <h2>四、参考</h2>
