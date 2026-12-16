@@ -256,6 +256,20 @@ def _validate_commit(repo: Path, commit: str) -> str:
     return _run_git(repo, "rev-parse", "--verify", f"{commit}^{{commit}}")
 
 
+def _resolve_commit_argument(repo: Path, commit: str) -> str:
+    """Resolve a CLI commit argument (HEAD or any rev-parse ref) to a full SHA."""
+    if not isinstance(commit, str) or not commit.strip() or commit.strip().startswith("-"):
+        raise StateError(f"invalid Git commit ID: {commit!r}")
+    text = commit.strip()
+    if COMMIT_RE.fullmatch(text) is not None:
+        return text
+    code, stdout, _ = _run_git_result(repo, "rev-parse", "--verify", f"{text}^{{commit}}")
+    resolved = stdout.strip()
+    if code != 0 or FIXED_COMMIT_RE.fullmatch(resolved) is None:
+        raise StateError(f"invalid Git commit ID: {commit!r}")
+    return resolved
+
+
 def _is_ancestor(repo: Path, revision: str, head: str) -> bool:
     code, _, stderr = _run_git_result(repo, "merge-base", "--is-ancestor", revision, head)
     if code == 0:

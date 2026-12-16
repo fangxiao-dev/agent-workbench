@@ -38,6 +38,7 @@ from .state_core import (
     _utc_timestamp,
     _validate_iso_timestamp,
     _validate_commit,
+    _resolve_commit_argument,
     _is_ancestor,
     _state_format_version,
     require_current_format,

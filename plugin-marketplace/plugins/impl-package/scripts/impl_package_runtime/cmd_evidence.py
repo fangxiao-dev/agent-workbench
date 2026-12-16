@@ -270,7 +270,7 @@ def command_set_state(
     package: Path,
     identifier: str,
     target: str,
-    expect: str,
+    expect: str | None,
     revision: str | None,
     environment: str | None,
     disposition: str | None,
@@ -285,7 +285,7 @@ def command_set_state(
     if identifier not in state["tickets"] or target not in TICKET_STATES:
         raise StateError(f"unknown Ticket or invalid state: {identifier}/{target}")
     current = state["tickets"][identifier]["state"]
-    if current != expect:
+    if expect is not None and current != expect:
         raise StateError(f"stale ticket transition for {identifier}: expected {expect}, found {current}")
     repo = _repo_root(package)
     if target != "NEEDS-REVALIDATION" and invalidated_by is not None:

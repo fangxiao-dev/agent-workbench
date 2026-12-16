@@ -162,7 +162,7 @@ class ReviewActionsJourneyTest(unittest.TestCase):
         self.assertLess(text.index("【重要】T03"), text.index("Pipeline:"))
         self.assertEqual(status["next_step"]["command"], "/impl-package:do-review")
 
-        # No batch register: the ledger header alone links the review to its Ticket.
+        # The ledger header alone links the review to its Ticket.
         ledger, _rounds_file = self._review_ledger("t03-review")
         common = ("--ledger", ledger)
         _run(REVIEW_ROUNDS, "open", *common, "--group", "g1", "--phase", "initial",
@@ -251,21 +251,13 @@ class AgentTrailJourneyTest(unittest.TestCase):
         self._append_dispatch("dispatch-02", "candidate-02", "TKT-03", "worker-B", "verify")
         self._age_dispatch("dispatch-02", 61)
 
-        _run(DEV_LOOP, "agent", "register", "--package", str(self.package), "--id", "dispatch-01",
-             "--role", "implementer", "--scope", "TKT-04", "--host", "codex",
-             "--agent-id", "host-A", "--model", "opus", "--effort", "high", "--json", cwd=self.repo)
-        _run(DEV_LOOP, "agent", "replace", "--package", str(self.package), "--id", "dispatch-01",
-             "--new-id", "successor-A", "--handoff-note", "replacement fixture", cwd=self.repo)
-        _run(DEV_LOOP, "agent", "register", "--package", str(self.package), "--id", "manual-agent",
-             "--role", "reviewer", "--scope", "TKT-03", "--host", "codex",
-             "--agent-id", "manual-host", "--model", "sonnet", cwd=self.repo)
 
     def _append_dispatch(self, dispatch_id: str, candidate_id: str, ticket: str,
                          worker: str, mode: str) -> None:
         event = {"kind": "dispatch", "subject": f"ticket:{ticket}", "worker": worker,
                  "dispatch_id": dispatch_id, "candidate_id": candidate_id, "mode": mode,
                  "chosen": "review-ticket", "resource_keys": [],
-                 "receipt": {"worker_id": worker}, "outcome": "RUNNING", "returned": False}
+                 "receipt": f"host-{worker}", "outcome": "RUNNING", "returned": False}
         _run(PACKAGE_CLI, "--package", str(self.package), "trail", "append", cwd=self.repo,
              input_text=json.dumps(event, ensure_ascii=False))
 
@@ -289,56 +281,37 @@ class AgentTrailJourneyTest(unittest.TestCase):
         result = _run(DEV_LOOP, "status", "--package", str(self.package), "--json", cwd=self.repo)
         return json.loads(result.stdout), result.stdout
 
-    def test_trail_agents_timeout_config_and_manual_fallback(self) -> None:
+    def test_trail_agents_and_fixed_timeout(self) -> None:
         status, _ = self._status()
         items = status["agents"]["items"]
         dispatch_one = next(row for row in items if row.get("dispatch_id") == "dispatch-01")
         dispatch_two = next(row for row in items if row.get("dispatch_id") == "dispatch-02")
-        manual = next(row for row in items if row.get("id") == "manual-agent")
 
         self.assertEqual(dispatch_one["source"], "trail")
         self.assertEqual(dispatch_one["subject"], "ticket:TKT-01")
         self.assertEqual(dispatch_one["scope"], "TKT-01")
         self.assertEqual(dispatch_one["role"], "reviewer")
         self.assertTrue(dispatch_one["returned"])
-        self.assertEqual(dispatch_one["model"], "opus")
-        self.assertEqual(dispatch_one["effort"], "high")
-        self.assertEqual(dispatch_one["replaced_by"], "successor-A")
+        self.assertEqual(dispatch_one["agent_id"], "host-worker-A")
+        self.assertEqual(dispatch_one["registration_status"], "confirmed")
 
         self.assertFalse(dispatch_two["returned"])
         self.assertEqual(dispatch_two["worker"], "worker-B")
-        self.assertEqual(dispatch_two["registration_status"], "unconfirmed")
-        self.assertEqual(dispatch_two["agent_id"], "unconfirmed")
-        self.assertEqual(manual["source"], "profile")
-        self.assertNotIn("dispatch_id", manual)
+        self.assertEqual(dispatch_two["agent_id"], "host-worker-B")
+        self.assertEqual(dispatch_two["registration_status"], "confirmed")
         self.assertEqual(status["in_flight_timeout_minutes"], 60)
         self.assertEqual([row["dispatch_id"] for row in status["in_flight_dispatches"]], ["dispatch-02"])
         self.assertEqual(status["in_flight_dispatches"][0]["waiting_minutes"], 61)
         self.assertTrue(status["in_flight_dispatches"][0]["important"])
         self.assertIn("worker-B 派出 61 分钟未返回：核对代理是否仍在运行、消息是否送达，再决定续派或替换。",
                       status["in_flight_dispatches"][0]["alert"])
-        self.assertIn("默认回退：实施代理连续 502 停滞时可换 terra high 接手同一 worktree，并用 agent replace 登记。",
-                      status["routing_hint"])
 
         recommendation = next(row for row in status["agents"]["reuse_recommendations"]
                               if row["scope"] == "TKT-03" and row["role"] == "reviewer")
         self.assertIn("dispatch-02", [row["id"] for row in recommendation["agents"]])
-        before = status["next_step"]
         text = _run(DEV_LOOP, "status", "--package", str(self.package), cwd=self.repo).stdout
         self.assertIn("【重要】worker-B 派出 61 分钟未返回：核对代理是否仍在运行、消息是否送达，再决定续派或替换。", text)
-        self.assertIn("host agent_id 未确认 / 待补登记", text)
-        agent_list = json.loads(_run(DEV_LOOP, "agent", "list", "--package", str(self.package),
-                                     "--json", cwd=self.repo).stdout)
-        self.assertIn("dispatch-02", [row.get("dispatch_id") for row in agent_list["items"]])
-
-        _run(DEV_LOOP, "config", "set-inflight-timeout", "--package", str(self.package),
-             "--minutes", "90", "--json", cwd=self.repo)
-        configured = json.loads(_run(DEV_LOOP, "config", "show", "--package", str(self.package),
-                                     "--json", cwd=self.repo).stdout)
-        self.assertEqual(configured["profile"]["in_flight_timeout_minutes"], 90)
-        after, _ = self._status()
-        self.assertEqual(after["in_flight_dispatches"][0]["important"], False)
-        self.assertEqual(after["next_step"], before)
+        self.assertNotIn("待补登记", text)
 
 
 if __name__ == "__main__":

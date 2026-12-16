@@ -15,9 +15,24 @@ Evaluate the complete diff and the verified contract facts semantically. Safety 
 
 Keywords are discovery cues, not sufficient evidence by themselves. Record the matched boundary and the diff or contract fact that makes it applicable.
 
-For `initial`, with no explicit reviewer list, start from the registry's lean `default_tracks` (Track A/C) and append `safety-review` when Safety is applicable. Standards and maintainability review belongs to Track A (`review-code`); it is not a separate track. For `terminal-final`, with no explicit reviewer list, always start from the registry's full `terminal_tracks` (Track A/C) — independent of which tracks `initial` or any earlier phase in this ReviewRun actually selected — and append `safety-review` when Safety is applicable. For `finding-closure`, select exactly one independent `reviewer` leaf for all named findings; do not split by source track or launch a separate Safety leaf. The single reviewer must include any Safety implication that is part of the named findings. An explicit reviewer selection for closure must still resolve to one leaf; explicit selections for full reviews run exactly as stated. If Safety is applicable but an explicit full-review list omits `safety-review`, record `omitted applicable Safety risk`; for closure, record Safety applicability and the single reviewer's scoped coverage instead. Do not represent the single closure reviewer as a full Safety review.
+For `initial`, with no explicit reviewer list, start from the registry's lean `default_tracks` (Track A/C), append `safety-review` when Safety is applicable, and include Track B when Track B admission applies. Standards and maintainability review belongs to Track A (`review-code`); it is not a separate track. For `terminal-final`, with no explicit reviewer list, always start from the registry's full `terminal_tracks` (Track A/C) — independent of which tracks `initial` or any earlier phase in this ReviewRun actually selected — append `safety-review` when Safety is applicable, and include Track B when Track B admission applies. For `finding-closure`, select exactly one independent `reviewer` leaf for all named findings; do not split by source track or launch a separate Safety leaf. The single reviewer must include any Safety implication that is part of the named findings. An explicit reviewer selection for closure must still resolve to one leaf; explicit selections for full reviews run exactly as stated. If Safety is applicable but an explicit full-review list omits `safety-review`, record `omitted applicable Safety risk`; if Track B admission applies but the list omits Track B, record `omitted applicable Track B surface`; a `terminal-final` report marks coverage `INCOMPLETE`. For closure, record Safety and Track B applicability and the single reviewer's scoped coverage instead. Do not represent the single closure reviewer as a full Safety review.
 
-Completion criterion: the ledger states whether Safety is applicable, the evidence for that decision, and whether it is selected, scoped within closure, or explicitly omitted.
+Completion criterion: the ledger states whether Safety and Track B are applicable, the evidence for each decision, and whether each is selected, scoped within closure, or explicitly omitted.
+
+## Track B admission
+
+Evaluate the complete diff and the verified contract facts semantically. Track B (the architecture checkpoint) is applicable when either source touches any of these contract surfaces:
+
+- pages or routes;
+- external APIs or DTOs;
+- persistence models or schema;
+- cross-module seams or public read models;
+- the orchestration layer or new modules and dependencies;
+- shared components used across entry points.
+
+Track B triggers more readily than Safety: when uncertain, treat it as applicable. Keywords are discovery cues, not sufficient evidence by themselves. Record the matched surface and the diff or contract fact that makes it applicable.
+
+Apply the same rule in `initial` and `terminal-final`. For `terminal-final`, the parent must record Track B applicability and its basis in the ledger and `terminal_summary`; an applicable Track B omitted from the round makes coverage `INCOMPLETE`.
 
 ## Cross-ticket topic review
 
@@ -29,9 +44,9 @@ Record one phase separately from the review mode:
 
 - `initial`: run the complete applicable topology selected above.
 - `finding-closure`: dispatch one independent `reviewer` leaf for all named findings. Use the closure brief and verify only named findings; do not split the closure into code, spec, or Safety tracks.
-- `terminal-final`: pin the final implementation `HEAD`, resolve topology from `terminal_tracks` (not from whatever `initial` or any earlier phase in this ReviewRun selected), and run Track A unconditionally on the entire diff. For Tracks C and Safety, if an earlier `HEAD` in this ReviewRun already has a PASS for that track and the delta from that PASS `HEAD` to the final `HEAD` does not satisfy its admission condition, reuse that PASS and skip the track; otherwise apply that admission rule normally. Track C's admission range is bounded by the Ticket's section-level contract references (the contract sections and implementation surfaces). Whenever skipping, record which PASS `HEAD` is reused and the delta used for the admission decision. Admission is the only skip basis, even if intermediate finding closure was clean or a review group was complete.
+- `terminal-final`: pin the final implementation `HEAD`, resolve topology from `terminal_tracks` (Track A/C, not from whatever `initial` or any earlier phase in this ReviewRun selected), and run Track A unconditionally on the entire diff. Include Track B when Track B admission applies. For Tracks B, C and Safety, if an earlier `HEAD` in this ReviewRun already has a PASS for that track and the delta from that PASS `HEAD` to the final `HEAD` does not satisfy its admission condition, reuse that PASS and skip the track; otherwise apply that admission rule normally. Track C's admission range is bounded by the Ticket's section-level contract references (the contract sections and implementation surfaces). Whenever skipping, record which PASS `HEAD` is reused and the delta used for the admission decision. Admission is the only skip basis, even if intermediate finding closure was clean or a review group was complete.
 
-`terminal-final` may additionally run the optional Track B architecture checkpoint ([Track B Architecture Brief](subagent-briefs.md#track-b-architecture-brief)) when the parent judges the diff changes outer-layer surfaces; it is never part of the default topology.
+`terminal-final` applies the Track B admission rule above to the Track B architecture checkpoint ([Track B Architecture Brief](subagent-briefs.md#track-b-architecture-brief)); the ledger and `terminal_summary` record whether it applies and the basis.
 
 A finding-closure result closes only its named findings. It cannot stand in for the terminal-final review. If a closure fix changes the diff or contract facts, refresh the single closure review brief before dispatch. The terminal verdict uses the terminal-final result from the same final implementation `HEAD`.
 

@@ -1,8 +1,10 @@
 ---
 name: review-track-architecture
 description: >
-  Dispatch for the optional Track B architecture checkpoint of a terminal-final review, when the parent selects it
-  because the diff changes outer-layer surfaces (page, interface, orchestration). It is never a default track.
+  Dispatch for the conditional Track B architecture checkpoint. It triggers more readily than Safety when the
+  change touches pages/routes, external APIs/DTOs, persistence models/schema, cross-module seams or public read
+  models, orchestration/new modules or shared components across entry points. Same rule in initial and
+  terminal-final; terminal-final records applicability and basis.
 tools:
   - Read
   - Grep
@@ -17,7 +19,7 @@ skills:
 
 # Review Track: Architecture (Track B)
 
-You are the optional Track B leaf agent in a `do-review` topology already resolved by the parent.
+You are the conditional Track B leaf agent in a `do-review` topology already resolved by the parent.
 Use `architecture` in `review` mode. Read the parent-supplied skill path and follow its Package checkpoint route
 for a terminal checkpoint: answer Q1–Q3 only, each `pass` / `fail` / `n/a` with evidence. Do not re-review rule correctness,
 tests, or spec fidelity. The parent owns topology, capacity, cross-track attribution, deduplication, classification,

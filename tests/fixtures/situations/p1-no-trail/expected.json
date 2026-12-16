@@ -4,7 +4,7 @@
   "expected_primary": [],
   "expected_layer": null,
   "expected_secondary": [],
-  "expected_undetermined_count": 17,
+  "expected_undetermined_count": 3,
   "must_not_hit": [
     "package.record.state-missing",
     "attempt.gate.terminal-frozen"

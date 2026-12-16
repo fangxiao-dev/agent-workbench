@@ -398,7 +398,7 @@ class ImplPackageStateTests(unittest.TestCase):
                     "outcome": "RUNNING", "returned": False}
         first = json.loads(self.cli(repo, package, "trail", "append", input_text=json.dumps(dispatch)).stdout)
         self.cli(repo, package, "trail", "append", input_text=json.dumps({
-            "kind": "fact", "subject": "attempt", "key": "trail.envelope_valid", "value": True}))
+            "kind": "fact", "subject": "attempt", "key": "review.terminal_summary", "value": {"placeholder": True}}))
         stale = self.cli(repo, package, "trail", "append", input_text=json.dumps({**dispatch, "dispatch_id": "dispatch-new"}), ok=False)
         self.assertNotEqual(stale.returncode, 0)
         repeated = json.loads(self.cli(repo, package, "trail", "append", input_text=json.dumps(dispatch)).stdout)
@@ -439,7 +439,7 @@ class ImplPackageStateTests(unittest.TestCase):
         revision = revision or git(repo, "rev-parse", "HEAD")
         self.cli(repo, package, "evidence", "add", input_text=json.dumps(self.evidence_records(revision, environment)))
 
-    def add_terminal_summary(self, repo: Path, package: Path, *, tracks: tuple[str, ...] = ("Track A", "Track C")) -> None:
+    def add_terminal_summary(self, repo: Path, package: Path, *, tracks: tuple[str, ...] = ("Track A", "Track B", "Track C"), architecture: bool | None = None) -> None:
         head = git(repo, "rev-parse", "HEAD")
         results = []
         for track in tracks:
@@ -449,7 +449,10 @@ class ImplPackageStateTests(unittest.TestCase):
             results.append({"track": track, "verdict": "PASS", "reviewedHead": head, "artifact": artifact})
         self.cli(repo, package, "trail", "append", input_text=json.dumps({
             "kind": "fact", "subject": "attempt", "key": "review.terminal_summary",
-            "value": {"reviewRunId": "run-1", "comparisonHead": head, "safetyApplicable": False, "results": results}}))
+            "value": {"reviewRunId": "run-1", "comparisonHead": head,
+                      "safetyApplicable": "Track D" in tracks,
+                      "architectureApplicable": ("Track B" in tracks) if architecture is None else architecture,
+                      "results": results}}))
 
     def satisfy(self, repo: Path, package: Path, ticket: str, *, expect: str = "PENDING") -> None:
         self.cli(repo, package, "ticket", "satisfy", ticket, "--expect", expect, "--revision", git(repo, "rev-parse", "HEAD"), "--environment", "test")
@@ -622,6 +625,42 @@ class ImplPackageStateTests(unittest.TestCase):
         self.assertEqual(accepted["state"], "SATISFIED")
         self.assertEqual(accepted["acceptance"]["revision"], head)
         self.assertEqual(accepted["acceptance"]["environment"], "test")
+
+    def test_ticket_expect_optional_and_head_resolved_to_full_sha(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self.init(repo, package)
+        head = git(repo, "rev-parse", "HEAD")
+        self.add_evidence(repo, package)
+        wrong = self.cli(repo, package, "ticket", "satisfy", "TKT-01", "--expect", "SATISFIED", "--environment", "test", ok=False)
+        self.assertIn("stale ticket transition", wrong.stderr)
+        self.cli(repo, package, "ticket", "satisfy", "TKT-01", "--revision", "HEAD", "--environment", "test")
+        accepted = self.state(package)["tickets"]["TKT-01"]
+        self.assertEqual(accepted["acceptance"]["revision"], head)
+        self.cli(repo, package, "ticket", "block", "TKT-01", "--evidence", "evidence.md")
+        self.assertEqual(self.state(package)["tickets"]["TKT-01"]["state"], "BLOCKED")
+
+    def test_invalid_commit_argument_reports_clean_error(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self.init(repo, package)
+        for value in ("no-such-ref", "-not-a-ref"):
+            with self.subTest(value=value):
+                failed = self.cli(repo, package, "package", "validate", f"--commit={value}", ok=False)
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn("invalid Git commit ID", failed.stderr)
+                self.assertNotIn("Traceback", failed.stderr + failed.stdout)
+
+    def test_validate_rejects_symbolic_head_in_state(self) -> None:
+        temp, repo, package = self.make_repo()
+        self.addCleanup(temp.cleanup)
+        self.init(repo, package)
+        state_path = package / ".impl-package/state.json"
+        state = self.state(package)
+        state["acceptance"]["contractBaseline"]["head"] = "HEAD"
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        failed = self.cli(repo, package, "package", "validate", ok=False)
+        self.assertIn("invalid Git commit ID", failed.stderr)
 
     def test_evidence_add_batch_preserves_order_and_duplicate_noop(self) -> None:
         temp, repo, package = self.make_repo()
@@ -1063,7 +1102,7 @@ class ImplPackageStateTests(unittest.TestCase):
             package,
             "trail",
             "append",
-            input_text=json.dumps({"kind": "fact", "subject": "attempt", "key": "trail.envelope_valid", "value": True}),
+            input_text=json.dumps({"kind": "fact", "subject": "attempt", "key": "review.terminal_summary", "value": {"placeholder": True}}),
         )
         dispatch = self.cli(
             repo,
@@ -1119,7 +1158,7 @@ class ImplPackageStateTests(unittest.TestCase):
         temp, repo, package = self.make_repo()
         self.addCleanup(temp.cleanup)
         self.init(repo, package)
-        payload = json.dumps({"kind": "fact", "subject": "attempt", "key": "trail.envelope_valid", "value": True})
+        payload = json.dumps({"kind": "fact", "subject": "attempt", "key": "review.terminal_summary", "value": {"placeholder": True}})
 
         invalid = (
             (("--review-phase", "terminal"), "invalid choice"),
@@ -1336,42 +1375,11 @@ class ImplPackageStateTests(unittest.TestCase):
         }))
         for payload in (
             {"kind": "escape", "subject": "attempt", "deviation": "manual", "reason": "fixture"},
-            {"kind": "fact", "subject": "attempt", "key": "trail.envelope_valid", "value": True},
+            {"kind": "fact", "subject": "attempt", "key": "review.terminal_summary", "value": {"placeholder": True}},
             {"kind": "worker-return", "subject": "attempt", "outcome": "DONE", "of": "dispatch-01", "return_id": "return-01"},
         ):
             result = self.cli(repo, package, "trail", "append", input_text=json.dumps(payload))
             self.assertTrue(json.loads(result.stdout)["appended"])
-
-    def test_trail_append_accepts_canonical_review_summary_fact(self) -> None:
-        temp, repo, package = self.make_repo()
-        self.addCleanup(temp.cleanup)
-        self.init(repo, package)
-
-        value = {
-            "schemaVersion": 1,
-            "reviewRunId": "review-01",
-            "phase": "initial",
-            "resolvedHead": git(repo, "rev-parse", "HEAD"),
-            "findings": [],
-        }
-        result = self.cli(
-            repo,
-            package,
-            "trail",
-            "append",
-            input_text=json.dumps(
-                {
-                    "kind": "fact",
-                    "subject": "review:review-01",
-                    "key": "review.canonical_summary",
-                    "value": value,
-                }
-            ),
-        )
-
-        self.assertTrue(json.loads(result.stdout)["appended"])
-        row = json.loads((package / "execution/initial/trail.jsonl").read_text(encoding="utf-8"))
-        self.assertEqual(row["value"], value)
 
     def test_trail_append_rejects_removed_fact_key(self) -> None:
         temp, repo, package = self.make_repo()
@@ -1638,7 +1646,7 @@ class ImplPackageStateTests(unittest.TestCase):
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("terminal review coverage", rejected.stderr + rejected.stdout)
         self.assertIn("trail append --help", rejected.stderr + rejected.stdout)
-        # Track B no longer substitutes for the required Track C.
+        # Applicable Track B missing its PASS keeps coverage incomplete.
         self.add_terminal_summary(repo, package, tracks=("Track A", "Track B"))
         coverage = engine.terminal_coverage_fact(package)
         self.assertTrue(coverage.known)
@@ -1660,7 +1668,7 @@ class ImplPackageStateTests(unittest.TestCase):
         message = str(unknown_rejection.exception)
         self.assertIn(unknown_reason, message)
         self.assertIn("terminal review coverage unknown", message)
-        # Track B is not required: A/C alone completes terminal coverage.
+        # A/B/C completes terminal coverage.
         self.add_terminal_summary(repo, package)
         coverage = engine.terminal_coverage_fact(package)
         self.assertTrue(coverage.known)

@@ -88,7 +88,7 @@ def test_core_templates_expose_only_current_contract() -> None:
     assert all(field in state for field in ('"attempt"', '"attemptHistory"', '"predecessors"', '"tickets"', '"evidenceIndex"', '"activeCheckpoints"'))
     assert '"tasks"' not in state and '"resume"' not in state
     assert "execution/<attempt>/execution-record.md" in state
-    assert "ticket satisfy <id> --expect <state>" in state
+    assert "ticket satisfy <id> [--expect <state>]" in state
     assert "recovery checkpoint" in state
     assert "Comparison commit" in gate
 

@@ -95,33 +95,13 @@ def test_live_reference_renders_and_rejects_pass_gate() -> None:
 
 def _test_live_reference_renders_and_rejects_pass_gate(tmp_path: Path) -> None:
     repo, package = _make_ready_package(tmp_path)
+    sys.path.insert(0, str(ROOT / "plugin-marketplace/plugins/impl-package/scripts"))
+    from situation import live_package_reference_fact
 
-    rendered_process = subprocess.run(
-        [sys.executable, str(SITUATION_CLI), "render", "--package", str(package), "--json"],
-        cwd=repo,
-        text=True,
-        capture_output=True,
-        encoding="utf-8",
-        check=False,
-    )
-    assert rendered_process.returncode == 0, rendered_process.stderr
-    rendered = json.loads(rendered_process.stdout)
-    fact = rendered["selected"]["when"]["package.references.live_package"]
-    assert rendered["selected"]["slug"] == "package.record.live-package-reference"
-    assert fact["value"] is True
-    assert fact["status"] == "known"
-    assert "spec.md: docs/implementations/260801-live-contract/" in fact["reason"]
-    print(
-        "RENDER_OUTPUT="
-        + json.dumps(
-            {
-                "selected": rendered["selected"]["slug"],
-                "fact": fact,
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-    )
+    fact = live_package_reference_fact(package)
+    assert fact.known is True
+    assert fact.value is True
+    assert "spec.md: docs/implementations/260801-live-contract/" in fact.reason
 
     head = _git(repo, "rev-parse", "HEAD")
     rejected = _state_cli(

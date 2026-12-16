@@ -264,6 +264,7 @@ def _prepare_pass_evidence(
                 "reviewRunId": "terminal-1",
                 "comparisonHead": revision,
                 "safetyApplicable": False,
+                "architectureApplicable": False,
                 "results": results,
             },
         },

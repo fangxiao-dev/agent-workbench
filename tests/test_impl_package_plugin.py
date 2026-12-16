@@ -122,8 +122,6 @@ def test_do_review_owns_the_judgment_heuristics() -> None:
         "Track C source recheck",
         "reviewer-registry.json",
         "review_ledger.py",
-        "review_track_stats.py record",
-        "review.canonical_summary",
         "native subagents",
         "owner approval",
     ):
@@ -131,12 +129,6 @@ def test_do_review_owns_the_judgment_heuristics() -> None:
     # Host-specific leaf mapping is gone from the skill (moved to presets).
     assert "review-track-code" not in review
     assert "spawn_subagent" not in review
-
-    output_contract = (PLUGIN / "skills" / "do-review" / "references" / "output-templates.md").read_text(
-        encoding="utf-8"
-    )
-    for marker in ("findingKey", "ticketIds", "tracks", "classification", "lifecycle"):
-        assert marker in output_contract
 
 
 def test_plugin_exposes_the_slimmed_flat_skill_set() -> None:
@@ -190,7 +182,6 @@ def test_legacy_migration_artifacts_are_removed() -> None:
     runtime_sources = (
         PLUGIN / "scripts" / "impl_package_state.py",
         PLUGIN / "scripts" / "situation.py",
-        PLUGIN / "scripts" / "review_track_stats.py",
         PLUGIN / "scripts" / "impl_package_runtime" / "command_groups.py",
         PLUGIN / "scripts" / "impl_package_runtime" / "engine.py",
         PLUGIN / "scripts" / "impl_package_runtime" / "state_core.py",

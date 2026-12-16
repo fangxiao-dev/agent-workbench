@@ -143,46 +143,7 @@ def test_rotated_trail_uses_current_file_only() -> None:
 
     assert rendered["selected"] is None
     assert rendered["sources"]["trail"]["path"] == "execution/fixture-attempt/trail.jsonl"
-    assert "attempt.record.handoff-target-corrected" not in _primary_slugs(rendered)
-
-
-def test_dispatch_outcomes_stay_bound_to_candidate_and_incomplete_is_recoverable() -> None:
-    source = FIXTURES / "p1-multiple-ready"
-    with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
-        package = Path(temporary) / source.name
-        shutil.copytree(source, package)
-        rows = [
-            {"v": 1, "seq": 2, "subject": "ticket:TKT-01", "kind": "dispatch", "dispatch_id": "dispatch-A", "candidate_id": "A", "mode": "implement", "chosen": "implement", "resource_keys": ["worktree:A"], "receipt": "worker-A", "worker": "worker-A", "outcome": "RUNNING", "returned": False},
-            {"v": 1, "seq": 3, "subject": "ticket:TKT-01", "kind": "worker-return", "of": "dispatch-A", "return_id": "return-A", "outcome": "INCOMPLETE", "worker_mode": "implement"},
-            {"v": 1, "seq": 4, "subject": "ticket:TKT-01", "kind": "dispatch", "dispatch_id": "dispatch-B", "candidate_id": "B", "mode": "implement", "chosen": "implement", "resource_keys": ["worktree:B"], "receipt": "worker-B", "worker": "worker-B", "outcome": "RUNNING", "returned": False},
-            {"v": 1, "seq": 5, "subject": "ticket:TKT-01", "kind": "worker-return", "of": "dispatch-B", "return_id": "return-B", "outcome": "DONE", "worker_mode": "implement"},
-            {"v": 1, "seq": 6, "subject": "ticket:TKT-01", "kind": "worker-return", "of": "dispatch-A", "return_id": "late-A", "outcome": "DONE", "worker_mode": "implement"},
-            {"v": 1, "seq": 7, "subject": "ticket:TKT-01", "kind": "worker-return", "of": "dispatch-B", "return_id": "return-B", "outcome": "DONE", "worker_mode": "implement"},
-        ]
-        trail = package / "execution/fixture-attempt/trail.jsonl"
-        trail.parent.mkdir(parents=True, exist_ok=True)
-        trail.write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
-        running = json.loads(_render_text(package, "--json"))
-        assert [item["dispatch_id"] for item in running["in_flight"]] == ["dispatch-A"]
-        assert any(item.get("action_id") == "select-ready-ticket" for item in running["runnable"])
-        trail.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
-
-        rendered = json.loads(_render_text(package, "--json"))
-
-        assert any(
-            item["slug"] == "ticket.implement.worker-incomplete-first"
-            and item["dispatch_id"] == "dispatch-A"
-            for item in rendered["matches"]
-        )
-        assert rendered["in_flight"] == []
-        rows.extend([
-            {"seq": 8, "subject": "ticket:TKT-01", "kind": "dispatch", "dispatch_id": "resume-A", "candidate_id": "A", "mode": "implement", "resource_keys": ["worktree:A"], "receipt": "worker-A", "worker": "worker-A", "outcome": "RUNNING", "returned": False},
-            {"seq": 9, "subject": "ticket:TKT-01", "kind": "worker-return", "of": "resume-A", "return_id": "resumed-return-A", "outcome": "DONE"},
-        ])
-        trail.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
-        resumed = json.loads(_render_text(package, "--json"))
-        assert not any(item.get("candidate_id") in {"A", "B"} for item in resumed["runnable"])
-        assert not any(item.get("slug") == "ticket.implement.worker-incomplete-first" for item in resumed["matches"])
+    assert _primary_slugs(rendered) == []
 
 
 def test_wrong_subject_return_does_not_close_an_in_flight_dispatch():
@@ -285,11 +246,7 @@ def test_cli_written_trail_rows_are_renderable() -> None:
 
         assert rendered["sources"]["trail"]["path"] == "execution/fixture-attempt/trail.jsonl"
         assert "error" not in rendered
-        assert set(_primary_slugs(rendered)) == {
-            "attempt.record.trail-rotation-due",
-        }
-        assert rendered["highest_match_layer"] == "P1"
-
+        assert "attempt.record.trail-rotation-due" not in {row["slug"] for row in rendered["matches"]}
 
 def test_escape_event_and_legacy_escape_decision_are_read() -> None:
     new_escape = {
@@ -321,13 +278,12 @@ def test_human_render_collapses_undetermined() -> None:
     package = ROOT / "tests/fixtures/situations/p1-no-trail"
 
     full = _render_text(package)
-    assert full.endswith("无法判定 17 行")
-    assert "无法判定 23 行:" not in full
+    assert full.endswith("无法判定 3 行")
     assert "package.record.projection-drift" not in full
     assert "digest" not in full
 
     explained = _render_text(package, "--explain-undetermined")
-    assert "无法判定 17 行: package.record.projection-drift (package)" in explained
+    assert "无法判定 3 行: package.record.projection-drift (package)" in explained
 
 
 def test_render_is_read_only_and_exposes_no_digest() -> None:
@@ -346,43 +302,8 @@ def test_render_is_read_only_and_exposes_no_digest() -> None:
             assert _invoke_render(package, retired, "x").returncode != 0
 
 
-def test_compaction_pressure_is_high_low_or_unknown_without_fact_channel() -> None:
-    package = ROOT / "tests/fixtures/situations/p1-no-trail"
-    pressure = json.dumps(
-        {
-            "compactions": 5,
-            "last_interval_min": 12,
-            "shrinking": True,
-            "high": True,
-            "explanation": "fixture",
-        },
-        separators=(",", ":"),
-    )
-
-    missing = json.loads(_render_text(package, "--json"))
-    missing_value = missing["when_values"]["attempt.compaction_pressure_high"][0]
-    assert missing_value["status"] == "unknown"
-    assert any(
-        item["slug"] == "attempt.record.handoff-due"
-        for item in missing["undetermined"]
-    )
-
-    high = json.loads(_render_text(package, "--compaction-pressure", pressure, "--json"))
-    assert _primary_slugs(high) == ["attempt.record.handoff-due"]
-    high_value = high["when_values"]["attempt.compaction_pressure_high"][0]
-    assert high_value["status"] == "known"
-    assert high_value["value"] is True
-
-    low_pressure = pressure.replace('"high":true', '"high":false')
-    low = json.loads(_render_text(package, "--compaction-pressure", low_pressure, "--json"))
-    assert _primary_slugs(low) == []
-    low_value = low["when_values"]["attempt.compaction_pressure_high"][0]
-    assert low_value["status"] == "known"
-    assert low_value["value"] is False
-
-
 def test_t9_removes_declaration_only_fact_keys() -> None:
-    removed = {
+    removed_fact_keys = {
         "attempt.handoff_or_long_task",
         "attempt.integration_carrier_available",
         "attempt.integration_evidence_available",
@@ -402,19 +323,23 @@ def test_t9_removes_declaration_only_fact_keys() -> None:
         "trail.checkpoint_refresh_needed",
         "trail.judgment_unfiled",
         "finding.closure_review_pending",
+        "review.canonical_summary",
+        "trail.anchor_mismatch",
+        "ticket.blocker_maybe_resolved",
+        "trail.checkpoint_projection_race",
+        "trail.envelope_valid",
+        "trail.reviewer_unavailable",
     }
-    computed = {
-        "package.validate.projection_drift",
-        "attempt.session_resumed",
+    removed_parsers = {
         "attempt.in_flight",
-        "attempt.terminal_coverage_complete",
-        "git.accepted_seam_changed",
+        "attempt.session_resumed",
+        "trail.checkpoint_projection_race",
+        "trail.decision_without_result",
+        "trail.has_investigate",
+        "trail.incomplete_count",
     }
-
-    assert removed.isdisjoint(situation.FACT_KEYS)
-    assert computed.isdisjoint(situation.FACT_KEYS)
-    assert computed <= situation.WHEN_PARSERS.keys()
-
+    assert removed_fact_keys.isdisjoint(situation.FACT_KEYS)
+    assert removed_parsers.isdisjoint(situation.WHEN_PARSERS.keys())
 
 def test_projection_drift_requires_structured_validation_result() -> None:
     package = ROOT / "tests/fixtures/situations/p1-no-trail"
@@ -458,92 +383,6 @@ def test_evaluate_row_uses_false_dominance_for_and_conditions(
     assert status == expected_status
     assert list(values) == ["test.first", "test.second"]
     assert bool(reasons) is (expected_status == "unknown")
-
-
-def _seam_context(
-    diff_names: list[str] | None,
-    *,
-    resolved_revision: str | None = "resolved-acceptance",
-) -> situation.FactContext:
-    reader = SimpleNamespace(
-        package_rel=None,
-        resolve_commit=lambda revision: resolved_revision,
-        diff_names=lambda base: diff_names,
-    )
-    state = situation.StateView(
-        raw={
-            "tickets": {
-                "TKT-01": {
-                    "state": "SATISFIED",
-                    "acceptance": {"revision": "accepted"},
-                }
-            }
-        },
-        valid=True,
-        error=None,
-        attempt_id="fixture-attempt",
-        ticket_ids=["TKT-01"],
-    )
-    snapshot = situation.Snapshot(
-        package=Path("."),
-        reader=reader,
-        state=state,
-        tickets={},
-        trail=situation.TrailView(True, []),
-        gate=situation.GateView(False, None, None),
-        findings=situation.FindingsView(False, "", []),
-        intake=situation.IntakeView(False, None),
-        validation_result=None,
-        compaction_pressure=None,
-        head="current-head",
-    )
-    return situation.FactContext(snapshot, "ticket", "TKT-01")
-
-
-def test_git_accepted_seam_changed_is_false_for_docs_only_diff() -> None:
-    context = _seam_context(["docs/usage.txt", "notes.md"])
-
-    fact = situation._when_git_accepted_seam_changed(context)
-
-    assert fact.known is True
-    assert fact.value is False
-
-
-def test_git_accepted_seam_changed_is_true_for_source_diff() -> None:
-    context = _seam_context(["docs/usage.txt", "src/engine.py"])
-
-    fact = situation._when_git_accepted_seam_changed(context)
-
-    assert fact.known is True
-    assert fact.value is True
-
-
-def test_git_accepted_seam_changed_is_unknown_when_acceptance_revision_cannot_resolve() -> None:
-    context = _seam_context(["src/engine.py"], resolved_revision=None)
-
-    fact = situation._when_git_accepted_seam_changed(context)
-
-    assert fact.known is False
-    assert "acceptance revision" in (fact.reason or "")
-
-
-def test_in_flight_ignores_removed_fact_override() -> None:
-    context = _coverage_context(
-        [
-            {
-                "subject": "attempt",
-                "kind": "fact",
-                "key": "attempt.in_flight",
-                "value": True,
-                "ts": "2026-09-07T12:00:00Z",
-            }
-        ]
-    )
-
-    fact = situation._when_attempt_in_flight(context)
-
-    assert fact.known is True
-    assert fact.value is False
 
 
 def _coverage_context(
@@ -645,105 +484,16 @@ def test_gate_without_attempt_is_unknown_for_all_current_gate_facts() -> None:
     )
     assert context.snapshot.gate.error == "gate.md 缺少 Attempt"
     assert context.snapshot.gate.verdict is None
-    for parser in (
-        situation._when_gate_terminal,
-        situation._when_gate_present,
-        situation._when_gate_verdict,
-        situation._when_gate_stage7_complete,
-    ):
-        assert parser(context).known is False
+    assert situation._when_gate_terminal(context).known is False
 
 
-def test_gate_present_is_false_when_only_a_prior_attempts_gate_exists() -> None:
-    # A leftover gate.md from an earlier Attempt must not read as "Gate
-    # present" for a newer Attempt that hasn't written its own Gate yet,
-    # otherwise `attempt.gate.missing` never fires.
-    context = _coverage_context(
-        [],
-        gate_verdict="blocked",
-        gate_attempt="old-attempt",
-        attempt_id="current-attempt",
-    )
-
-    fact = situation._when_gate_present(context)
-
-    assert fact.known is True
-    assert fact.value is False
-
-
-def test_gate_verdict_is_unknown_when_only_a_prior_attempts_gate_exists() -> None:
-    context = _coverage_context(
-        [],
-        gate_verdict="blocked",
-        gate_attempt="old-attempt",
-        attempt_id="current-attempt",
-    )
-
-    fact = situation._when_gate_verdict(context)
-
-    assert fact.known is False
-
-
-def test_gate_stage7_complete_is_false_when_only_a_prior_attempts_gate_exists() -> None:
-    # Even though the stale gate.md's own Durable Deltas section is filled in,
-    # it belongs to a prior Attempt, so the current Attempt has not completed
-    # Stage 7 and `attempt.gate.durable-delta-missing` must still be able to fire.
-    context = _coverage_context(
-        [],
-        gate_verdict="blocked",
-        gate_attempt="old-attempt",
-        gate_text="## Durable Deltas\n- some/path.md\n",
-        attempt_id="current-attempt",
-    )
-
-    fact = situation._when_gate_stage7_complete(context)
-
-    assert fact.known is True
-    assert fact.value is False
-
-
-@pytest.mark.parametrize("reason, expected", [("none", False), ("no durable project knowledge", True)])
-def test_gate_stage7_complete_keeps_legacy_reason_line_semantics(reason: str, expected: bool) -> None:
-    legacy = _coverage_context(
-        [],
-        gate_verdict="blocked",
-        gate_text=f"## Durable Deltas\n- Reason: {reason}\n",
-    )
-    current = _coverage_context(
-        [],
-        gate_verdict="blocked",
-        gate_text=f"## Durable Deltas\n- none\n- Reason: {reason}\n",
-    )
-
-    legacy_fact = situation._when_gate_stage7_complete(legacy)
-    current_fact = situation._when_gate_stage7_complete(current)
-
-    assert legacy_fact.value is expected
-    assert current_fact.value is expected
-
-
-def test_near_terminal_gate_is_false_when_only_a_prior_attempts_gate_exists() -> None:
-    # Tickets are not all terminal, so `near_terminal_gate` must fall through to
-    # the Gate check; a stale prior-Attempt Gate must not count, otherwise
-    # `attempt.disposition.findings-triage-pending` could fire on the wrong basis.
-    context = _coverage_context(
-        [],
-        ticket_state="PENDING",
-        gate_verdict="pass",
-        gate_attempt="old-attempt",
-        attempt_id="current-attempt",
-    )
-
-    fact = situation._when_attempt_near_terminal_gate(context)
-
-    assert fact.known is True
-    assert fact.value is False
-
-
-def _terminal_summary(*, safety=False, old_tracks=(), legacy_track_b=False):
+def _terminal_summary(*, safety=False, architecture=True, old_tracks=(), tracks=None):
     results = []
     reports = {}
-    for track in ("Track A", *(("Track B",) if legacy_track_b else ()), "Track C", *(("Track D",) if safety else ())):
+    if tracks is None:
+        tracks = ("Track A", "Track B", "Track C") if architecture else ("Track A", "Track C")
+    selected = (*tracks, *(("Track D",) if safety else ()))
+    for track in selected:
         reviewed_head = "old-head" if track in old_tracks else "current-head"
         artifact = f"execution/{track}.md"
         reports[artifact] = f"verdict: PASS\nreviewed-head: {reviewed_head}\nreview-run: run-1\nreview-track: {track}\n"
@@ -753,26 +503,33 @@ def _terminal_summary(*, safety=False, old_tracks=(), legacy_track_b=False):
             reports["execution/reuse.md"] = "run-1: old-head -> current-head; inputs unchanged"
         results.append(result)
     row = {"subject": "attempt", "kind": "fact", "ts": "2026-09-05T12:00:00Z", "key": "review.terminal_summary", "value": {
-        "reviewRunId": "run-1", "comparisonHead": "current-head", "safetyApplicable": safety, "results": results,
+        "reviewRunId": "run-1", "comparisonHead": "current-head", "safetyApplicable": safety,
+        "architectureApplicable": architecture, "results": results,
     }}
     return row, reports
 
 
-def test_terminal_coverage_accepts_a_c_results_without_safety_and_without_track_b():
+def test_terminal_coverage_accepts_a_b_c_results_without_safety():
     row, reports = _terminal_summary()
-    assert [result["track"] for result in row["value"]["results"]] == ["Track A", "Track C"]
+    assert [result["track"] for result in row["value"]["results"]] == ["Track A", "Track B", "Track C"]
     assert situation._when_attempt_terminal_coverage_complete(_coverage_context([row], reports=reports)).value is True
 
 
-def test_terminal_coverage_does_not_require_track_b_but_reads_legacy_track_b_results():
-    row, reports = _terminal_summary()
-    assert "Track B" not in {result["track"] for result in row["value"]["results"]}
+def test_terminal_coverage_requires_track_b_only_when_applicable():
+    row, reports = _terminal_summary(tracks=("Track A", "Track C"))
+    fact = situation._when_attempt_terminal_coverage_complete(_coverage_context([row], reports=reports))
+    assert fact.value is False
+    assert "Track B" in fact.reason
+    row, reports = _terminal_summary(architecture=False, tracks=("Track A", "Track C"))
     assert situation._when_attempt_terminal_coverage_complete(_coverage_context([row], reports=reports)).value is True
-    legacy_row, legacy_reports = _terminal_summary(legacy_track_b=True)
-    assert situation._when_attempt_terminal_coverage_complete(_coverage_context([legacy_row], reports=legacy_reports)).value is True
-    legacy_row["value"]["results"] = [r for r in legacy_row["value"]["results"] if r["track"] != "Track C"]
-    assert situation._when_attempt_terminal_coverage_complete(_coverage_context([legacy_row], reports=legacy_reports)).value is False
 
+
+def test_terminal_coverage_requires_architecture_applicability_field():
+    row, reports = _terminal_summary()
+    del row["value"]["architectureApplicable"]
+    fact = situation._when_attempt_terminal_coverage_complete(_coverage_context([row], reports=reports))
+    assert fact.value is False
+    assert "architectureApplicable" in fact.reason
 
 def test_terminal_coverage_requires_applicable_safety_result():
     row, reports = _terminal_summary(safety=True)
@@ -788,7 +545,7 @@ def test_terminal_coverage_does_not_accept_dispatch_or_legacy_boolean():
 
 
 def test_terminal_coverage_accepts_c_safety_reuse_with_same_run_evidence():
-    row, reports = _terminal_summary(safety=True, old_tracks=("Track C", "Track D"))
+    row, reports = _terminal_summary(safety=True, old_tracks=("Track B", "Track C", "Track D"))
     assert situation._when_attempt_terminal_coverage_complete(_coverage_context([row], reports=reports)).value is True
     del reports["execution/reuse.md"]
     assert situation._when_attempt_terminal_coverage_complete(_coverage_context([row], reports=reports)).value is False
@@ -835,7 +592,8 @@ def test_terminal_coverage_accepts_review_home_artifacts_without_local_files():
     row, _reports = _terminal_summary(old_tracks=("Track C",))
     for result in row["value"]["results"]:
         result["artifact"] = f"review-home:repo-hash/pkg-hash/initial/{result['track']}.md"
-    row["value"]["results"][1]["reuseEvidence"] = "review-home:repo-hash/pkg-hash/initial/reuse.md"
+        if result["track"] == "Track C":
+            result["reuseEvidence"] = "review-home:repo-hash/pkg-hash/initial/reuse.md"
     assert situation._when_attempt_terminal_coverage_complete(_coverage_context([row])).value is True
 
 
@@ -851,8 +609,38 @@ def test_terminal_coverage_rejects_uncertain_duplicate_or_malformed_results():
     assert situation._when_attempt_terminal_coverage_complete(_coverage_context([row], reports=reports)).value is False
 
 
+@pytest.mark.parametrize(
+    ("chosen", "expected_mode"),
+    sorted(situation.RETIRED_ACTION_MODES.items()),
+)
+def test_retired_action_mode_mismatch_is_rejected_by_dispatch_admission(chosen: str, expected_mode: str) -> None:
+    package = FIXTURES / "p1-multiple-ready"
+    base = {
+        "kind": "dispatch", "subject": "ticket:TKT-01", "dispatch_id": "d1",
+        "candidate_id": "c1", "resource_keys": [], "receipt": "worker-1",
+        "worker": "worker-1", "outcome": "RUNNING", "returned": False,
+    }
+    wrong_mode = "verify" if expected_mode == "implement" else "implement"
+
+    blockers = situation.dispatch_admission(package, {**base, "chosen": chosen, "mode": wrong_mode})
+
+    assert any(blocker.get("type") == "authorization" and "mode" in blocker.get("reason", "")
+               for blocker in blockers)
+    accepted = situation.dispatch_admission(package, {**base, "chosen": chosen, "mode": expected_mode})
+    assert not any(blocker.get("type") == "authorization" and "mode" in blocker.get("reason", "")
+                   for blocker in accepted)
+
+
 def test_hints_surface_dispatch_principles_at_decision_points() -> None:
-    held = json.loads(_render_text(FIXTURES / "p1-all-edges-held", "--json"))
+    with tempfile.TemporaryDirectory(dir=ROOT) as temporary:
+        package = Path(temporary) / "held"
+        shutil.copytree(FIXTURES / "p1-all-edges-held", package)
+        trail = package / "execution/fixture-attempt/trail.jsonl"
+        trail.parent.mkdir(parents=True, exist_ok=True)
+        trail.write_text(json.dumps({
+            "subject": "attempt", "kind": "escape", "deviation": "fixture", "reason": "fixture",
+        }) + "\n", encoding="utf-8")
+        held = json.loads(_render_text(package, "--json"))
     assert situation.IMPLEMENTATION_EDGE_HINT in held["hints"]
     assert situation.IN_FLIGHT_HINT not in held["hints"]
 

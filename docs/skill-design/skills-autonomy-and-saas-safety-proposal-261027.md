@@ -182,7 +182,7 @@ Knowledge Manager 将实践知识、稳定语义和环境改进分开，并由�
 
 ### 背景与未决事实
 
-当前 `do-review` 在形成 canonical ledger 后要求记录 `review.canonical_summary`，记录失败会使 canonicalization 不完整。相关记录既被进度统计读取，也被 `situation.py` 使用。仅凭名称不能将其认定为纯统计副本。
+原先 `do-review` 在形成 canonical ledger 后要求记录 `review.canonical_summary`，记录失败会使 canonicalization 不完整，相关记录被进度统计和 `situation.py` 读取；后续确认它只是统计投影，已与 `review_track_stats.py` 一并删除。
 
 ### 推荐调查与裁决方式
 

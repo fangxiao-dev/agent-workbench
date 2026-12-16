@@ -36,12 +36,6 @@ def save_state(path, state):
             os.unlink(temporary)
 
 
-def add_history(state, action, **extra):
-    entry = {"action": action, "ts": now()}
-    entry.update(extra)
-    state.setdefault("history", []).append(entry)
-
-
 def resolve_state_path(args):
     pkg = getattr(args, "pkg", None)
     state = getattr(args, "state", None)

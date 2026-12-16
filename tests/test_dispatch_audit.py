@@ -174,7 +174,7 @@ def test_audit_reads_numbered_archives_before_current_trail(audit_tmp_path: Path
 def test_fact_subject_key_and_missing_key_are_schema_violations(audit_tmp_path: Path) -> None:
     row = {
         "kind": "fact",
-        "subject": "trail.reviewer_unavailable",
+        "subject": "review.terminal_summary",
         "value": True,
         "ts": "2026-08-15T12:00:00Z",
     }

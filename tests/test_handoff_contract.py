@@ -64,5 +64,5 @@ def test_session_delivery_signals_are_retired_from_the_situation_table():
     text = (ROOT / "plugin-marketplace/plugins/impl-package/skills/dev-with-track/situations.yaml").read_text(encoding="utf-8")
     assert "attempt.record.handoff-recovery-needed" not in text
     assert "attempt.record.handoff-target-corrected" not in text
-    assert "attempt.record.anchor-mismatch" in text
-    assert "dev-with-track Restore" in text
+    assert "attempt.record.anchor-mismatch" not in text
+    assert "dev-with-track Restore" not in text

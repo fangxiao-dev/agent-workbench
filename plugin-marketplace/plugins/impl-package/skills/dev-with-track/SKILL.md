@@ -15,7 +15,7 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 
 `dev-loop status` 给出候选动作；主控选定动作时，本 Skill 回答其中需要判断的部分：
 
-- **依赖与重点**：`implementation` edge 阻止绑定未稳定语义的实现；`acceptance` edge 只阻止正式验收与状态宣称；`release` edge 在 Gate 前复核。Decision/Spec 能唯一裁决时按 implementation defect 处理；存在多个合理业务结果时请求 Owner。
+- **依赖与重点**：`implementation` edge 阻止绑定未稳定语义的实现；`acceptance` edge 只阻止正式验收与状态宣称；`release` edge 在 Gate 前复核。Decision/Spec 能唯一裁决时按 implementation defect 处理；来源缺失、含糊或冲突时不独断，先回 `/impl-package:req-align` 或补决定性证据；仍存在多个合理业务结果时请求 Owner，结论前不派 mutation。
 - **派发**：交给 `$dispatcher` 时提供业务目标、事实、授权、候选 subject、dependency、acceptance 与禁改范围；主控直接实现时遵守相同 write ownership、自证与独立 delta review。Progress/checkpoint 不授权 dispatch。已绑定包的 Claude 原生 `Agent` / `Task` 启动前按 [派发预登记](references/runtime-protocol.md#claude-原生派发预登记) 取得单次 permit，启动后再登记宿主回执。
 - **消费返回**：核对可归因 diff、evidence、residue、cleanup 与 review 状态；局部 `DONE`、`PASSED` 或 checkpoint PASS 只释放对应候选，不等于 Ticket/package 完成。finding 的等级、disposition、影响范围与期限由本 Skill 判断，结果用 package CLI 写入。
 
@@ -72,11 +72,11 @@ Plan/policy 或 Ticket Coverage 的 Required review 明确要求时同样产生 
 
 已确认 finding 可立即修、随相关下一步修或隔离并行修，由 Dispatcher 根据影响、资源和整合成本安排。延后不能放行依赖该缺陷的实现或验收。修复方向已失去可信边界、同一机制再次出现或影响跨多个 writer/入口/shared authority 时，先按 `/diagnosing-bugs` 定位；finding closure 仍归 do-review。
 
-terminal pass 要求 `review.terminal_summary` 支撑的 terminal-final coverage 明确完整（unknown 时拒绝），且阻断 findings 已闭合；启动条件与结果复用遵循 do-review。terminal-final 返回 FAIL/INCOMPLETE 后的下一步是 `fix` 加 `finding-closure`（一名 reviewer 只核对点名 findings），不是再起一轮 terminal-final；accepted findings 全部闭合、没有在途 fix、HEAD 不再变化时才在最终 HEAD 再起一次 terminal-final，C/Safety 按 admission 复用旧 PASS。Planned Verification 有须 Owner 本人验的项时，用 `$run-acceptance` 的走查记录模板登记通过标准与待 Owner 步骤。
+terminal pass 要求 `review.terminal_summary` 支撑的 terminal-final coverage 明确完整（unknown 时拒绝），且阻断 findings 已闭合；启动条件与结果复用遵循 do-review。terminal-final 返回 FAIL/INCOMPLETE 后的下一步是 `fix` 加 `finding-closure`（一名 reviewer 只核对点名 findings），不是再起一轮 terminal-final；accepted findings 全部闭合、没有在途 fix、HEAD 不再变化时才在最终 HEAD 再起一次 terminal-final，B/C/Safety 按 admission 复用旧 PASS。Planned Verification 有须 Owner 本人验的项时，用 `$run-acceptance` 的走查记录模板登记通过标准与待 Owner 步骤。
 
 ## Verify and Gate
 
-**【重要】收口顺序**（终审闭合前不要跑全量门禁）：实现与修复全部合入 → terminal-final（A/C/Safety）→ `fix` 加 `finding-closure` 直到 accepted findings 闭合 → 冻结 HEAD → 在冻结 HEAD 上取最终 Journey 走通与 Required Suites 证据（未受影响步骤按影响范围沿用）→ `gate pass`。最终证据不早于 terminal-final 闭合，否则修复会让证据失效；冻结后只允许非运行时提交（证据、文档、state）。此前的走查只作 rehearsal 与问题发现。
+**【重要】收口顺序**（终审闭合前不要跑全量门禁）：实现与修复全部合入 → terminal-final（A/C，按条件追加 Safety/Track B）→ `fix` 加 `finding-closure` 直到 accepted findings 闭合 → 冻结 HEAD → 在冻结 HEAD 上取最终 Journey 走通与 Required Suites 证据（未受影响步骤按影响范围沿用）→ `gate pass`。最终证据不早于 terminal-final 闭合，否则修复会让证据失效；冻结后只允许非运行时提交（证据、文档、state）。此前的走查只作 rehearsal 与问题发现。
 
 Gate 只判断 current Attempt：`blocked` 保持 active 并记录 gap/next action；`pass` 按 Journey 与 Required Suites 两层核对，并检查 Ticket/依赖、terminal-final review、Amendment、发布顺序和既有终态条件，必需事实缺失或 unknown 时拒绝；`fail|defer` 如实终结，后续实现进入 patch Attempt。
 
@@ -93,7 +93,7 @@ Completion claim 不能宽于 evidence；准备写 terminal pass 或声称 compl
 收尾顺序：后续提交使证据待复验时，先 `evidence impact --to HEAD` 分出需重跑与可沿用，重跑受影响的、直接执行它给出的 `carry-forward` 批量命令；写 `gate pass` 前先 `gate preflight`，一次看清全部缺口及修复命令，退出码 0 再 pass，别拿 `gate pass` 当探测。
 
 `gate pass` 前先确认机械前置条件，否则会被逐条拒绝：
-- `review.terminal_summary` 的 `comparisonHead` 是当前 HEAD 的完整 SHA，Track A 的 `reviewedHead` 必须是当前 HEAD，不能复用；C 和 Safety 可以凭 reuseEvidence 复用；例外：该 commit 到 HEAD 只改了本包目录、`docs/`、`.agents/`、`.claude/` 或 `.md`（可用环境变量 `IMPL_PACKAGE_NON_RUNTIME_PREFIXES=ops/,x/` 追加前缀）时各轨视为有效，只提交文档不必重审；`gate pass --commit` 成功后只把本包目录提交为一个无署名 commit；
+- `review.terminal_summary` 的 `comparisonHead` 是当前 HEAD 的完整 SHA，`safetyApplicable` 与 `architectureApplicable` 都必须显式给出布尔值；Track A 的 `reviewedHead` 必须是当前 HEAD，不能复用；B、C 和 Safety（适用时）可以凭 reuseEvidence 复用；例外：该 commit 到 HEAD 只改了本包目录、`docs/`、`.agents/`、`.claude/` 或 `.md`（可用环境变量 `IMPL_PACKAGE_NON_RUNTIME_PREFIXES=ops/,x/` 追加前缀）时各轨视为有效，只提交文档不必重审；`gate pass --commit` 成功后只把本包目录提交为一个无署名 commit；
 - 登记证据本身会推进 HEAD，所以收口按这个顺序一气做完：登记全部证据并提交 → 在新 HEAD 上写 `review.terminal_summary`（`comparisonHead` 取这个 HEAD）→ 立即 `gate preflight` → `gate pass`；中间不再插入其他提交；
 - ledger 是在另一个 worktree 打开的时候，`review_rounds.py export --apply` 带 `--package <当前包目录>`，否则证据会写进 ledger 头记录的那个 worktree；
 - 仓库存在 `docs/implementations/retired.json`（至少 `{"packages": []}`）；

@@ -1,6 +1,6 @@
 ---
 name: kickoff
-description: 新需求从探索到可开工的一键编排：先复述理解等 Owner 点头，再串 req-discover → 常驻 principal-engineer → req-align 设计审查 loop → impl-planning 计划审查，最后用人话汇报“可以开工”。由确定性 `scripts/kickoff.py` 状态机驱动主链、输入契约、角色登记、分诊轮次与阶段门禁。用户输入 /kickoff 或说“按老流程启动一个新需求”时使用。
+description: 新需求从探索到可开工的一键编排：先复述理解等 Owner 点头，再串 req-discover → req-align 设计审查 loop → impl-planning 计划审查，最后用人话汇报“可以开工”。由确定性 `scripts/kickoff.py` 状态机驱动主链、输入契约、角色登记、分诊轮次与阶段门禁。用户输入 /kickoff 或说“按老流程启动一个新需求”时使用。
 ---
 
 # Kickoff
@@ -9,10 +9,10 @@ description: 新需求从探索到可开工的一键编排：先复述理解等 
 
 ## 职责分工
 
-- **kickoff（Pipeline）**：编排主链、校验输入契约、维护角色池（PE / 设计审阅者 / 计划审阅者）、记录分诊轮次、阶段门禁、按阶段提示对应 Skill、硬原则与可选工具菜单（`optional_tools`，不卡门禁），为主设计师降载。
+- **kickoff（Pipeline）**：编排主链、校验输入契约、维护角色池（设计审阅者 / 计划审阅者）、记录分诊轮次、阶段门禁、按阶段提示对应 Skill、硬原则与可选工具菜单（`optional_tools`，不卡门禁），为主设计师降载。
 - **下游 Skill**：管单阶段怎么做与包内产物关系（`discover -> req-discover`，`align -> /impl-package:req-align`，由它调用 `/impl-package:decision` 与 `/impl-package:spec`，`plan -> /impl-package:impl-planning + /impl-package:plan-review`）。
 - **审阅者**：独立只读，负责挑全漏洞，不替 Owner 做业务取舍；`align`（Decision 与 Spec 合并为一次审阅）续用同一 `reviewer`，`plan` 按 `plan-review` 登记独立 `plan-reviewer`（支持多轨标签，便于后续推翻或复审时复用）。
-- **主控 + PE**：负责四类分诊（往下钻 / 根部裁剪+人工兜底 / 交 PE / 驳回）与根部裁剪，PE 贯穿 `discover` 至 `plan`。
+- **主控**：负责四类分诊（往下钻 / 根部裁剪+人工兜底 / 交 Owner / 驳回）与根部裁剪，业务取舍升级给 Owner。
 
 ## 主链
 
@@ -26,8 +26,8 @@ flowchart TD
     ready(["ready"])
 
     init -->|"discover=on<br/>owner_confirmed"| discover
-    init -.->|"discover=off<br/>owner_confirmed & pkg_bound & pe(if on)"| align
-    discover -->|"discover=on<br/>pkg_bound & pe(if on)"| align
+    init -.->|"discover=off<br/>owner_confirmed & pkg_bound"| align
+    discover -->|"discover=on<br/>pkg_bound"| align
     align -->|"plan=on<br/>reviewer & rounds>=1 & last=clean"| plan
     align -.->|"plan=off<br/>rounds>=1 & last=clean"| ready
     plan -->|"plan=on<br/>plan-reviewer & rounds>=1 & last=clean"| ready
@@ -49,30 +49,27 @@ flowchart TD
 # 1. 初始化（--pkg 直接绑定，或 --slug 暂存）
 python scripts/kickoff.py init --slug <slug> \
   --research <path|none> [--research ...] --prototype <path|none> \
-  [--discover on|off] [--pe on|off] [--plan on|off] [--goal ...] [--docs ...]
+  [--discover on|off] [--plan on|off] [--goal ...] [--docs ...]
 
 # 2. 复述对齐后，Owner 确认（唯一必停点）
-python scripts/kickoff.py confirm --state <path> --note "..."
+python scripts/kickoff.py confirm --state <path>
 
-# 3. 探索阶段登记常驻 PE
-python scripts/kickoff.py register --state <path> --role pe --agent-id <id>
-
-# 4. 暂存状态迁入包目录
+# 3. 暂存状态迁入包目录
 python scripts/kickoff.py bind-pkg --state <path> --pkg <dir>
 
-# 5. 设计/计划：登记审阅者并记录每轮分诊（--verdict 默认 open，复验清零后记 clean；回改上游合同加 --touched-upstream；补录历史阶段加 --backfill）
+# 4. 设计/计划：登记审阅者并记录每轮分诊（--verdict 默认 open，复验清零后记 clean；回改上游合同加 --touched-upstream；补录历史阶段加 --backfill）
 python scripts/kickoff.py register --pkg <dir> --role reviewer --agent-id <id>
 python scripts/kickoff.py register --pkg <dir> --role plan-reviewer --agent-id <id> [--label scope|risk|delivery]
 python scripts/kickoff.py round --pkg <dir> --stage align|plan \
-  --added N --cut N --pe N --rejected N --verdict open|clean [--touched-upstream] --summary "本轮分诊摘要"
+  --added N --cut N --owner N --rejected N --verdict open|clean [--touched-upstream] --summary "本轮分诊摘要"
 
-# 6. 过门进入下一阶段（门禁不满足会一次列出全部原因；可选 --artifact 登记产出路径）
+# 5. 过门进入下一阶段（门禁不满足会一次列出全部原因；可选 --artifact 登记产出路径）
 python scripts/kickoff.py advance discover|align|plan|ready --pkg <dir> [--artifact <path>]
 
-# 7. 随时查看状态与下一步有效命令
+# 6. 随时查看状态与下一步有效命令
 python scripts/kickoff.py status --pkg <dir>
 
-# 8. 从外部 pipeline.json 自动生成 / 同步主链 Mermaid 图（改动 pipeline.json 后执行）
+# 7. 从外部 pipeline.json 自动生成 / 同步主链 Mermaid 图（改动 pipeline.json 后执行）
 python scripts/kickoff.py diagram
 python scripts/kickoff.py diagram --sync-md SKILL.md
 python scripts/kickoff.py diagram --sync-md SKILL.md --check
@@ -81,17 +78,17 @@ python scripts/kickoff.py diagram --sync-md SKILL.md --check
 ## 门禁与熔断（由 CLI 强制，纯流程不解析下游文档）
 
 - 所有 `advance` 前必须 `owner_confirmed=true`。
-- 进 `align` 前必须已绑定包目录；`pe=on` 时必须已登记 PE。
+- 进 `align` 前必须已绑定包目录。
 - 进 `plan` 前：已登记 `reviewer`、align 至少 1 轮分诊且最后一轮 `--verdict clean`（Decision 与 Spec 同轮审阅，不分两次过门）；`plan=off` 时从 `align` 直接到 `ready`。
 - 进 `ready`（`plan=on`）前：已登记至少 1 名 `plan-reviewer`、plan 至少 1 轮分诊且最后一轮 `--verdict clean`。
 - `round` 默认校验 `--stage` 与当前阶段一致（防记串阶段）；补录历史阶段需显式传 `--backfill`；`plan` 阶段若回改上游合同加 `--touched-upstream` 触发重验提醒。
-- 替换已登记的 `pe` / `reviewer` 时 CLI 打出 `[警告]`，防止误开新代理破坏续用原则；`plan-reviewer` 支持多轨追加与可选 `--label`，不触发替换警告。
+- 替换已登记的 `reviewer` 时 CLI 打出 `[警告]`，防止误开新代理破坏续用原则；`plan-reviewer` 支持多轨追加与可选 `--label`，不触发替换警告。
 - 若传入 `--artifact <path>`，CLI 仅校验路径存在并登记到状态文件，不假设文件名也不解析文档内容（文档结构与内容由各阶段 skill 自行校验）。
-- 同一阶段连续 2 轮都 `added > 0` → CLI 打出 `[收敛警告]`，停下回看原型并过 PE 判断能否根部裁剪；同一阶段进入第 4 轮及以上 → CLI 打出 `[轮次提醒]`，确认是在收尾而非细节拉锯。
+- 同一阶段连续 2 轮都 `added > 0` → CLI 打出 `[收敛警告]`，停下回看原型，判断能否根部裁剪；同一阶段进入第 4 轮及以上 → CLI 打出 `[轮次提醒]`，确认是在收尾而非细节拉锯。
 
 各阶段硬原则与可选工具菜单（init / discover / align / plan / ready）由 `advance` 与 `status` 自动打印，按其执行即可。节点可选工具（`optional_tools`）仅在适用时机提示，不卡门禁；对应插件不存在时直接按声明的 `fallback` 回退。实施与收口期工具（如代码 diff 瘦身审阅、临时妥协账本扫描）不进入只管到 `ready` 的 `kickoff`，由下游实施或收口编排按需挂载。
 
 ## 升级规则
 
-只在 PE 也定不了的业务取舍、范围扩大、需要外部写入（push、PR、Staging/生产）时停下找 Owner。
+只在业务取舍、范围扩大、需要外部写入（push、PR、Staging/生产）时停下找 Owner。
 其余自行推进，最后按 `ready` 原则用人话统一汇报。

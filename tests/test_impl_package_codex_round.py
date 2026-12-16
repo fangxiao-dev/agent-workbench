@@ -124,3 +124,5 @@ def test_track_b_runs_like_the_other_tracks(tmp_path, monkeypatch, capsys):
     assert "architecture" in sent["Track B"] and "spec" not in sent["Track B"]
     fact = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert [result["track"] for result in fact["value"]["results"]] == ["Track A", "Track B", "Track C"]
+    assert fact["value"]["architectureApplicable"] is True
+    assert fact["value"]["safetyApplicable"] is False

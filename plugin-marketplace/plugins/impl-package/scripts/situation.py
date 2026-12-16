@@ -44,28 +44,21 @@ GLOBAL_BLOCKING_SLUGS = frozenset(
         "attempt.gate.terminal-frozen",
         "package.record.state-missing",
         "package.record.projection-drift",
-        "attempt.record.anchor-mismatch",
     }
 )
-DISPATCH_SCOPED_WHEN_KEYS = frozenset(
-    {"trail.decision_without_result", "trail.last_outcome", "trail.incomplete_count"}
-)
+RETIRED_ACTION_MODES = {
+    "dispatch-followup-investigate": "investigate",
+    "converge-shared-dependency": "implement",
+    "re-investigate": "investigate",
+    "run-revalidation": "verify",
+    "dispatch-work-lane-fixer": "fix",
+    "dispatch-direct-fixer": "fix",
+    "fresh-fix-invalid-envelope": "fix",
+}
 VALID_BASIS = {"cli", "prose", "observed"}
 SLUG_RE = re.compile(r"^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$")
 COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 PROTOCOLS_PATH = Path(__file__).resolve().parent / "impl_package_runtime" / "protocols.json"
-_PROTOCOL_PLACEHOLDERS = {
-    "{review_phase_values}": " | ".join(REVIEW_PHASE_VALUES),
-    "{review_track_values}": " | ".join(REVIEW_TRACK_VALUES),
-}
-_PROTOCOL_REQUIRED_PLACEHOLDERS = {
-    "attempt.review.terminal-coverage-incomplete": tuple(_PROTOCOL_PLACEHOLDERS),
-}
-assert set(_PROTOCOL_PLACEHOLDERS) == {
-    placeholder
-    for placeholders in _PROTOCOL_REQUIRED_PLACEHOLDERS.values()
-    for placeholder in placeholders
-}
 TICKET_ID_RE = re.compile(r"(?im)^[^\r\n]*Ticket ID[^：:\r\n]*[：:][ \t]*(?:\*\*)?[ \t]*([^\s*]+)")
 ATTEMPT_ID_RE = re.compile(r"(?im)^[^\r\n]*(?:Attempt ID|执行尝试 ID)[^：:\r\n]*[：:][ \t]*(?:\*\*)?[ \t]*([^\s*]+)")
 DEPENDENCY_HEADING_RE = re.compile(r"(?ms)^##\s+(?:阻塞依赖|Blocking Dependencies)\s*$\r?\n(.*?)(?=^##\s+|\Z)")
@@ -81,13 +74,7 @@ RETIRED_PACKAGES_REL = "docs/implementations/retired.json"
 FACT_KEYS = frozenset(
     {
         "review.dispatch_pending",
-        "ticket.blocker_maybe_resolved",
-        "review.canonical_summary",
         "review.terminal_summary",
-        "trail.anchor_mismatch",
-        "trail.checkpoint_projection_race",
-        "trail.envelope_valid",
-        "trail.reviewer_unavailable",
     }
 )
 
@@ -110,10 +97,6 @@ def describe_unknown_fact_keys(keys: tuple[str, ...]) -> str:
 def _unknown_fact_key_notice(keys: tuple[str, ...]) -> str:
     """The renderer ignores these rows rather than refusing to render."""
     return "trail.jsonl 含未知 fact key，已忽略这些行：" + describe_unknown_fact_keys(keys)
-
-# Only defaults that preserve the fail-closed direction belong here.  A key
-# absent from this mapping remains unknown when its fact channel is readable.
-FACT_DEFAULTS: dict[str, Any] = {}
 
 
 def candidate_subject_error(candidate: dict[str, Any], ticket_ids: Iterable[str], finding_ids: Iterable[str]) -> str | None:
@@ -307,27 +290,9 @@ def _load_protocols() -> dict[str, str]:
         assert isinstance(raw, dict)
         assert all(isinstance(key, str) and isinstance(value, str) for key, value in raw.items())
         assert isinstance(raw.get("default"), str)
-        for slug, placeholders in _PROTOCOL_REQUIRED_PLACEHOLDERS.items():
-            assert slug in raw
-            assert all(placeholder in raw[slug] for placeholder in placeholders)
-        protocols = {
-            key: _expand_protocol(value)
-            for key, value in raw.items()
-        }
-        assert all(
-            placeholder not in value
-            for value in protocols.values()
-            for placeholder in _PROTOCOL_PLACEHOLDERS
-        )
-        return protocols
+        return dict(raw)
     except AssertionError:
         return fallback
-
-
-def _expand_protocol(value: str) -> str:
-    for placeholder, replacement in _PROTOCOL_PLACEHOLDERS.items():
-        value = value.replace(placeholder, replacement)
-    return value
 
 
 _PROTOCOLS = _load_protocols()
@@ -349,19 +314,10 @@ class Candidate:
         return int(self.row["_row_index"])
 
     def action_rows(self) -> list[dict[str, Any]]:
-        actions = [dict(action) for action in self.row.get("actions", [])]
-        fact = self.when.get("attempt.journey_incomplete")
-        if self.slug == "attempt.accept.journey-incomplete" and fact and fact.reason:
-            for action in actions:
-                action["do"] = f"{action.get('do', '')}；{fact.reason}"
-        return actions
+        return [dict(action) for action in self.row.get("actions", [])]
 
     def protocol_text(self) -> str:
-        protocol = _PROTOCOLS.get(self.slug, _PROTOCOLS["default"])
-        fact = self.when.get("attempt.journey_incomplete")
-        if self.slug == "attempt.accept.journey-incomplete" and fact and fact.reason:
-            protocol = f"{protocol}；{fact.reason}"
-        return protocol
+        return _PROTOCOLS.get(self.slug, _PROTOCOLS["default"])
 
     def as_json(self) -> dict[str, Any]:
         actions = self.action_rows()
@@ -1753,15 +1709,6 @@ class FactContext:
     def unknown(self, reason: str) -> Fact:
         return Fact.unknown(reason)
 
-    def _missing_fact(self, key: str) -> Fact:
-        if not self.snapshot.trail.present or self.snapshot.trail.error:
-            return self.unknown("trail.jsonl 不存在或无法读取")
-        if self._trail_is_empty():
-            return self.unknown("trail.jsonl 没有事件")
-        if key in FACT_DEFAULTS:
-            value = FACT_DEFAULTS[key]
-            return _fact_value(value, reason=f"{key} 未声明，采用 fail-closed 缺省值 {value}")
-        return self.unknown(f"{key} 缺少 kind=fact 的显式声明")
 
     def state(self) -> dict[str, Any] | None:
         if not self.snapshot.state.valid:
@@ -1818,11 +1765,6 @@ class FactContext:
         trail = self.snapshot.trail
         return trail.error is None and (not trail.present or not trail.rows)
 
-    def _observation_rows(self, *, all_attempt_rows: bool = False) -> list[dict[str, Any]] | None:
-        rows = self._subject_rows(all_attempt_rows=all_attempt_rows)
-        if rows is None and self._trail_is_empty():
-            return []
-        return rows
 
     def _fact_subject_matches(self, subject: str | None) -> bool:
         if self.kind == "ticket":
@@ -1848,58 +1790,6 @@ class FactContext:
             value = value["value"]
         return _fact_value(value, ts=latest.ts, seq=latest.seq)
 
-    def _explicit(self, key: str) -> Fact | None:
-        typed = self._latest_fact(key)
-        if typed is not None:
-            return typed
-        rows = self._subject_rows()
-        if rows is not None:
-            aliases = (key, key.replace(".", "_"), key.rsplit(".", 1)[-1])
-            for row in reversed(rows):
-                containers: list[dict[str, Any]] = [row]
-                for name in ("facts", "when", "derived"):
-                    value = row.get(name)
-                    if isinstance(value, dict):
-                        containers.append(value)
-                for container in containers:
-                    for alias in aliases:
-                        if alias in container:
-                            parsed = container[alias]
-                            if isinstance(parsed, dict) and "value" in parsed:
-                                parsed = parsed["value"]
-                            return _fact_value(parsed)
-        if self.ticket is not None:
-            for alias in (key, key.replace(".", "_"), key.rsplit(".", 1)[-1]):
-                match = re.search(
-                    rf"(?im)^\s*[-*]?\s*`?{re.escape(alias)}`?\s*[:：=]\s*([^\n]+)",
-                    self.ticket.text,
-                )
-                if match:
-                    raw = match.group(1).strip().strip("`")
-                    boolean = _parse_bool(raw)
-                    return _fact_value(boolean if boolean is not None else raw)
-        return None
-
-    def _explicit_bool(self, key: str) -> Fact | None:
-        fact = self._explicit(key)
-        if fact is None:
-            return None
-        value = _parse_bool(fact.value)
-        if value is not None:
-            return _fact_value(value, ts=fact.ts, seq=fact.seq)
-        if fact.ts is not None or fact.seq is not None:
-            return Fact(None, False, f"{key} 的显式值不是布尔值", fact.ts, fact.seq)
-        return self.unknown(f"{key} 的显式值不是布尔值")
-
-    def active_checkpoint_present(self) -> Fact:
-        state = self.state()
-        if state is None:
-            return self.state_required() or self.unknown("state.json 无法判定")
-        checkpoints = state.get("activeCheckpoints", {})
-        if not isinstance(checkpoints, dict):
-            return self.unknown("activeCheckpoints 不是 object")
-        subject = self.subject
-        return _fact_value(subject in checkpoints)
 
     def _release(self, identifier: str, visiting: set[str] | None = None) -> bool | None:
         state = self.state()
@@ -1957,222 +1847,6 @@ class FactContext:
                 ready.append(identifier)
         return _fact_value(ready)
 
-    def last_outcome(self) -> Fact:
-        rows = self._observation_rows()
-        if rows is None:
-            return self.unknown("trail.jsonl 不存在或无法读取")
-        if self.dispatch_id is None and any(
-            _result_event(row) and not row.get("of") for row in rows
-        ):
-            return self.unknown("历史 worker result 缺少 of，不能按 dispatch 归属")
-        for row in reversed(rows):
-            if _result_event(row) and isinstance(row.get("outcome"), str):
-                return _fact_value(row["outcome"])
-        for row in reversed(rows):
-            if isinstance(row.get("outcome"), str):
-                return _fact_value(row["outcome"])
-        return _fact_value(None)
-
-    def _all_relevant_rows(self) -> list[dict[str, Any]] | None:
-        rows = self._subject_rows(all_attempt_rows=self.kind == "attempt")
-        if rows is None:
-            return None
-        if self.kind == "attempt":
-            return rows
-        return rows
-
-    def _actions_since_checkpoint(self) -> Fact:
-        rows = self._subject_rows()
-        if rows is None or self._trail_is_empty():
-            return self.unknown("trail.jsonl 不存在或无法读取")
-        checkpoint = self.active_checkpoint_present()
-        if checkpoint.known and not checkpoint.value:
-            return _fact_value(0)
-        markers = []
-        for index, row in enumerate(rows):
-            chosen = str(row.get("chosen", ""))
-            situation = str(row.get("situation", ""))
-            if (
-                _event_kind(row) == "checkpoint"
-                or "checkpoint" in chosen.lower()
-                or "checkpoint" in situation.lower()
-                or row.get("checkpoint") is True
-            ):
-                markers.append(index)
-        if markers:
-            return _fact_value(len(rows) - markers[-1] - 1)
-        if checkpoint.known and checkpoint.value:
-            # The active checkpoint is durable state.  A legacy session fact
-            # is only a compatibility declaration; every other typed fact or
-            # action is evidence that the resumed session has already moved.
-            def is_session_declaration(row: dict[str, Any]) -> bool:
-                if row.get("key") == "attempt.session_resumed":
-                    return True
-                facts = row.get("facts")
-                return isinstance(facts, dict) and set(facts) == {"attempt.session_resumed"}
-
-            return _fact_value(sum(1 for row in rows if not is_session_declaration(row)))
-        return _fact_value(0)
-
-    def _last_ticket_terminal_transition(self) -> Fact:
-        rows = self._subject_rows(all_attempt_rows=self.kind == "attempt")
-        if rows is None:
-            if self._trail_is_empty():
-                return _fact_value(False)
-            return self.unknown("trail.jsonl 不存在或无法读取")
-        if self._trail_is_empty():
-            return _fact_value(False)
-        transitions = [
-            row
-            for row in rows
-            if _event_kind(row) == "result"
-            and row.get("transition") == "ticket-state"
-            and isinstance(row.get("subject"), str)
-            and row["subject"].startswith("ticket:")
-        ]
-        if not transitions:
-            return _fact_value(False)
-        last = transitions[-1]
-        target = last.get("to", last.get("outcome"))
-        return _fact_value(isinstance(target, str) and target.upper() in {"SATISFIED", "RETIRED"})
-
-    def _open_dispatch(self) -> bool | None:
-        rows = self._subject_rows()
-        if rows is None or self._trail_is_empty():
-            return None
-        decisions = [row for row in rows if _event_kind(row) == "decision"]
-        results = {
-            str(row.get(name))
-            for row in rows
-            if _result_event(row)
-            for name in ("of", "decision", "dispatch_id", "dispatchId", "decision_id", "decisionId")
-            if row.get(name) is not None
-        }
-        for row in rows:
-            if _dispatch_is_running(row):
-                identifier = _event_identifier(row)
-                if identifier is None or identifier not in results:
-                    return True
-        for row in decisions:
-            chosen = str(row.get("chosen", ""))
-            identifier = _event_identifier(row)
-            if ("dispatch" in chosen or "sdd" in chosen) and identifier not in results:
-                return True
-        return False
-
-    def _trail_signal(self, key: str) -> Fact:
-        explicit = self._explicit_bool(key)
-        if explicit is not None:
-            return explicit
-        return self._missing_fact(key)
-
-    def _last_worker_mode(self) -> Fact:
-        explicit = self._explicit("trail.last_worker_mode")
-        if explicit is not None:
-            value = str(explicit.value).lower()
-            return _fact_value(value) if value in {"investigate", "implement", "fix", "verify", "review"} else explicit
-        rows = self._observation_rows()
-        if rows is None:
-            return self.unknown("trail.jsonl 不存在或无法读取")
-        for row in reversed(rows):
-            containers: list[dict[str, Any]] = [row]
-            for name in ("facts", "when", "derived", "worker", "envelope", "result"):
-                value = row.get(name)
-                if isinstance(value, dict):
-                    containers.append(value)
-            for container in containers:
-                for name in ("worker_mode", "workerMode", "mode"):
-                    value = container.get(name)
-                    if isinstance(value, str) and value.lower() in {"investigate", "implement", "fix", "verify", "review"}:
-                        return _fact_value(value.lower())
-            chosen = str(row.get("chosen", ""))
-            match = re.search(r"(?:worker[_ -]?mode|mode)\s*[:=]\s*(investigate|implement|fix|verify|review)\b", chosen, re.I)
-            if match:
-                return _fact_value(match.group(1).lower())
-        return _fact_value(None)
-
-    def _last_envelope_valid(self) -> Fact:
-        explicit = self._explicit_bool("trail.envelope_valid")
-        if explicit is not None:
-            return explicit
-        rows = self._subject_rows()
-        if rows is None:
-            return self.unknown("trail.jsonl 不存在或无法读取")
-        for row in reversed(rows):
-            containers: list[dict[str, Any]] = [row]
-            for name in ("facts", "when", "derived", "envelope", "result"):
-                value = row.get(name)
-                if isinstance(value, dict):
-                    containers.append(value)
-            for container in containers:
-                if "envelope_valid" in container or "envelopeValid" in container:
-                    value = container.get("envelope_valid", container.get("envelopeValid"))
-                    parsed = _parse_bool(value)
-                    return _fact_value(parsed) if parsed is not None else self.unknown("trail.envelope_valid 不是布尔值")
-        return self.unknown("trail.envelope_valid 没有列出的机械输入")
-
-    def _decision_without_result(self) -> Fact:
-        rows = self._observation_rows(all_attempt_rows=self.kind == "attempt")
-        if rows is None:
-            return self.unknown("trail.jsonl 不存在或无法读取")
-
-        if self.dispatch_id is None and any(
-            (_event_kind(row) == "dispatch" and not row.get("dispatch_id"))
-            or (_result_event(row) and not row.get("of"))
-            for row in rows
-        ):
-            return self.unknown("历史 dispatch/result 缺少关联 ID，不能聚合未返回状态")
-
-        decisions = {
-            identifier
-            for row in rows
-            if _event_kind(row) == "decision"
-            for identifier in [_event_identifier(row)]
-            if identifier is not None
-        }
-        results = {
-            str(row.get(name))
-            for row in rows
-            if _result_event(row)
-            for name in ("of", "decision", "dispatch_id", "dispatchId", "decision_id", "decisionId")
-            if row.get(name) is not None
-        }
-        pending_dispatch = any(
-            _dispatch_is_running(row)
-            and (_event_identifier(row) is None or _event_identifier(row) not in results)
-            for row in rows
-        )
-        return _fact_value(bool(decisions - results) or pending_dispatch)
-
-    def _incomplete_count(self) -> Fact:
-        rows = self._observation_rows()
-        if rows is None:
-            return self.unknown("trail.jsonl 不存在或无法读取")
-        if self.dispatch_id is None and any(
-            _result_event(row) and not row.get("of") for row in rows
-        ):
-            return self.unknown("历史 worker result 缺少 of，不能聚合 INCOMPLETE")
-        count = 0
-        for row in reversed(rows):
-            if not _result_event(row):
-                continue
-            if row.get("outcome") == "INCOMPLETE":
-                count += 1
-            else:
-                break
-        return _fact_value(count)
-
-    def _has_investigate(self) -> Fact:
-        rows = self._observation_rows(all_attempt_rows=self.kind == "attempt")
-        if rows is None:
-            return self.unknown("trail.jsonl 不存在或无法读取")
-        for row in rows:
-            situation = str(row.get("situation", ""))
-            chosen = str(row.get("chosen", ""))
-            outcome = str(row.get("outcome", ""))
-            if situation.startswith("ticket.investigate.") or "investigate" in chosen.lower() or outcome in {"EVIDENCE_GAP", "EVIDENCE_SUFFICIENT"}:
-                return _fact_value(True)
-        return _fact_value(False)
 
     def _has_investigate_dispatch(self) -> Fact:
         rows = self._subject_rows()
@@ -2220,52 +1894,11 @@ class FactContext:
             return _fact_value(False)
         return _fact_value(True)
 
-    def _finding_source(self) -> Fact:
-        rows = self._observation_rows()
-        if rows is None:
-            return self.unknown("trail.jsonl 不存在或无法读取")
-        for row in reversed(rows):
-            if isinstance(row.get("finding_source"), str):
-                return _fact_value(row["finding_source"])
-            if isinstance(row.get("findingSource"), str):
-                return _fact_value(row["findingSource"])
-        return _fact_value(None)
-
-    def _manual_or_explicit(self, key: str) -> Fact:
-        explicit = self._explicit_bool(key)
-        if explicit is not None:
-            return explicit
-        return self._missing_fact(key)
-
-    def _finding(self) -> FindingInfo | None:
-        if self.kind != "finding":
-            return None
-        for finding in self.snapshot.findings.findings:
-            if finding.identifier == self.identifier:
-                return finding
-        return None
-
-    def _git_since_last_trail(self) -> tuple[str | None, bool | None]:
-        rows = self._subject_rows()
-        if rows is None:
-            return None, None
-        for row in reversed(rows):
-            head = row.get("head")
-            if isinstance(head, str) and head:
-                if self.snapshot.head is None:
-                    return head, None
-                return head, head != self.snapshot.head
-        return None, None
-
 
 # Every non-manual `when` key has a named parser.  Keep this registry explicit:
 # check() uses it as the implementation coverage contract for the YAML table.
 def _when_package_state_invalid(context: FactContext) -> Fact:
     return _fact_value(not context.snapshot.state.valid, context.snapshot.state.error)
-
-
-def _when_package_references_live_package(context: FactContext) -> Fact:
-    return _live_package_reference_fact(context.snapshot.reader)
 
 
 def _load_validation_result(spec: str | None) -> ValidationResult | None:
@@ -2357,88 +1990,13 @@ def _when_package_validate_projection_drift(context: FactContext) -> Fact:
     return context.unknown("缺少结构化 validation result")
 
 
-def _v36_acceptance_fact(context: FactContext, key: str) -> Fact:
+def _when_attempt_walking_skeleton_overdue(context: FactContext) -> Fact:
     status = context.journey_acceptance_status()
     if status is None:
         return _fact_value(False)
     if isinstance(status, Fact):
         return status
-    if key == "attempt.journey_incomplete":
-        incomplete = any(row["reach"] < row["total"] for row in status["journeys"])
-        rehearsal_complete = any(
-            row["rehearsalReach"] == row["total"] and row["reach"] < row["total"]
-            for row in status["journeys"]
-        )
-        reason = "API 预演已走通，仍需页面/文件/记录证据" if rehearsal_complete else None
-        return _fact_value(incomplete, reason=reason)
-    if key == "attempt.walking_skeleton_overdue":
-        return _fact_value(status["walkingSkeletonOverdue"])
-    if key == "attempt.required_suite_missing":
-        return _fact_value(any(not row["valid"] for row in status["suites"]))
-    if key == "attempt.evidence_revalidation_pending":
-        return _fact_value(bool(status["staleEvidence"]))
-    if key == "attempt.amendment_pending_or_unregistered":
-        return _fact_value(bool(status["pendingAmendments"] or status["unregisteredAmendments"]))
-    if key == "attempt.release_order_missing":
-        return _fact_value(status["releaseRequired"] and not status["releaseValid"])
-    return context.unknown(f"不支持的 3.6 acceptance fact：{key}")
-
-
-def _when_attempt_journey_incomplete(context: FactContext) -> Fact:
-    return _v36_acceptance_fact(context, "attempt.journey_incomplete")
-
-
-def _when_attempt_walking_skeleton_overdue(context: FactContext) -> Fact:
-    return _v36_acceptance_fact(context, "attempt.walking_skeleton_overdue")
-
-
-def _when_attempt_required_suite_missing(context: FactContext) -> Fact:
-    return _v36_acceptance_fact(context, "attempt.required_suite_missing")
-
-
-def _when_attempt_evidence_revalidation_pending(context: FactContext) -> Fact:
-    return _v36_acceptance_fact(context, "attempt.evidence_revalidation_pending")
-
-
-def _when_attempt_amendment_pending_or_unregistered(context: FactContext) -> Fact:
-    return _v36_acceptance_fact(context, "attempt.amendment_pending_or_unregistered")
-
-
-def _when_attempt_release_order_missing(context: FactContext) -> Fact:
-    return _v36_acceptance_fact(context, "attempt.release_order_missing")
-
-
-def _when_attempt_session_resumed(context: FactContext) -> Fact:
-    if context.snapshot.trail.error:
-        return context.unknown(context.snapshot.trail.error)
-    checkpoint = context.active_checkpoint_present()
-    if not checkpoint.known:
-        return checkpoint
-    if not checkpoint.value:
-        return _fact_value(False)
-    actions = context._actions_since_checkpoint()
-    if not actions.known:
-        return actions
-    return _fact_value(actions.value == 0)
-
-
-def _when_attempt_compaction_pressure_high(context: FactContext) -> Fact:
-    pressure = context.snapshot.compaction_pressure
-    if pressure is None:
-        return context.unknown("缺少结构化 compaction pressure")
-    return _fact_value(pressure.high)
-
-
-def _when_attempt_active_checkpoint_present(context: FactContext) -> Fact:
-    return context.active_checkpoint_present()
-
-
-def _when_trail_actions_since_checkpoint(context: FactContext) -> Fact:
-    return context._actions_since_checkpoint()
-
-
-def _when_trail_last_ticket_terminal_transition(context: FactContext) -> Fact:
-    return context._last_ticket_terminal_transition()
+    return _fact_value(status["walkingSkeletonOverdue"])
 
 
 def _gate_attempt_matches(context: FactContext, gate: GateView) -> Fact | bool:
@@ -2483,29 +2041,6 @@ def _when_attempt_ready_ticket_count(context: FactContext) -> Fact:
     return _fact_value(len(ready.value))
 
 
-def _when_attempt_in_flight(context: FactContext) -> Fact:
-    value = context._open_dispatch()
-    return _fact_value(value) if value is not None else context.unknown("trail.jsonl 不存在或无法读取")
-
-
-def _when_attempt_has_pending_ticket(context: FactContext) -> Fact:
-    state = context.state()
-    if state is None:
-        return context.state_required() or context.unknown("state.json 无法判定")
-    rows = state.get("tickets", {})
-    return _fact_value(any(isinstance(row, dict) and row.get("state") == "PENDING" for row in rows.values()))
-
-
-def _when_attempt_implementation_edges_held(context: FactContext) -> Fact:
-    ready = context.ready_ticket_ids()
-    pending = _when_attempt_has_pending_ticket(context)
-    if not ready.known:
-        return ready
-    if not pending.known:
-        return pending
-    return _fact_value(bool(pending.value) and len(ready.value) == 0)
-
-
 def _when_attempt_all_tickets_terminal(context: FactContext) -> Fact:
     state = context.state()
     if state is None:
@@ -2525,177 +2060,12 @@ def _when_ticket_state(context: FactContext) -> Fact:
     return _fact_value(row.get("state"))
 
 
-def _when_ticket_blocker_maybe_resolved(context: FactContext) -> Fact:
-    return context._manual_or_explicit("ticket.blocker_maybe_resolved")
-
-
-def _when_trail_has_investigate(context: FactContext) -> Fact:
-    return context._has_investigate()
-
-
 def _when_ticket_investigation_carrier_present(context: FactContext) -> Fact:
     return context._investigation_carrier_present()
 
 
 def _when_ticket_investigation_context_clear(context: FactContext) -> Fact:
     return context._investigation_context_clear()
-
-
-def _when_trail_last_outcome(context: FactContext) -> Fact:
-    return context.last_outcome()
-
-
-def _when_trail_anchor_mismatch(context: FactContext) -> Fact:
-    return context._trail_signal("trail.anchor_mismatch")
-
-
-def _when_trail_checkpoint_projection_race(context: FactContext) -> Fact:
-    return context._trail_signal("trail.checkpoint_projection_race")
-
-
-def _when_trail_reviewer_unavailable(context: FactContext) -> Fact:
-    return context._trail_signal("trail.reviewer_unavailable")
-
-
-def _when_trail_decision_without_result(context: FactContext) -> Fact:
-    return context._decision_without_result()
-
-
-def _when_trail_incomplete_count(context: FactContext) -> Fact:
-    return context._incomplete_count()
-
-
-def _when_trail_last_worker_mode(context: FactContext) -> Fact:
-    return context._last_worker_mode()
-
-
-def _when_trail_envelope_valid(context: FactContext) -> Fact:
-    return context._last_envelope_valid()
-
-
-def _when_trail_finding_source(context: FactContext) -> Fact:
-    return context._finding_source()
-
-
-def _resolved_satisfied_acceptance_revision(context: FactContext) -> Fact:
-    if context.kind != "ticket":
-        return context.unknown("该 key 需要 ticket subject")
-    row = context.state_ticket()
-    if not isinstance(row, dict) or row.get("state") != "SATISFIED":
-        return _fact_value(None)
-    acceptance = row.get("acceptance")
-    if not isinstance(acceptance, dict) or not isinstance(acceptance.get("revision"), str):
-        return context.unknown("SATISFIED Ticket 缺少 acceptance revision")
-    resolved = context.snapshot.reader.resolve_commit(acceptance["revision"])
-    if resolved is None:
-        return context.unknown("acceptance revision 不是当前 Git 可解析 commit")
-    return _fact_value(resolved)
-
-
-def _when_git_acceptance_revision_diverged(context: FactContext) -> Fact:
-    if context.snapshot.head is None:
-        return context.unknown("Git HEAD 无法读取")
-    acceptance_revision = _resolved_satisfied_acceptance_revision(context)
-    if not acceptance_revision.known:
-        return acceptance_revision
-    if acceptance_revision.value is None:
-        return _fact_value(False)
-    return _fact_value(acceptance_revision.value != context.snapshot.head)
-
-
-def _diff_has_source_changes(context: FactContext, base: str, *, label: str) -> Fact:
-    names = context.snapshot.reader.diff_names(base)
-    if names is None:
-        return context.unknown(f"无法读取 {label} 到当前 HEAD 的 Git diff")
-    if not names:
-        return context.unknown(f"{label} 到当前 HEAD 的 Git diff 为空，无法判定是否有源码变化")
-    package_prefix = context.snapshot.reader.package_rel.as_posix() if context.snapshot.reader.package_rel else ""
-    for name in names:
-        relative = name.replace("\\", "/")
-        if package_prefix and relative.startswith(package_prefix + "/"):
-            relative = relative[len(package_prefix) + 1 :]
-        path = PurePosixPath(relative)
-        if relative == "docs" or relative.startswith("docs/"):
-            continue
-        if path.suffix.lower() == ".md":
-            continue
-        return _fact_value(True)
-    return _fact_value(False)
-
-
-def _when_git_accepted_seam_changed(context: FactContext) -> Fact:
-    if context.snapshot.head is None:
-        return context.unknown("Git HEAD 无法读取")
-    acceptance_revision = _resolved_satisfied_acceptance_revision(context)
-    if not acceptance_revision.known:
-        return acceptance_revision
-    if acceptance_revision.value is None:
-        return _fact_value(False)
-    return _diff_has_source_changes(context, acceptance_revision.value, label="acceptance revision")
-
-
-def _when_git_head_advanced_since_last_trail(context: FactContext) -> Fact:
-    _, advanced = context._git_since_last_trail()
-    return _fact_value(advanced) if advanced is not None else context.unknown("没有可用于比较的 trail head")
-
-
-def _when_ticket_revalidation_pending(context: FactContext) -> Fact:
-    return _when_ticket_state(context)
-
-
-def _when_finding_review_track(context: FactContext) -> Fact:
-    finding = context._finding()
-    if not context.snapshot.findings.present:
-        return context.unknown("execution-findings.md 不存在或无法读取")
-    if finding is None:
-        return context.unknown("找不到该 finding 的结构化记录")
-    return _fact_value(finding.track)
-
-
-def _when_finding_source_recheck_pending(context: FactContext) -> Fact:
-    finding = context._finding()
-    if not context.snapshot.findings.present:
-        return context.unknown("execution-findings.md 不存在或无法读取")
-    if finding is None:
-        return context.unknown("找不到该 finding 的结构化记录")
-    return _fact_value(finding.source_recheck_pending)
-
-
-def _when_finding_grading_pending(context: FactContext) -> Fact:
-    finding = context._finding()
-    if not context.snapshot.findings.present:
-        return context.unknown("execution-findings.md 不存在或无法读取")
-    if finding is None:
-        return context.unknown("找不到该 finding 的结构化记录")
-    return _fact_value(finding.grading_pending)
-
-
-def _when_findings_triage_pending(context: FactContext) -> Fact:
-    findings = context.snapshot.findings
-    if not findings.present:
-        return context.unknown("execution-findings.md 不存在或无法读取")
-    if findings.error:
-        return context.unknown(findings.error)
-    return _fact_value(any(finding.triage_pending for finding in findings.findings))
-
-
-def _when_attempt_near_terminal_gate(context: FactContext) -> Fact:
-    terminal = _when_attempt_all_tickets_terminal(context)
-    if not terminal.known:
-        return terminal
-    if terminal.value:
-        return _fact_value(True)
-    gate = context.snapshot.gate
-    if gate.error:
-        return context.unknown(gate.error)
-    if not gate.present:
-        return _fact_value(False)
-    match = _gate_attempt_matches(context, gate)
-    if isinstance(match, Fact):
-        return match
-    if not match:
-        return _fact_value(False)
-    return _fact_value(gate.verdict is not None)
 
 
 TERMINAL_SUMMARY_HINT = "用 trail append 写入该 fact，最小示例见 `impl_package_state.py --package <package> trail append --help`"
@@ -2726,18 +2096,20 @@ def _when_attempt_terminal_coverage_complete(context: FactContext) -> Fact:
 
     if not head or (summary.get("comparisonHead") != head and not head_drift_non_runtime(summary.get("comparisonHead"))):
         return _fact_value(False, f"terminal_summary.comparisonHead 是 {summary.get('comparisonHead')!r}，必须等于当前 HEAD 完整 SHA {head!r}")
-    if not isinstance(summary.get("safetyApplicable"), bool):
-        return _fact_value(False, "terminal_summary.safetyApplicable 缺失或不是布尔值（true 时还需要 Track D 的 PASS）")
+    for field, track in (("safetyApplicable", "Track D"), ("architectureApplicable", "Track B")):
+        if not isinstance(summary.get(field), bool):
+            return _fact_value(False, f"terminal_summary.{field} 缺失或不是布尔值（true 时还需要 {track} 的 PASS）")
     run_id = summary.get("reviewRunId")
     results = summary.get("results")
     if not isinstance(run_id, str) or not run_id.strip():
         return _fact_value(False, "terminal_summary.reviewRunId 缺失或为空")
     if not isinstance(results, list):
         return _fact_value(False, "terminal_summary.results 缺失或不是数组；每轨一项 {track, verdict, reviewedHead, artifact}")
-    # Track B is the optional architecture checkpoint (old trails: the retired standards track); never required.
     required = {"Track A", "Track C"}
     if summary["safetyApplicable"]:
         required.add("Track D")
+    if summary["architectureApplicable"]:
+        required.add("Track B")
     by_track = {}
     for result in results:
         if not isinstance(result, dict) or not isinstance(result.get("track"), str) or result["track"] not in REVIEW_TRACKS:
@@ -2785,140 +2157,16 @@ def _when_attempt_terminal_coverage_complete(context: FactContext) -> Fact:
     return _fact_value(True)
 
 
-def _when_gate_stage7_complete(context: FactContext) -> Fact:
-    gate = context.snapshot.gate
-    if not gate.present:
-        return context.unknown("gate.md 不存在")
-    if gate.error:
-        return context.unknown(gate.error)
-    match = _gate_attempt_matches(context, gate)
-    if isinstance(match, Fact):
-        return match
-    if not match:
-        return _fact_value(False)
-    durable = re.search(r"(?ms)^##\s+Durable Deltas\s*$\n(.*?)(?=^##\s+|\Z)", gate.text)
-    if durable is None:
-        return _fact_value(False)
-    body = durable.group(1)
-    return _fact_value(bool(re.search(r"(?m)^-\s+(?!none\b|Reason:\s*none\b).+", body, re.I)))
-
-
-def _when_attempt_terminal_gate_pending(context: FactContext) -> Fact:
-    terminal = _when_attempt_all_tickets_terminal(context)
-    if not terminal.known:
-        return terminal
-    if not terminal.value:
-        return _fact_value(False)
-    gate_terminal = _when_gate_terminal(context)
-    if not gate_terminal.known:
-        return gate_terminal
-    return _fact_value(not gate_terminal.value)
-
-
-def _when_gate_verdict(context: FactContext) -> Fact:
-    gate = context.snapshot.gate
-    if gate.error:
-        return context.unknown(gate.error)
-    if not gate.present:
-        return context.unknown("gate.md 不存在")
-    match = _gate_attempt_matches(context, gate)
-    if isinstance(match, Fact):
-        return match
-    if not match:
-        return context.unknown("gate.md 记录的是上一个 Attempt 的 verdict，当前 Attempt 尚未写 Gate")
-    if gate.verdict is None:
-        return context.unknown("gate.md 的 verdict 无法解析")
-    return _fact_value(gate.verdict)
-
-
-def _when_gate_present(context: FactContext) -> Fact:
-    gate = context.snapshot.gate
-    if not gate.present:
-        return _fact_value(False)
-    match = _gate_attempt_matches(context, gate)
-    if isinstance(match, Fact):
-        return match
-    return _fact_value(match)
-
-
-def _when_git_contract_changed_since_last_trail(context: FactContext) -> Fact:
-    base, advanced = context._git_since_last_trail()
-    if base is None:
-        return context.unknown("没有可用于比较的 trail head")
-    if advanced is False:
-        return _fact_value(False)
-    names = context.snapshot.reader.diff_names(base)
-    if names is None:
-        return context.unknown("无法读取 trail head 到当前 HEAD 的 Git diff")
-    package_prefix = context.snapshot.reader.package_rel.as_posix() if context.snapshot.reader.package_rel else ""
-    contract_names = {"plan.md", "spec.md", "contract-design.md", "decision.md"}
-    for name in names:
-        relative = name[len(package_prefix) + 1 :] if package_prefix and name.startswith(package_prefix + "/") else name
-        if relative in contract_names or relative.startswith("tickets/"):
-            return _fact_value(True)
-    return _fact_value(False)
-
-
-def _when_intake_has_backlog(context: FactContext) -> Fact:
-    intake = context.snapshot.intake
-    if not intake.present:
-        return context.unknown("intake 队列不存在")
-    if intake.error:
-        return context.unknown(intake.error)
-    assert intake.has_backlog is not None
-    return _fact_value(intake.has_backlog)
-
-
 WHEN_PARSERS: dict[str, Callable[[FactContext], Fact]] = {
     "package.state_invalid": _when_package_state_invalid,
-    "package.references.live_package": _when_package_references_live_package,
     "package.validate.projection_drift": _when_package_validate_projection_drift,
-    "attempt.journey_incomplete": _when_attempt_journey_incomplete,
-    "attempt.walking_skeleton_overdue": _when_attempt_walking_skeleton_overdue,
-    "attempt.required_suite_missing": _when_attempt_required_suite_missing,
-    "attempt.evidence_revalidation_pending": _when_attempt_evidence_revalidation_pending,
-    "attempt.amendment_pending_or_unregistered": _when_attempt_amendment_pending_or_unregistered,
-    "attempt.release_order_missing": _when_attempt_release_order_missing,
-    "attempt.session_resumed": _when_attempt_session_resumed,
-    "attempt.compaction_pressure_high": _when_attempt_compaction_pressure_high,
-    "attempt.active_checkpoint_present": _when_attempt_active_checkpoint_present,
-    "trail.actions_since_checkpoint": _when_trail_actions_since_checkpoint,
-    "trail.last_ticket_terminal_transition": _when_trail_last_ticket_terminal_transition,
     "gate.terminal": _when_gate_terminal,
     "attempt.ready_ticket_count": _when_attempt_ready_ticket_count,
-    "attempt.in_flight": _when_attempt_in_flight,
-    "attempt.has_pending_ticket": _when_attempt_has_pending_ticket,
-    "attempt.implementation_edges_held": _when_attempt_implementation_edges_held,
-    "attempt.all_tickets_terminal": _when_attempt_all_tickets_terminal,
+    "attempt.walking_skeleton_overdue": _when_attempt_walking_skeleton_overdue,
     "ticket.state": _when_ticket_state,
-    "ticket.blocker_maybe_resolved": _when_ticket_blocker_maybe_resolved,
-    "trail.has_investigate": _when_trail_has_investigate,
     "ticket.investigation_carrier_present": _when_ticket_investigation_carrier_present,
     "ticket.investigation_context_clear": _when_ticket_investigation_context_clear,
-    "trail.last_outcome": _when_trail_last_outcome,
-    "trail.anchor_mismatch": _when_trail_anchor_mismatch,
-    "trail.checkpoint_projection_race": _when_trail_checkpoint_projection_race,
-    "trail.reviewer_unavailable": _when_trail_reviewer_unavailable,
-    "trail.decision_without_result": _when_trail_decision_without_result,
-    "trail.incomplete_count": _when_trail_incomplete_count,
-    "trail.last_worker_mode": _when_trail_last_worker_mode,
-    "trail.envelope_valid": _when_trail_envelope_valid,
-    "trail.finding_source": _when_trail_finding_source,
-    "git.acceptance_revision_diverged": _when_git_acceptance_revision_diverged,
-    "git.head_advanced_since_last_trail": _when_git_head_advanced_since_last_trail,
-    "finding.review_track": _when_finding_review_track,
-    "finding.source_recheck_pending": _when_finding_source_recheck_pending,
-    "finding.grading_pending": _when_finding_grading_pending,
-    "findings.triage_pending": _when_findings_triage_pending,
-    "attempt.near_terminal_gate": _when_attempt_near_terminal_gate,
     "attempt.terminal_coverage_complete": _when_attempt_terminal_coverage_complete,
-    "gate.stage7_complete": _when_gate_stage7_complete,
-    "attempt.terminal_gate_pending": _when_attempt_terminal_gate_pending,
-    "gate.present": _when_gate_present,
-    "gate.verdict": _when_gate_verdict,
-    "git.accepted_seam_changed": _when_git_accepted_seam_changed,
-    "git.contract_changed_since_last_trail": _when_git_contract_changed_since_last_trail,
-    "intake.has_backlog": _when_intake_has_backlog,
 }
 
 
@@ -3204,10 +2452,7 @@ def _collect_when_values(
         elif prefix == "finding":
             selected = [context for context in contexts.values() if context.kind == "finding"]
         elif prefix == "trail":
-            if key in DISPATCH_SCOPED_WHEN_KEYS:
-                selected = _dispatch_contexts(snapshot)
-            else:
-                selected = [context for context in contexts.values() if context.kind in {"attempt", "ticket", "finding"}]
+            selected = [context for context in contexts.values() if context.kind in {"attempt", "ticket", "finding"}]
         elif prefix == "package":
             selected = [contexts.get("package")]
         elif prefix in {"attempt", "gate", "git", "findings", "intake"}:
@@ -3256,30 +2501,6 @@ def _candidate_sort_key(candidate: Candidate, layer_by_slug: dict[str, int], p0_
         candidate.row_index,
         candidate.subject,
     )
-
-
-def _dispatch_contexts(snapshot: Snapshot) -> list[FactContext]:
-    contexts: list[FactContext] = []
-    latest: dict[str, dict[str, Any]] = {}
-    for row in snapshot.trail.rows:
-        if _event_kind(row) != "dispatch":
-            continue
-        ident = row.get("dispatch_id")
-        if isinstance(ident, str):
-            key = row.get("candidate_id") if isinstance(row.get("candidate_id"), str) else ident
-            latest[key] = row
-    for row in latest.values():
-        dispatch_id = row.get("dispatch_id")
-        subject = row.get("subject")
-        if not isinstance(dispatch_id, str) or not dispatch_id.strip() or not isinstance(subject, str):
-            continue
-        if subject.startswith("ticket:"):
-            contexts.append(FactContext(snapshot, "ticket", subject.split(":", 1)[1], dispatch_id))
-        elif subject.startswith("finding:"):
-            contexts.append(FactContext(snapshot, "finding", subject.split(":", 1)[1], dispatch_id))
-        elif subject == "attempt":
-            contexts.append(FactContext(snapshot, "attempt", snapshot.state.attempt_id or "attempt", dispatch_id))
-    return contexts
 
 
 def _action_mode(action: dict[str, Any]) -> str | None:
@@ -3452,16 +2673,11 @@ def _derive(table: TableModel, snapshot: Snapshot) -> dict[str, Any]:
     ]
     candidates: list[Candidate] = []
     undetermined: list[Undetermined] = []
-    dispatch_contexts = _dispatch_contexts(snapshot)
-    by_slug = {row["slug"]: row for row in table.rows}
     for row in _rows_for_diagnostics(table):
         if row.get("when") == "manual":
             continue
         object_name = str(row["slug"]).split(".", 1)[0]
-        when = row.get("when")
-        dispatch_scoped = isinstance(when, dict) and bool(DISPATCH_SCOPED_WHEN_KEYS & when.keys())
-        row_contexts = dispatch_contexts if dispatch_scoped and dispatch_contexts else list(contexts.values())
-        for context in row_contexts:
+        for context in contexts.values():
             subject = (
                 f"{context.subject}@{context.dispatch_id}"
                 if context.dispatch_id is not None
@@ -3571,10 +2787,9 @@ def _situation_hints(candidates: list[Any], runnable: list[dict[str, Any]],
     hints: list[str] = []
     if in_flight and runnable:
         hints.append(IN_FLIGHT_HINT)
-    edge_held = any(candidate.slug == "attempt.readiness.all-edges-held" for candidate in candidates)
     edge_withheld = any(blocker.get("kind") == "implementation-dependency"
                         for item in withheld for blocker in item.get("blockers", []))
-    if edge_held or edge_withheld:
+    if edge_withheld:
         hints.append(IMPLEMENTATION_EDGE_HINT)
     return hints
 
@@ -3595,6 +2810,10 @@ def dispatch_admission(
     item = {**event, "action_id": event["chosen"]}
     actions = [{"subject": event["subject"], "action_id": action.get("id"), "mode": _action_mode(action)}
                for row in table.rows for action in row.get("actions", [])]
+    actions.extend(
+        {"subject": event["subject"], "action_id": action_id, "mode": mode}
+        for action_id, mode in RETIRED_ACTION_MODES.items()
+    )
     blockers = _dispatch_blockers(snapshot, item, actions, _open_dispatches(snapshot))
     projection = _derive(table, snapshot)
     blockers.extend({"type": "foundation", "reason": entry["slug"]} for entry in projection["blocking"])

@@ -77,7 +77,7 @@ For UNCERTAIN:
 
 ## Track B Architecture Brief
 
-可选的 `terminal-final` 附加轨（`--track "Track B"`）。Track B 在新包里是 architecture checkpoint；旧 trail 中已退役的 standards Track B 仍只读、不必需。独立 leaf（`review-track-architecture`）读取 reviewer registry 指定的 `architecture`，选择 `review` mode 的 Package checkpoint，按 terminal checkpoint 只答 Q1–Q3。报告沿用四行头：`verdict:` 取 checkpoint 的 PASS/FAIL（证据不足时按通用 leaf 合同报告 UNCERTAIN），`review-track: Track B`；每个 fail 的问题在 `## Findings` 写一行 `- <slug> | <file>:<line> | <severity> | <sentence>`，severity 由审阅者按影响给，没有 fail 写 `findings: none`。
+条件轨（`--track "Track B"`；与 Safety 同为条件轨，触发比 Safety 更敏感：diff 或合同触及页面/路由、对外 API/DTO、持久化模型/schema、跨模块接缝或公开读模型、编排层或新增模块/依赖、跨入口共享组件时适用，拿不准按适用处理；`initial` 与 `terminal-final` 同用，终审需显式记录是否适用及依据）。Track B 在新包里是 architecture checkpoint；旧 trail 中已退役的 standards Track B 仍只读、不必需。独立 leaf（`review-track-architecture`）读取 reviewer registry 指定的 `architecture`，选择 `review` mode 的 Package checkpoint，按 terminal checkpoint 只答 Q1–Q3。报告沿用四行头：`verdict:` 取 checkpoint 的 PASS/FAIL（证据不足时按通用 leaf 合同报告 UNCERTAIN），`review-track: Track B`；每个 fail 的问题在 `## Findings` 写一行 `- <slug> | <file>:<line> | <severity> | <sentence>`，severity 由审阅者按影响给，没有 fail 写 `findings: none`。
 
 ## Accepted Track C Source Recheck Brief
 

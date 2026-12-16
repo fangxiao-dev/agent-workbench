@@ -21,13 +21,6 @@ def test_suite_cover_paths() -> None:
     assert impact.suite_cover_paths("pnpm test --spec x.test.ts") is None  # bare file has no directory
 
 
-def test_journey_cover_tokens() -> None:
-    step = lambda op, obs: {"operationEntry": op, "observationSurface": obs}  # noqa: E731
-    assert impact.journey_cover_tokens([step("打开 /employees/new", "app/employees/page.tsx")]) == ["/employees/new", "app/employees/page.tsx"]
-    assert impact.journey_cover_tokens([step("点击“完成”", "Review 页记录")]) is None
-    assert impact.journey_cover_tokens([step("点击 covers: app/billing", "页面")]) == ["app/billing"]
-
-
 def _seed(tmp_path: Path):
     repo, package, rev = _init_v36(tmp_path)
     spec = package / "spec.md"

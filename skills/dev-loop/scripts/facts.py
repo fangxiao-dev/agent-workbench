@@ -248,6 +248,50 @@ def read_situation(package: str | Path) -> tuple[dict | None, str | None]:
             sys.path.remove(scripts)
 
 
+def read_terminal_coverage(package: Path) -> dict:
+    """Latest terminal review coverage fact from state/trail; failures stay explicitly unknown."""
+    source = _situation_path()
+    scripts = str(source.parent)
+    inserted = scripts not in sys.path
+    if inserted:
+        sys.path.insert(0, scripts)
+    try:
+        module = _load_situation_module(source)
+        fact = module.terminal_coverage_fact(Path(package).expanduser().absolute())
+        if not fact.known:
+            return {"known": False, "reason": fact.reason or "terminal coverage 无法判定"}
+        return {"known": True, "value": bool(fact.value)}
+    except Exception as error:
+        return {"known": False, "reason": f"terminal coverage 读取失败：{error}"}
+    finally:
+        if inserted:
+            sys.path.remove(scripts)
+
+
+def read_acceptance_gaps(package: Path, state: dict | None, head: str | None) -> dict:
+    """Acceptance/evidence gaps derived from state, Spec and Git; failures stay explicitly unknown."""
+    if not isinstance(state, dict):
+        return {"known": False, "reason": "state.json 不可用"}
+    if not isinstance(head, str) or not head:
+        return {"known": False, "reason": "Git HEAD 未知"}
+    try:
+        runtime = _package_engine_module()
+        summary = runtime._validate_state(package, state, projections=False, validate_live_artifacts=False)
+        status = runtime._v36_acceptance_status(
+            package, state, summary, head, attempt_active=not summary["_lifecycle"].frozen,
+        )
+        gaps = {
+            "journey_incomplete": any(row["reach"] < row["total"] for row in status["journeys"]),
+            "required_suite_missing": any(not row["valid"] for row in status["suites"]),
+            "evidence_revalidation_pending": bool(status["staleEvidence"]),
+            "amendment_pending_or_unregistered": bool(status["pendingAmendments"] or status["unregisteredAmendments"]),
+            "release_order_missing": status["releaseRequired"] and not status["releaseValid"],
+        }
+    except Exception as error:
+        return {"known": False, "reason": f"acceptance 事实读取失败：{error}"}
+    return {"known": True, "gaps": gaps}
+
+
 def _review_directories(package: Path) -> list[Path]:
     """Legacy package-local review dir plus the derived external dir for the current Attempt."""
     directories = []
@@ -394,6 +438,7 @@ def _dispatches_from_trail(rows: list[dict]) -> list[dict]:
                 returned.add(dispatch_id)
     return [{"dispatch_id": dispatch_id, "candidate_id": row.get("candidate_id"),
              "subject": row.get("subject"), "mode": row.get("mode"), "worker": row.get("worker"),
+             "receipt": row.get("receipt"),
              "returned": dispatch_id in returned,
              "dispatched_at": row.get("ts") if isinstance(row.get("ts"), str) else None,
              "seq": row.get("seq")}
@@ -460,9 +505,17 @@ def read_facts(package: str | Path) -> dict:
     dispatches, code_returns, trail_error = _current_attempt_dispatches(root, state)
     if trail_error:
         warnings.append(trail_error)
+    tickets = state.get("tickets", {}) if isinstance(state, dict) else {}
+    all_terminal = bool(tickets) and all(
+        isinstance(row, dict) and row.get("state") in {"SATISFIED", "RETIRED"}
+        for row in tickets.values()
+    )
+    head = (projection or {}).get("head") if isinstance(projection, dict) else None
     return {"unregistered_amendments": read_unregistered_amendments(root), "projection": projection,
             "projection_status": "confirmed" if projection is not None else "undetermined",
             "state": state, "state_status": state_status, "rounds": rounds,
+            "acceptance_gaps": read_acceptance_gaps(root, state, head),
+            "terminal_coverage": read_terminal_coverage(root) if all_terminal else None,
             "formal_review": _formal_review_facts(root, state), "dispatches": dispatches,
             "code_returns": code_returns,
             "trail_status": "undetermined" if trail_error else "confirmed",

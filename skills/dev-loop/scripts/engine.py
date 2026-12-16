@@ -1,4 +1,4 @@
-"""Build package status snapshots and apply per-package route updates."""
+"""Build read-only package status snapshots."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ from pathlib import Path
 
 from . import agents, batches, closeout, facts
 from .facts import BAD_VERDICTS, read_facts, read_ticket_dependencies
-from .store import load_profile, save_profile
 
+IN_FLIGHT_TIMEOUT_MINUTES = 60
 STATUS_VALUES = {"done", "active", "pending", "blocked", "attention"}
 PIPELINE_PATH = Path(__file__).resolve().parents[1] / "pipeline.json"
 
@@ -32,13 +32,6 @@ def load_pipeline() -> dict:
 
 PIPELINE = load_pipeline()
 PIPELINE_STAGES = tuple(stage["id"] for stage in PIPELINE["stages"])
-
-
-def _projection_matches(facts: dict) -> tuple[dict | None, set[str]]:
-    projection = facts.get("projection")
-    rows = [row for key in ("matches", "blocking", "runnable", "withheld")
-            for row in (projection or {}).get(key, []) if isinstance(row, dict)]
-    return projection, {row.get("slug") for row in rows}
 
 
 def _rounds_path_key(path: object, package: str | Path | None = None) -> Path | None:
@@ -116,12 +109,16 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
     all_terminal = bool(ticket_states) and all(value in {"SATISFIED", "RETIRED"} for value in ticket_states)
     has_active_ticket = any(value in {"PENDING", "NEEDS-REVALIDATION"} for value in ticket_states)
     has_blocked_ticket = "BLOCKED" in ticket_states
-    projection, slugs = _projection_matches(facts)
-    gate = ((projection or {}).get("sources") or {}).get("gate") or {}
+    projection = facts.get("projection")
+    projection = projection if isinstance(projection, dict) else {}
+    gate = (projection.get("sources") or {}).get("gate") or {}
     verdict = gate.get("verdict")
+    gate_present = gate.get("present")
+    if gate_present is None:
+        gate_present = verdict is not None
     projection_status = facts.get("projection_status")
     gate_authoritative_pass = (projection_status == "confirmed" and verdict == "pass"
-                               and gate.get("error") is None)
+                               and gate.get("error") is None and bool(gate_present))
     returns = facts.get("uncovered_returns", facts.get("pending_returns", []))
     batch_rows = batch_rows or []
     rounds = current_rounds(facts, batch_rows, package)
@@ -146,14 +143,53 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
     review_failed = bool(review and any(track.get("verdict") in BAD_VERDICTS
                                         for track in review.get("tracks", [])
                                         if isinstance(track.get("verdict"), str)))
-    acceptance_pending = any(isinstance(slug, str) and slug.startswith("attempt.accept.")
-                             and slug != "attempt.accept.all-tickets-terminal" for slug in slugs)
+    preflight = facts.get("gate_preflight")
+    preflight_counts = preflight.get("counts") if isinstance(preflight, dict) else None
+    preflight_counts = preflight_counts if isinstance(preflight_counts, dict) else {}
+    acceptance_unknown_reason = None
+    if "acceptance_gaps" in facts:
+        acceptance_gaps = facts.get("acceptance_gaps")
+        if isinstance(acceptance_gaps, dict) and "known" in acceptance_gaps:
+            if acceptance_gaps.get("known") is True and isinstance(acceptance_gaps.get("gaps"), dict):
+                acceptance_pending = any(bool(value) for value in acceptance_gaps["gaps"].values())
+            else:
+                acceptance_pending = False
+                acceptance_unknown_reason = str(acceptance_gaps.get("reason") or "acceptance 事实未知")
+        elif isinstance(acceptance_gaps, dict):
+            acceptance_pending = any(bool(value) for value in acceptance_gaps.values())
+        else:
+            acceptance_pending = False
+            acceptance_unknown_reason = "acceptance 事实未知"
+    else:
+        acceptance_pending = any(preflight_counts.get(name, 0)
+                                 for name in ("journey", "suite", "stale", "amendment", "release"))
+    coverage = facts.get("terminal_coverage")
+    coverage_unknown_reason = None
+    coverage_incomplete = False
+    if isinstance(coverage, dict):
+        if coverage.get("known") is False:
+            coverage_unknown_reason = str(coverage.get("reason") or "terminal coverage 未知")
+        elif coverage.get("known") is True:
+            value = coverage.get("value")
+            if value is False:
+                coverage_incomplete = True
+            elif value is None and all_terminal:
+                coverage_unknown_reason = "terminal coverage 事实未知"
+        else:
+            coverage_unknown_reason = "terminal coverage 事实格式无效"
+    elif coverage is False:
+        coverage_incomplete = True
+    elif coverage is None:
+        if all_terminal:
+            coverage_unknown_reason = "terminal coverage 事实缺失（未知）"
+    elif coverage is not True:
+        coverage_unknown_reason = "terminal coverage 事实格式无效"
+    terminal_coverage_incomplete = coverage_incomplete or bool(preflight_counts.get("review", 0))
     if facts.get("state_status") != "confirmed":
         intake = ("attention", "Package state 未确认")
         ticket_stage = ("attention", "Ticket 状态缺失或未确认")
     else:
-        intake = (("active", "Situation 标出 intake backlog") if "package.record.intake-backlog" in slugs
-                  else ("done", "state.json 与 Ticket 集合可读"))
+        intake = ("done", "state.json 与 Ticket 集合可读")
         if not ticket_states:
             ticket_stage = ("attention", "没有可判定的 Ticket 状态")
         elif all_terminal:
@@ -165,10 +201,8 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
         else:
             ticket_stage = ("attention", "Ticket 状态无法归类")
     open_batches = [row for row in batch_rows if row.get("status") == "open"]
-    triaged_batches = [row for row in batch_rows if row.get("status") == "triaged"]
     tickets_incomplete = facts.get("state_status") == "confirmed" and bool(ticket_states) and not all_terminal
-    early_terminal_review = tickets_incomplete and (
-        bool(final_rounds) or "attempt.review.terminal-coverage-incomplete" in slugs)
+    early_terminal_review = tickets_incomplete and bool(final_rounds)
     if ambiguous_final_source:
         review_stage = ("attention", "多个 terminal-final 文件来源冲突或不明，请主控核对对应终审文件")
     elif early_terminal_review:
@@ -189,13 +223,13 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
         elif isinstance(summary, dict) and summary.get("open_findings_count", 0) > 0:
             review_stage = ("attention", "审阅批次仍有 open findings，待主控分诊")
         elif isinstance(summary, dict) and summary.get("converged") is True:
-            review_stage = ("active", "审阅轮次已收敛，待主控逐票核对并更新批次")
+            review_stage = ("active", "审阅轮次已收敛，待主控逐票核对并导出")
         else:
             review_stage = ("active", f"有 {len(open_batches)} 个 open 审阅批次处理中")
-    elif triaged_batches:
-        review_stage = ("attention", f"有 {len(triaged_batches)} 个已分诊批次待关闭")
-    elif "attempt.review.terminal-coverage-incomplete" in slugs:
-        review_stage = ("active", "Situation 要求补齐 terminal-final coverage")
+    elif coverage_unknown_reason:
+        review_stage = ("attention", f"terminal coverage 未知：{coverage_unknown_reason}，不能确认终审完成")
+    elif terminal_coverage_incomplete:
+        review_stage = ("active", "terminal-final coverage 不完整，需补齐 terminal-final coverage")
     elif all_terminal and review_converged:
         review_stage = ("done", "terminal-final 收齐 PASS 且无 open findings")
     elif review_failed:
@@ -210,29 +244,39 @@ def derive_pipeline(facts: dict, batch_rows: list[dict] | None = None,
         review_stage = ("attention", "缺少已确认的 terminal-final 收敛摘要")
     else:
         review_stage = ("pending", "Ticket 尚未全部收口")
-    gate_signals = {"attempt.gate.verdict-undecided", "attempt.gate.durable-delta-missing"}
-    gate_conflict_slugs = gate_signals | {"attempt.gate.missing", "attempt.review.terminal-coverage-incomplete"}
-    gate_conflict = acceptance_pending or bool(slugs.intersection(gate_conflict_slugs))
-    if projection_status != "confirmed" and not gate_authoritative_pass:
+    gate_conflict = (acceptance_pending or terminal_coverage_incomplete
+                     or acceptance_unknown_reason is not None or coverage_unknown_reason is not None
+                     or (verdict == "pass" and not gate_present))
+    if acceptance_unknown_reason:
+        verify_stage = ("attention", f"验收事实未知：{acceptance_unknown_reason}，不能确认最终验证")
+    elif coverage_unknown_reason:
+        verify_stage = ("attention", f"terminal coverage 未知：{coverage_unknown_reason}，不能确认最终验证")
+    elif terminal_coverage_incomplete:
+        verify_stage = ("attention", "terminal-final coverage 不完整，不能确认最终验证")
+    elif projection_status != "confirmed" and not gate_authoritative_pass:
         verify_stage = ("attention", "Situation projection 未确认，不能确认最终验证")
-    elif verdict == "pass" and gate_conflict:
-        verify_stage = ("attention", "Gate pass 与当前 Situation 缺口冲突，需主控核对")
+    elif verdict == "pass" and (gate_conflict or gate.get("error") is not None or not gate_present):
+        verify_stage = ("attention", "Gate pass 与当前缺口冲突，需主控核对")
     elif gate_authoritative_pass:
         verify_stage = ("done", "Gate pass 证明最终验证已完成")
     elif review_converged and acceptance_pending:
-        verify_stage = ("active", "Situation 标出未完成 acceptance/evidence")
-    elif review_converged and (slugs.intersection(gate_signals) or bool(verdict)):
-        verify_stage = ("done", "Situation 已推进至 Gate")
-    elif review_converged and "attempt.gate.missing" in slugs:
+        verify_stage = ("active", "仍有未完成的 acceptance/evidence 缺口")
+    elif review_converged and gate_present and verdict is not None:
+        verify_stage = ("done", "Gate 已有结论")
+    elif review_converged and not gate_present:
         verify_stage = ("active", "终审已收敛，确认最终验证并准备 Gate")
     elif review_converged:
         verify_stage = ("active", "终审已收敛，等待最终验证事实")
     else:
         verify_stage = ("pending", "等待 terminal-final 审阅收敛。【重要】收口顺序：终审闭合 → 冻结 HEAD → Journey 走查 → 全量门禁；终审闭合前不要跑全量门禁")
-    if projection_status != "confirmed" and not gate_authoritative_pass:
+    if acceptance_unknown_reason:
+        gate_stage = ("attention", f"验收事实未知：{acceptance_unknown_reason}，不能确认 Gate 状态")
+    elif coverage_unknown_reason:
+        gate_stage = ("attention", f"terminal coverage 未知：{coverage_unknown_reason}，不能确认 Gate 状态")
+    elif projection_status != "confirmed" and not gate_authoritative_pass:
         gate_stage = ("attention", "Situation projection 未确认，不能确认 Gate 状态")
-    elif verdict == "pass" and gate_conflict:
-        gate_stage = ("attention", "Gate pass 与当前 Situation 缺口冲突，需主控核对")
+    elif verdict == "pass" and (gate_conflict or gate.get("error") is not None or not gate_present):
+        gate_stage = ("attention", "Gate pass 与当前缺口冲突，需主控核对")
     elif gate_authoritative_pass:
         gate_stage = ("done", "Gate verdict 为 pass")
     elif verdict in {"fail", "blocked", "defer"}:
@@ -272,7 +316,7 @@ def _review_batch(return_id: str, batch_view: dict) -> dict | None:
         if matched:
             return matched
     matches = [row for row in batch_view.get("items", [])
-               if isinstance(row, dict) and row.get("status") in {"open", "triaged", "closed"}
+               if isinstance(row, dict) and row.get("status") in {"open", "closed"}
                and return_id in row.get("returns", [])]
     return matches[0] if len(matches) == 1 else None
 
@@ -310,11 +354,8 @@ def _review_round_state(batch: dict | None, package: str | Path, attempt: str | 
         return "verify", summary
     if summary.get("closed") is not True:
         return "wait", summary
-    # triaged 只表示分诊做完，正式审阅是否完成以 do-review 的组收敛为准
     if batch.get("status") == "closed" or summary.get("converged") is True:
         return "complete", summary
-    if batch.get("status") == "triaged":
-        return "continue", summary
     tracks = summary.get("tracks", [])
     has_non_pass = any(isinstance(track, dict) and track.get("verdict") is not None
                        and track.get("verdict") != "PASS" for track in tracks)
@@ -400,13 +441,10 @@ def _review_actions(facts: dict, batch_view: dict, situation: dict,
                             "reason": reason, "important": True, "kind": "pending-return"})
         elif round_state == "verify-unlinked":
             rounds_file = summary.get("path") if isinstance(summary, dict) else "当前 Attempt reviews"
-            batch_id = batch.get("batch_id") if isinstance(batch, dict) else None
-            association = (f"用 dev-loop batch update --batch-id {batch_id} --rounds-file {rounds_file} 关联"
-                           if batch_id else
-                           f"确认对应 ledger 头已登记 Tickets（{rounds_file}）；确有额外信息时再 dev-loop batch update --rounds-file {rounds_file} 关联")
+            association = f"确认对应 ledger 头已登记 Tickets（{rounds_file}）"
             actions.append({"object": ticket, "return_id": return_id,
                             "skill": "/impl-package:do-review", "command": "核对已有审阅轮次",
-                            "reason": f"{ticket} 已有未关联到 batch 的审阅轮次；核对后{association}，再继续，不要重复开轮。",
+                            "reason": f"{ticket} 已有未关联到批次的审阅轮次；核对后{association}，再继续，不要重复开轮。",
                             "important": False, "kind": "pending-return"})
         elif round_state == "verify":
             actions.append({"object": ticket, "return_id": return_id,
@@ -474,7 +512,7 @@ def _review_actions(facts: dict, batch_view: dict, situation: dict,
                                                str(action.get("return_id", ""))))
 
 
-def _in_flight_view(dispatches: list[dict], timeout_minutes: int) -> list[dict]:
+def _in_flight_view(dispatches: list[dict]) -> list[dict]:
     now = datetime.now(timezone.utc)
     result = []
     for dispatch in dispatches:
@@ -489,7 +527,7 @@ def _in_flight_view(dispatches: list[dict], timeout_minutes: int) -> list[dict]:
         except (OverflowError, TypeError, ValueError):
             waiting = None
         worker = dispatch.get("worker") or "unconfirmed"
-        important = waiting is not None and waiting > timeout_minutes
+        important = waiting is not None and waiting > IN_FLIGHT_TIMEOUT_MINUTES
         row = {"object": dispatch.get("subject") or "attempt", "dispatch_id": dispatch.get("dispatch_id"),
                "candidate_id": dispatch.get("candidate_id"), "worker": worker,
                "dispatched_at": timestamp, "waiting_minutes": waiting, "important": important}
@@ -497,11 +535,6 @@ def _in_flight_view(dispatches: list[dict], timeout_minutes: int) -> list[dict]:
             row["alert"] = (f"【重要】{worker} 派出 {waiting} 分钟未返回：核对代理是否仍在运行、消息是否送达，再决定续派或替换。")
         result.append(row)
     return result
-
-
-def _in_flight_timeout(profile: dict) -> int:
-    value = profile.get("in_flight_timeout_minutes", 60)
-    return value if type(value) is int and value > 0 else 60
 
 
 def _next_step(facts: dict, stages: list[dict], batch_view: dict,
@@ -526,18 +559,9 @@ def _next_step(facts: dict, stages: list[dict], batch_view: dict,
             if summary.get("status") == "undetermined":
                 return {"command": "核对审阅批次 rounds 文件", "reason": f"{row.get('batch_id')} 摘要状态为 undetermined"}
             if summary.get("converged"):
-                return {"command": "dev-loop batch update --status triaged",
-                        "reason": f"{row.get('batch_id')} 已收敛；逐票核对并补充 ticket_notes 后更新状态"}
-            return {"command": "/impl-package:do-review", "reason": f"继续处理 open 审阅批次 {row.get('batch_id')}"}
-        if row.get("status") == "triaged":
-            summary = row.get("rounds_summary") or {}
-            if not summary:
-                return {"command": "核对审阅批次 rounds 文件",
-                        "reason": f"{row.get('batch_id')} 已分诊但没有轮次摘要，无法确认审阅组是否收敛"}
-            if summary.get("converged") is not True:
                 return {"command": "/impl-package:do-review",
-                        "reason": f"{row.get('batch_id')} 已分诊，但审阅组尚未收敛：{summary.get('group_next_action') or '按 do-review 复验或开新组'}"}
-            return {"command": "dev-loop batch close", "reason": f"{row.get('batch_id')} 已分诊且审阅组收敛，核对逐票备注后关闭批次"}
+                        "reason": f"{row.get('batch_id')} 已收敛；逐票核对并完成导出"}
+            return {"command": "/impl-package:do-review", "reason": f"继续处理 open 审阅批次 {row.get('batch_id')}"}
     commands = {"intake": "dev-with-track：核对 intake queue", "tickets": "/impl-package:dev-with-track",
                 "final-review": "/impl-package:do-review phase=terminal-final",
                 "final-verify": "/impl-package:dev-with-track Verify", "gate": "/impl-package:dev-with-track Gate",
@@ -558,9 +582,8 @@ def _ticket_edges(row: dict, declared: list) -> list[dict]:
 
 def status_view(package: str | Path) -> dict:
     """Return the complete read-only package snapshot for either renderer."""
-    profile, profile_error = load_profile(package)
     facts = read_facts(package)
-    batch_view = batches.status_view(profile, facts.get("pending_returns", []), package,
+    batch_view = batches.status_view(facts.get("pending_returns", []), package,
                                      facts.get("code_returns", []))
     facts = {**facts, "uncovered_returns": batch_view["uncovered_returns"]}
     stages = derive_pipeline(facts, batch_view["items"], package)
@@ -586,14 +609,8 @@ def status_view(package: str | Path) -> dict:
                         if isinstance(row, dict) and row.get("state") == name)
               for name in ("PENDING", "BLOCKED", "NEEDS-REVALIDATION", "SATISFIED", "RETIRED")}
     warnings = list(facts["warnings"]) + batch_view.get("warnings", [])
-    if profile_error:
-        warnings.append(profile_error)
-    agent_view = agents.status_view(profile, facts.get("dispatches", []))
-    timeout_minutes = _in_flight_timeout(profile)
-    in_flight = _in_flight_view(facts.get("dispatches", []), timeout_minutes)
-    routing_hint = "路由仅影响后续建议，不改写已有 agent 记录。"
-    if not profile["routing"].get("implementer"):
-        routing_hint += " 未配置实施代理路由时，默认回退：实施代理连续 502 停滞时可换 terra high 接手同一 worktree，并用 agent replace 登记。"
+    agent_view = agents.status_view(facts.get("dispatches", []))
+    in_flight = _in_flight_view(facts.get("dispatches", []))
     declared = read_ticket_dependencies(package, state)[0]
     ticket_items = []
     for key, row in sorted(ticket_rows.items()):
@@ -607,103 +624,7 @@ def status_view(package: str | Path) -> dict:
             "pending_returns": facts["uncovered_returns"], "uncovered_returns": facts["uncovered_returns"],
             "return_assignments": batch_view["return_assignments"], "review_rounds": facts["rounds"],
             "situation": situation, "agents": agent_view, "batches": batch_view["items"],
-            "in_flight_dispatches": in_flight, "in_flight_timeout_minutes": timeout_minutes,
-            "routing": profile["routing"], "routing_hint": routing_hint,
+            "in_flight_dispatches": in_flight, "in_flight_timeout_minutes": IN_FLIGHT_TIMEOUT_MINUTES,
             "projection_status": facts["projection_status"], "state_status": facts["state_status"],
             "preflight": preflight, "actions": actions, "warnings": warnings,
             "next_step": _next_step(facts, stages, batch_view, situation, actions)}
-
-
-def config_show(package: str | Path) -> dict:
-    profile, warning = load_profile(package)
-    return {"package": str(Path(package).expanduser().absolute()),
-            "status": "undetermined" if warning else "confirmed", "profile": profile, "warning": warning}
-
-
-def _writable_profile(package: str | Path) -> dict:
-    profile, warning = load_profile(package)
-    if warning:
-        raise ValueError(f"profile 未确认，拒绝覆盖：{warning}")
-    return profile
-
-
-def config_set_route(package: str | Path, role: str, model: str, effort: str | None = None) -> dict:
-    if not role.strip() or not model.strip() or (effort is not None and not effort.strip()):
-        raise ValueError("role/model/effort 必须是非空字符串")
-    profile = _writable_profile(package)
-    route = dict(profile["routing"].get(role, {}))
-    route["model"] = model.strip()
-    if effort is not None:
-        route["effort"] = effort.strip()
-    profile["routing"][role] = route
-    save_profile(package, profile)
-    return config_show(package)
-
-
-def config_set_in_flight_timeout(package: str | Path, minutes: int) -> dict:
-    if type(minutes) is not int or minutes < 1:
-        raise ValueError("在途超时分钟数必须是正整数")
-    profile = _writable_profile(package)
-    profile["in_flight_timeout_minutes"] = minutes
-    save_profile(package, profile)
-    return config_show(package)
-
-
-def agent_register(package: str | Path, values: dict) -> dict:
-    profile = _writable_profile(package)
-    record = agents.register(profile, values)
-    save_profile(package, profile)
-    return record
-
-
-def agent_update(package: str | Path, agent_id: str, changes: dict) -> dict:
-    profile = _writable_profile(package)
-    record = agents.update(profile, agent_id, changes)
-    save_profile(package, profile)
-    return record
-
-
-def agent_replace(package: str | Path, agent_id: str, values: dict,
-                  new_id: str | None, handoff_note: str) -> dict:
-    profile = _writable_profile(package)
-    result = agents.replace(profile, agent_id, values, new_id, handoff_note)
-    save_profile(package, profile)
-    return result
-
-
-def agent_list(package: str | Path) -> dict:
-    profile, warning = load_profile(package)
-    facts = read_facts(package)
-    trail_warnings = [message for message in facts["warnings"] if "trail" in message.lower()]
-    warnings = [message for message in [warning, *trail_warnings] if message]
-    return {"package": str(Path(package).expanduser().absolute()),
-            "status": "undetermined" if warning else "confirmed", "warning": "; ".join(warnings) or None,
-            **agents.status_view(profile, facts.get("dispatches", []))}
-
-
-def batch_register(package: str | Path, values: dict) -> dict:
-    profile = _writable_profile(package)
-    record = batches.register(profile, values)
-    save_profile(package, profile)
-    return record
-
-
-def batch_update(package: str | Path, batch_id: str, changes: dict) -> dict:
-    profile = _writable_profile(package)
-    record = batches.update(profile, batch_id, changes)
-    save_profile(package, profile)
-    return record
-
-
-def batch_close(package: str | Path, batch_id: str) -> dict:
-    profile = _writable_profile(package)
-    record = batches.close(profile, batch_id)
-    save_profile(package, profile)
-    return record
-
-
-def batch_list(package: str | Path) -> dict:
-    profile, warning = load_profile(package)
-    return {"package": str(Path(package).expanduser().absolute()),
-            "status": "undetermined" if warning else "confirmed", "warning": warning,
-            "batches": batches.list_batches(profile)}

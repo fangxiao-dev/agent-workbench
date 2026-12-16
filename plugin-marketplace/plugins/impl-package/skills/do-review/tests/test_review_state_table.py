@@ -612,29 +612,21 @@ class ReviewWorkflowDriverTests(unittest.TestCase):
         driver.run_next()
         dev_loop = load_module(ROOT / "skills" / "dev-loop" / "scripts" / "dev_loop.py", "dev_loop_topic_test")
         batches = sys.modules[dev_loop._PACKAGE_NAME + ".batches"]
-        profile = {"batches": []}
 
         def batch_status() -> str:
-            rows = batches.status_view(profile, [], self.package_dir)["items"]
+            rows = batches.status_view([], self.package_dir)["items"]
             return next(row["status"] for row in rows if row["rounds_file"] == str(driver.ledger.with_suffix(".rounds.json")))
 
         self.assertEqual(driver.decision()["state"], "exported")
         self.assertEqual(batch_status(), "closed")
         state_path = driver.ledger.with_suffix(".rounds.json")
-        profile["batches"].append({"batch_id": "manual", "tickets": ["TKT-01", "TKT-02"],
-                                   "returns": [], "status": "open", "rounds_file": str(state_path)})
-        self.assertEqual(batch_status(), "closed")
         saved = state_path.read_bytes()
         driver.run_command(review_next.command(driver.ledger, "open", "--phase", "topic"))
         self.assertEqual(batch_status(), "open")
         driver.verdicts = ["FAIL"]
         driver.run_next()
         self.assertEqual(driver.decision()["state"], "needs-triage")
-        profile["batches"][0]["status"] = "closed"
         self.assertEqual(batch_status(), "open")
-        manual = profile["batches"].pop()
-        self.assertEqual(batch_status(), "open")
-        profile["batches"].append(manual)
         state_path.write_bytes(saved)
         driver.run_command(review_next.command(driver.ledger, "triage", "add", "--summary", "new issue", "--severity", "P1"))
         self.assertEqual(batch_status(), "open")

@@ -27,14 +27,12 @@ SUBPROCESS_TESTS = (
     "test_init_validate_and_status_use_v36_and_record_contract_baseline",
     "test_evidence_add_supports_all_kinds_idempotence_and_atomic_batch",
     "test_journey_gate_pass_confirms_amendment_requires_release_and_freezes_archive",
-    "test_situation_prompts_page_or_file_after_full_api_rehearsal",
     "test_check_spec_reports_unresolved_source_and_exemption_references",
 )
 sys.path.insert(0, str(ROOT / "plugin-marketplace/plugins/impl-package/scripts"))
 from impl_package_runtime import engine  # noqa: E402
 from impl_package_state import main as cli_main  # noqa: E402
 import situation  # noqa: E402
-import review_track_stats  # noqa: E402
 
 
 PLAN = """# Plan
@@ -484,7 +482,7 @@ def _gate(
 
 def _add_terminal_summary(repo: Path, package: Path, revision: str) -> None:
     results = []
-    for track, suffix in (("Track A", "a"), ("Track C", "c")):
+    for track, suffix in (("Track A", "a"), ("Track B", "b"), ("Track C", "c")):
         artifact = f"artifacts/terminal-{suffix}.md"
         (package / artifact).write_text(
             f"verdict: PASS\nreviewed-head: {revision}\nreview-run: terminal-1\nreview-track: {track}\n\n",
@@ -500,7 +498,8 @@ def _add_terminal_summary(repo: Path, package: Path, revision: str) -> None:
             "kind": "fact",
             "subject": "attempt",
             "key": "review.terminal_summary",
-            "value": {"reviewRunId": "terminal-1", "comparisonHead": revision, "safetyApplicable": False, "results": results},
+            "value": {"reviewRunId": "terminal-1", "comparisonHead": revision, "safetyApplicable": False,
+                      "architectureApplicable": True, "results": results},
         },
     )
     assert added.returncode == 0, added.stderr or added.stdout
@@ -1701,22 +1700,6 @@ def test_record_surface_requires_a_record_entry_and_any_package_file(tmp_path: P
     assert valid_step_result.returncode == 0, valid_step_result.stderr
 
 
-def test_situation_prompts_page_or_file_after_full_api_rehearsal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    repo, package, revision = _init_v36(tmp_path)
-    records = [_journey_record(revision, step, surface="api") for step in ("J1-S1", "J1-S2")]
-    added = _cli(repo, package, "evidence", "add", input_value=records, subprocess=True, no_situation=False)
-    assert added.returncode == 0, added.stderr
-    assert "[处境]" in added.stdout
-
-    code = situation.main(["render", "--package", str(package), "--json"])
-    rendered = json.loads(capsys.readouterr().out)
-
-    assert code == 0
-    journey = next(row for row in rendered["matches"] if row["slug"] == "attempt.accept.journey-incomplete")
-    assert "API 预演已走通，仍需页面/文件/记录证据" in journey["protocol"]
-    assert "API 预演已走通，仍需页面/文件/记录证据" in journey["actions"][0]["do"]
-
-
 def test_journey_reach_is_contiguous_per_run_and_invalidation_uses_key(tmp_path: Path) -> None:
     repo, package, revision = _init_v36(tmp_path)
     first = _cli(repo, package, "evidence", "add", input_value=_journey_record(revision, "J1-S1"))
@@ -2258,59 +2241,6 @@ def test_journey_gate_pass_confirms_amendment_requires_release_and_freezes_archi
     assert engine._gate_info(package, repo) == {"verdict": "pass", "attempt": "initial", "commit": revision}
     assert engine._lifecycle(package, "initial", repo).frozen
     assert (package / ".impl-package/attempts/initial.json").is_file()
-
-
-def test_review_record_requires_impact_for_v36_and_rejects_unknown_impact(tmp_path: Path) -> None:
-    repo, package, revision = _init_v36(tmp_path)
-    finding = {
-        "findingKey": "broken-seam", "id": "F-001", "title": "Broken seam",
-        "ticketIds": ["TKT-01"], "tracks": ["Track A"],
-        "classification": "blocker", "lifecycle": "open",
-    }
-    canonical = {
-        "schemaVersion": 1, "reviewRunId": "review-1", "phase": "initial",
-        "resolvedHead": revision, "findings": [finding],
-    }
-
-    with pytest.raises(review_track_stats.ReviewStatsError, match="impact is required"):
-        review_track_stats.record_summary(package, canonical)
-    with pytest.raises(review_track_stats.ReviewStatsError, match="impact must be one of"):
-        review_track_stats.record_summary(package, {**canonical, "findings": [{**finding, "impact": "wide"}]})
-
-    recorded = review_track_stats.record_summary(package, {**canonical, "findings": [{**finding, "impact": "seam"}]})
-    assert recorded["appended"] is True
-
-
-def test_situation_renders_new_v36_acceptance_rows_without_changing_global_blocking(tmp_path: Path) -> None:
-    repo, package = _make_package(tmp_path, plan=PLAN + "Release order: required\n", initialized=True)
-    revision = _git(repo, "rev-parse", "HEAD")
-    added = _cli(repo, package, "evidence", "add", input_value=_suite_record(revision, "S-resolver"))
-    assert added.returncode == 0, added.stderr
-    outside = repo / "src/change.py"
-    outside.parent.mkdir()
-    outside.write_text("changed = True\n", encoding="utf-8")
-    _commit_path(repo, outside, "change outside package")
-    _append_spec_note(package, "Owner clarification: Changed.")
-
-    result = _subprocess.run(
-        [sys.executable, str(ROOT / "plugin-marketplace/plugins/impl-package/scripts/situation.py"), "render", "--package", str(package), "--json"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    rendered = json.loads(result.stdout)
-    slugs = {row["slug"] for row in rendered["matches"]}
-    assert {
-        "attempt.accept.journey-incomplete",
-        "attempt.accept.required-suite-missing",
-        "attempt.accept.evidence-revalidation-pending",
-        "attempt.accept.amendment-owner-confirmation",
-        "attempt.accept.release-order-missing",
-    } <= slugs
-    assert "attempt.accept.amendment-owner-confirmation" not in situation.GLOBAL_BLOCKING_SLUGS
 
 
 def _drift_fixture(tmp_path: Path) -> tuple[Path, Path, str, dict]:

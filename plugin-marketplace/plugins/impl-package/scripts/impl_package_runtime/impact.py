@@ -61,16 +61,6 @@ def step_cover_tokens(step: dict[str, Any]) -> list[str] | None:
     return found or None
 
 
-def journey_cover_tokens(steps: list[dict[str, Any]]) -> list[str] | None:
-    tokens: list[str] = []
-    for step in steps:
-        found = step_cover_tokens(step)
-        if found is None:
-            return None
-        tokens.extend(found)
-    return tokens
-
-
 def _hits(files: list[str], tokens: list[str], *, prefix: bool) -> list[str]:
     if prefix:
         return [f for f in files if any(f == t or f.startswith(t + "/") for t in tokens)]

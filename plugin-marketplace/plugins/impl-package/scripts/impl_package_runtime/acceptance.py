@@ -275,14 +275,6 @@ def _v36_acceptance_status(
     }
 
 
-def _journey_reaches(package: Path, state: dict[str, Any], summary: dict[str, Any]) -> dict[str, int]:
-    lifecycle: Lifecycle = summary["_lifecycle"]
-    repo = _repo_root(package)
-    head = _run_git(repo, "rev-parse", "HEAD")
-    status = _v36_acceptance_status(package, state, summary, head, attempt_active=not lifecycle.frozen)
-    return {row["id"]: row["reach"] for row in status["journeys"]}
-
-
 def _render_progress(package: Path, state: dict[str, Any], summary: dict[str, Any]) -> str:
     lifecycle: Lifecycle = summary["_lifecycle"]
     blockers = [f"ticket:{key}" for key, row in state["tickets"].items() if row["state"] == "BLOCKED"]

@@ -112,6 +112,7 @@ def _emit(
 def _emit_report(package: Path, group: str, args: argparse.Namespace) -> int:
     """Read-only reports with a text/JSON choice and (for preflight) a meaningful exit code."""
     try:
+        _resolve_commit_arguments(package, args)
         engine.require_current_format(package)
         if group == "evidence":
             result = impact.evidence_impact(package, args.to, args.judged_by)
@@ -131,7 +132,7 @@ def _emit_report(package: Path, group: str, args: argparse.Namespace) -> int:
 
 
 def _expect(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--expect", required=True)
+    parser.add_argument("--expect", help="current Ticket state for CAS; default: read the current state")
 
 
 def _ticket_transition(package: Path, args: argparse.Namespace, target: str) -> dict[str, Any]:
@@ -166,13 +167,14 @@ TRAIL_APPEND_TERMINAL_SUMMARY = """
 Terminal review coverage (written once the final terminal-final review has returned; comparisonHead must be the full current HEAD SHA):
   {"kind":"fact","subject":"attempt","key":"review.terminal_summary","value":{
      "reviewRunId":"<ReviewRun id>","comparisonHead":"<HEAD full SHA>","safetyApplicable":false,
+     "architectureApplicable":false,
      "results":[
        {"track":"Track A","verdict":"PASS","reviewedHead":"<HEAD full SHA>","artifact":"review-home:<report>"},
        {"track":"Track C","verdict":"PASS","reviewedHead":"<SHA>","artifact":"review-home:<report>"}]}}
   External artifacts use `review-home:<path relative to the review root>` (state/trail never store absolute paths); legacy package-relative artifacts still validate.
   Gate syntax-checks `review-home:` (relative, no `..`) only and does not require the file; the first four lines below are validated by `record --report` when the round is recorded.
-  Each report's first four lines: verdict: PASS / reviewed-head: <SHA> / review-run: <id> / review-track: Track A|C|D.
-  safetyApplicable=true additionally needs a Track D result. A track reviewed at an older head needs "reused":true and "reuseEvidence":"review-home:<file>" (never Track A)."""
+  Each report's first four lines: verdict: PASS / reviewed-head: <SHA> / review-run: <id> / review-track: Track A|B|C|D.
+  safetyApplicable=true additionally needs a Track D result; architectureApplicable=true additionally needs a Track B result. Both flags are required booleans. A track reviewed at an older head needs "reused":true and "reuseEvidence":"review-home:<file>" (never Track A)."""
 
 
 FREEZE_REASON_HELP = "required when runtime files changed after `gate freeze`; say why the frozen head is being moved past"
@@ -448,6 +450,7 @@ def _normalize_gate_argv(argv: list[str]) -> list[str]:
 
 
 def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
+    _resolve_commit_arguments(package, args)
     if not (group == "package" and args.command == "check-spec"):
         engine.require_current_format(package)
     if group == "package":
@@ -513,6 +516,20 @@ def _run(package: Path, group: str, args: argparse.Namespace) -> dict[str, Any]:
         return cmd_freeze.command_gate_freeze(package, args.head, args.check, args.clear)
     return engine.command_gate(package, args.verdict, args.comparison_commit, args.reason, args.evidence,
                                args.durable_delta, args.no_durable_delta_reason, args.environment, args.commit)
+
+
+COMMIT_ARGUMENTS = (
+    "commit", "from_revision", "confirmed_revision", "revision", "rev", "to", "comparison_commit", "head",
+)
+
+
+def _resolve_commit_arguments(package: Path, args: argparse.Namespace) -> None:
+    names = [name for name in COMMIT_ARGUMENTS if isinstance(getattr(args, name, None), str)]
+    if not names:
+        return
+    repo = engine._repo_root(package)
+    for name in names:
+        setattr(args, name, engine._resolve_commit_argument(repo, getattr(args, name)))
 
 
 def _main(package: Path, group: str, argv: list[str], *, no_situation: bool = False) -> int:

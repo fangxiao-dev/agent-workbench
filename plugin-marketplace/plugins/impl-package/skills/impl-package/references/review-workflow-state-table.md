@@ -6,7 +6,7 @@
 
 ## 1. 对象（与 main 相同，仅列差异）
 
-- 终审 ledger 用 `review_ledger.py create --terminal` 建立，头部多一行 `- Terminal: `true``；其全范围轮（首轮、新组确认、封顶接替）缺省 `terminal-final`，closure 与 plan 不变。状态表模板里的 `{full_phase}` 即这个缺省（普通 ledger 为 `initial`）。
+- 终审 ledger 用 `review_ledger.py create --terminal` 建立，头部多一行 `- Terminal: `true``；其全范围轮（首轮、新组确认、封顶接替）缺省 `terminal-final`，closure 与 plan 不变；`terminal-final` 缺省轨道为 Track A/C，Track B 与 Safety 同为条件轨（触发比 Safety 更敏感），`initial` 与 `terminal-final` 同用 Track B admission 判断，终审须在 ledger 与 `terminal_summary` 显式记录 Track B 是否适用及依据。状态表模板里的 `{full_phase}` 即这个缺省（普通 ledger 为 `initial`）。
 - 专题 ledger 用 `create --topic "<主题>" --ticket T01 --ticket T02` 建立，头部记录 `Topic`，全范围轮使用 `topic`；专题组 complete 即 converged，无需新确认组。plan、closure、分诊、封顶与导出门槛不变。
 - 组归开出它首轮的 ledger。局面推导、链尾组、`--succeeds` 缺省、缺省组和导出门槛只沿本 ledger 拥有的组链（本 ledger 的组及其 `succeeds` 前序组）；组、finding 与 `--succeeds` 都只能操作本 ledger 的组。同目录其他 ledger 只用于组名唯一性（新组号全目录递增）。
 - ledger 头固定 `Package`、`Tickets`、base、head。`--ticket` 单票时可由调用上下文给出，必填（证据归属需要）。
@@ -65,7 +65,7 @@
 - `topic`：建议 `--track "Track A"`；Track C 和 Safety 的组合放在 alternatives。
 - `finding-closure`：`--track Closure`（单个 reviewer）。
 - `plan`：建议 `--track "Track C"`。
-- `terminal-final`：建议 A/C；Safety、可选的 Track B（architecture checkpoint）及两者一起放在 alternatives（终审 ledger 的全范围轮，以及终审轮 FAIL 后的同 phase 重跑），由主控按本次 diff 判断；复用沿用 main 的报告头与 trail 方式，不新增参数。
+- `terminal-final`：建议 A/C；Safety 与 Track B（architecture checkpoint；两者同为条件轨，Track B 触发比 Safety 更敏感，终审需显式记录是否适用及依据）及两者组合放在 alternatives（终审 ledger 的全范围轮，以及终审轮 FAIL 后的同 phase 重跑），由主控按本次 diff 判断；复用沿用 main 的报告头与 trail 方式，不新增参数。
 `open` 不带 `--track` 时直接采用建议值（与 next 一致）。
 
 ## 5. 导出
