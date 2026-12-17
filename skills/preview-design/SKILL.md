@@ -1,6 +1,6 @@
 ---
 name: preview-design
-description: "Use when the user chooses a preview mode for UI exploration: Prototype mode delegates to the prototype skill for multi-variant throwaway selection, while Real UI Component mode mounts a selected surface as a non-production, no-login, fixture-only preview route inside the real app shell. Trigger for explicit prototype-vs-real-component preview mode choices, dev preview routes, fixture preview harnesses, no-login visual review routes, or screenshotable preview surfaces with quarantined backend/auth/mutation side effects. Do not use for screenshot bookkeeping, domain semantics, or real-route absorption."
+description: "UI 预览选型：多方案原型交 prototype；真实组件用应用壳内隔离的免登录 fixture 开发路由，禁真实后端、鉴权与写入。用于搭预览或可截图页面，不管截图登记、业务语义或正式接入。"
 ---
 
 # Preview Design

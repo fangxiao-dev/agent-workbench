@@ -6,7 +6,7 @@
 
 Codex Hook 已激活 current package 时，`SessionStart` 可注入 `Impl-Package Resume Capsule v1`。Capsule 只提供 session/package、Attempt、HEAD、state-valid、blocking/next/stages 与在途/待审摘要；它不拥有业务裁决，也不充当 Evidence、Acceptance、Gate、closure 或 dispatch 授权。
 
-Capsule 与 current package/HEAD/approval 匹配时可作为恢复入口；首次恢复缺失/失配、Hook 不可用、读取 warning、未知外部状态变化、状态更新失败（含 CAS 失败）或部分写入时执行完整恢复。已知 CLI 成功更新后按 delta 更新当前事实。
+Capsule 与 current package/HEAD/approval 匹配时可作为恢复入口；首次恢复缺失/失配、Hook 不可用、读取 warning、未知外部状态变化、状态更新失败（含 CAS 失败）或部分写入时执行完整恢复。已知 CLI 成功更新后按 delta 更新当前事实。Capsule、checkpoint、笔记和旧状态都不授予权限；状态未变不代表最新决定或授权未变。
 
 Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘要；先按其中命令读取完整只读 JSON 状态，再判断候选或写入。完整状态由 `python <plugin-root>/scripts/impl_package_state.py status --package <package> --json` 提供（`dev-loop status` 输出同一引擎结果）。
 
@@ -15,8 +15,9 @@ Capsule 的 `projection-complete: false` 表示宿主长度预算只能承载摘
 1. 运行 `package validate`；有错误时按输出定位到文件与字段修复。
 2. 用 `package render --view progress` 查看当前 Attempt、lifecycle、Gate、blocker、active checkpoint 和恢复入口；需要 Gate 或执行记录时用 `package render --view gate` / `--view execution-record`（stdout 输出，不写回包）。
 3. 运行 `dev-loop status` 或 `impl_package_state.py status --json` 取得 blocking、stages、下一步与备选（同一 next-step 引擎）；Progress/checkpoint 不授权 dispatch，引擎输出不替代主控扫描剩余工作。
-4. 只打开当前候选需要的 `plan.yaml`、`tickets/*.yaml`、`execution/<attempt>/execution-record.jsonl` 与 evidence。
-5. 记录派发、返回或恢复待派审增量时，读取 [Current State](../../../references/impl-package-current-state.md) 的 Trail 合同；取得真实 receipt 后记录 dispatch，消费结果后用语义 Ticket/evidence/recovery/trail 命令写权威事实。
+4. 即使状态与 HEAD 无冲突，也按当前动作核对最新决定、后续更正与授权原文（Owner 指令、Decision/Spec/Amendment、plan authorization、trail 后续记录），并核对在途派发、待消费回执与失效项（`NEEDS-REVALIDATION`、`invalidatedBy`、superseded/withdrawn Amendment）。状态未变但已撤权或决定反转时按新决定停止旧动作；授权或证据不全时暂停受影响动作，不重复派发在途工作。
+5. 只打开当前候选需要的 `plan.yaml`、`tickets/*.yaml`、`execution/<attempt>/execution-record.jsonl` 与 evidence。
+6. 记录派发、返回或恢复待派审增量时，读取 [Current State](../../../references/impl-package-current-state.md) 的 Trail 合同；取得真实 receipt 后记录 dispatch，消费结果后用语义 Ticket/evidence/recovery/trail 命令写权威事实。
 
 ## Claude 原生派发声明
 
@@ -36,7 +37,7 @@ impl-dispatch: candidate=<candidate_id> subject=<ticket:<id>|finding:<id>|attemp
 
 ## Evidence 与 Execution Record
 
-Evidence 使用存在的仓库相对路径，可带 anchor，并足以解释状态变化；3.7 package 的 artifact 必须落在 package 内，唯一例外是 review artifact 可写 `review-home:<相对审阅根的路径>`（只做语法校验）；record 带 `kind` 与 `evidenceKey`（见 current-state）。登记多条 evidence 时一律用数组一次提交，一次登记一个 revision：bash 用 `printf '<array-json>' | python impl_package_state.py --package <package> evidence add`；PowerShell 先把整段 JSON 数组 `Set-Content` 到临时 `evidence.json`，再 `Get-Content -Raw evidence.json | python impl_package_state.py --package <package> evidence add`，不要在 shell 里现场拼 hashtable。整批合法才写入，非法批次不部分写入。checkpoint 是恢复边界；judgment 记录执行期 decision、finding disposition、failure learning 与外部证据解释。routine state change、普通 PASS 和可从 Git/state 推导的事实不重复写入 Execution Record。
+Evidence 使用存在的仓库相对路径，可带 anchor，并足以解释状态变化；3.7 package 的 artifact 必须落在 package 内，唯一例外是 review artifact 可写 `review-home:<相对审阅根的路径>`（只做语法校验）；record 带 `kind` 与 `evidenceKey`（见 current-state）。登记多条 evidence 时一律用数组一次提交，一次登记一个 revision：bash 用 `printf '<array-json>' | python impl_package_state.py --package <package> evidence add`；PowerShell 先把整段 JSON 数组 `Set-Content` 到临时 `evidence.json`，再 `Get-Content -Raw evidence.json | python impl_package_state.py --package <package> evidence add`，不要在 shell 里现场拼 hashtable。整批合法才写入，非法批次不部分写入。checkpoint 是恢复边界；judgment 记录执行期 decision、finding disposition、failure learning 与外部证据解释。关键取舍在发生时用 `recovery judgment` 写明结论、理由、否决原因、授权出处、必要证据与未决问题，后续修订注明替代关系；方向或合同修订进 Decision/Spec 并标明替代，不另建决定日志。routine state change、普通 PASS 和可从 Git/state 推导的事实不重复写入 Execution Record。
 
 ## Readiness、返工与调度
 

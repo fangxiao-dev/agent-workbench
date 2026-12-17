@@ -37,7 +37,7 @@ Known findings ledger:
 Return format:
 - Track leaf: compact `slug | repo-relative-file:line | severity | one-sentence summary` entries only; full evidence, impact, and suggested handoff belong in the parent-supplied review report artifact.
 - Closure verification: PASS/FAIL/UNCERTAIN per issue.
-- Every finding needs evidence.
+- Every finding needs evidence. In each index sentence give the trigger and observable impact. Preserve every candidate in report order. Put blockers or missing evidence in coverage. Return the assigned report path, not a second narrative.
 - Write full evidence, impact, and recommendations to the assigned report artifact. Its first four lines must be exactly `verdict: <PASS | FAIL | UNCERTAIN>`, `reviewed-head: <the SHA you reviewed>`, `review-run: <the ReviewRun ID>` and `review-track: <the track label registered with review_rounds.py open>`; `record --report` validates verdict, review-run, reviewed-head, and review-track. After the four lines, append the same compact index under `## Findings` (`- <slug> | <file>:<line> | <severity> | <sentence>`, or `findings: none`); the parent uses its order for `triage add --candidate N`. Keep business code, issues, source Git state, data, external systems, and the parent canonical ledger unchanged.
 ```
 

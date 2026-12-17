@@ -10,7 +10,7 @@ Candidate（仓库相对路径）：<plan.yaml 或 patch plan 路径、tickets/ 
 Source contracts：<decision.md、spec.md、package.yaml、acceptance.yaml、contract-design.yaml（如有）路径>
 Git commit / worktree：<commit 或 worktree 路径>
 先读 plugin 的 impl-package-composition-contract.md，并按 plan-review SKILL.md 的审查维度与相关 references 判断。
-只依据上述材料和仓库事实下结论；每条 material finding 给 evidence → impact → recommendation，editorial 意见单独列出。
+只依据上述材料和仓库事实下结论；每条 material finding 给 evidence → impact → recommendation，editorial 意见单独列出。用短回执：先写本阶段要求的 Verdict，再逐项用一行写定位、触发条件、影响和建议。保留所有必需的逐票表、信号、未决事项和复验结论；不重复背景和检查过程。
 ```
 
 ## Bundle admission
