@@ -54,7 +54,7 @@ Session 看板把本机的 Claude / Desktop 会话收进一个四栏看板（进
 | 验证与排障 | [diagnosing-bugs](skills/diagnosing-bugs/SKILL.md)、[run-acceptance](skills/run-acceptance/SKILL.md)、[validation-harness](skills/validation-harness/SKILL.md)、[security-audit](skills/security-audit/SKILL.md) | 证明结果真的可用，或定位说不清的问题 |
 | 界面与国际化 | [frontend-design](skills/frontend-design/SKILL.md)、[ui-commonsense](skills/ui-commonsense/SKILL.md)、[i18n-advisor](skills/i18n-advisor/SKILL.md) | 界面可用性、视觉质量和多语言 |
 | 知识与协作 | [knowledge-manager](skills/knowledge-manager/SKILL.md)、[handoff](skills/handoff/SKILL.md)、[plain-language](skills/plain-language/SKILL.md)、[git-commit](skills/git-commit/SKILL.md) | 把过程沉淀成别人能用的材料 |
-| 专项域 | [Azure](skills/azure-skills/using-azure/SKILL.md)、[Lark](skills/lark-skills/using-lark/SKILL.md)、[DATEV](skills/datev-tax-accounting/SKILL.md) | 特定平台的集成与领域知识 |
+| 专项域 | [Azure](skills/azure-skills/using-azure/SKILL.md)、[Lark](skills/lark-skills/using-lark/SKILL.md) | 特定平台的集成与领域知识 |
 
 ## 维护这个仓库
 
