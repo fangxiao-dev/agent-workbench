@@ -1,0 +1,353 @@
+[
+  {
+    "rows": 12,
+    "mode": "A",
+    "tools": [
+      [
+        "navigate",
+        105
+      ],
+      [
+        "snapshot",
+        902
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "click",
+        98
+      ],
+      [
+        "wait_for",
+        110
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "navigate",
+        105
+      ],
+      [
+        "snapshot",
+        1059
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "close",
+        29
+      ]
+    ],
+    "total": 2774,
+    "images": [
+      "de8f4a64a166",
+      "873f41da61c4",
+      "873f41da61c4"
+    ]
+  },
+  {
+    "rows": 12,
+    "mode": "B",
+    "tools": [
+      [
+        "navigate",
+        109
+      ],
+      [
+        "find",
+        129
+      ],
+      [
+        "snapshot",
+        59
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "click",
+        100
+      ],
+      [
+        "wait_for",
+        112
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "navigate",
+        109
+      ],
+      [
+        "find",
+        141
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "close",
+        29
+      ]
+    ],
+    "total": 1154,
+    "images": [
+      "de8f4a64a166",
+      "873f41da61c4",
+      "873f41da61c4"
+    ]
+  },
+  {
+    "rows": 12,
+    "mode": "C",
+    "tools": [
+      [
+        "navigate",
+        72
+      ],
+      [
+        "find",
+        129
+      ],
+      [
+        "snapshot",
+        57
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "click",
+        29
+      ],
+      [
+        "wait_for",
+        41
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "navigate",
+        72
+      ],
+      [
+        "find",
+        141
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "close",
+        29
+      ]
+    ],
+    "total": 936,
+    "images": [
+      "de8f4a64a166",
+      "873f41da61c4",
+      "873f41da61c4"
+    ]
+  },
+  {
+    "rows": 80,
+    "mode": "A",
+    "tools": [
+      [
+        "navigate",
+        105
+      ],
+      [
+        "snapshot",
+        5526
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "click",
+        98
+      ],
+      [
+        "wait_for",
+        110
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "navigate",
+        105
+      ],
+      [
+        "snapshot",
+        6499
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "close",
+        29
+      ]
+    ],
+    "total": 12838,
+    "images": [
+      "35e62a76f754",
+      "c9bd9aa769dd",
+      "c9bd9aa769dd"
+    ]
+  },
+  {
+    "rows": 80,
+    "mode": "B",
+    "tools": [
+      [
+        "navigate",
+        105
+      ],
+      [
+        "find",
+        129
+      ],
+      [
+        "snapshot",
+        57
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "click",
+        98
+      ],
+      [
+        "wait_for",
+        110
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "navigate",
+        105
+      ],
+      [
+        "find",
+        141
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "close",
+        29
+      ]
+    ],
+    "total": 1140,
+    "images": [
+      "35e62a76f754",
+      "c9bd9aa769dd",
+      "c9bd9aa769dd"
+    ]
+  },
+  {
+    "rows": 80,
+    "mode": "C",
+    "tools": [
+      [
+        "navigate",
+        70
+      ],
+      [
+        "find",
+        129
+      ],
+      [
+        "snapshot",
+        56
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "click",
+        29
+      ],
+      [
+        "wait_for",
+        41
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "navigate",
+        70
+      ],
+      [
+        "find",
+        141
+      ],
+      [
+        "take_screenshot",
+        122
+      ],
+      [
+        "close",
+        29
+      ]
+    ],
+    "total": 931,
+    "images": [
+      "35e62a76f754",
+      "c9bd9aa769dd",
+      "c9bd9aa769dd"
+    ]
+  },
+  {
+    "mode": "D",
+    "base": "C",
+    "answers": [
+      [
+        "pending",
+        1199
+      ],
+      [
+        "saved",
+        1199
+      ],
+      [
+        "saved",
+        1199
+      ]
+    ],
+    "expected": [
+      "pending",
+      "saved",
+      "saved"
+    ]
+  }
+]

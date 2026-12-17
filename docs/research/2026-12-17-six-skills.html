@@ -1,0 +1,340 @@
+<!doctype html><html lang="zh-CN"><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>六个 Skill 的入口变化</title><style>body{background:#f6f5ee;color:#192f31;font:16px/1.76 system-ui;margin:auto;max-width:780px;padding:5vh 5vw;overflow-wrap:anywhere}small,b{color:#006959}h1{font-size:clamp(28px,4vw,40px);line-height:1.28}summary{cursor:pointer;padding:14px 0}details{border-top:1px solid #becbc5}pre{white-space:pre-wrap;font:16px/1.8 system-ui}footer{margin-top:22px;color:#516667;font-size:14px}</style><small>AGENT WORKBENCH　 /　 六个入口</small><h1>六份入口合计少读 3,604 Token</h1><p>每份读取一次，从 14,801 降至 11,197。不同任务只会用到其中一部分。展开各项可核对新正文。</p><details><summary><b>dispatcher</b>　29 → 37 行　2,129 → 1,604 Token</summary><pre># Dispatcher
+
+主控按调用方的目标、授权与依赖选择可交付的工作，跟到返回与独立审查。Topic 只帮助续接上下文，无需建队列。
+
+## 执行原则
+
+形成第一份 brief 前先看这四条。
+
+- **角色 ≠ 载体。** `investigate | implement | fix | verify | review` 是角色，`frontend-worker | backend-worker | luna-worker` 是 profile，都可以同时有多个实例。并行数取决于独立验收和写集。
+- **载体可以有自己的 worktree。** 实现或修复能分工但文件重叠时分树再集成。会改变对方读取结果或验证基准的资源也要隔离或排序。
+- **先 foundation/seam 再 fan-out。** 先固定共享契约、数据形状和前置条件并 checkpoint，再并行依赖它们的工作。等待期间可继续调查。
+- **Ticket ready 是验收粒度的依赖，不是执行 dependency。** `implementation` 边只挡绑定未稳定语义的实现。只读调查、child-local 测试、无依赖工作可先行，有 worker 在途也不是等待理由。
+
+## 执行循环
+
+1. **明确交付范围。** 从目标、限制、授权和事实中区分局部结果与整体交付，保留尚未完成的工作。
+2. **主动发现可推进工作。** 启动、返回、审阅、修复、等待或受阻时按价值、依赖、隔离与整合成本扫描剩余候选。实施包先用现有状态核对在途与未消费回执。
+3. **选择执行者并委派。** 每份 [brief](references/delegation.md) 到一个可验证结果或需要主控判断的边界。多候选时写明各自写集、成功条件、自证和独立审查要求。
+   同一结果的调查、实现、定向测试、lint/format、重跑和清理一起交付。长输出或反复轮询默认包给 worker，主控消费摘要并核实证据。
+   多候选、共享资源或隔离工作树时先读 [Resource Isolation](references/resource-isolation.md)，需选择模型时查 [Model Routing](references/model-routing.md)。
+4. **核实返回并及时审查。** 宿主 receipt 明确成功后派发才成立。按来源核对 diff、验证、未完成项、残留和清理。纯调查与无代码重跑核验证据。
+   返回新增实现代码时，同次消费固定 `code_delta={base,head}` 并安排独立审查。按正式要求派审，否则由一名独立 reviewer 查固定增量及直接影响路径。
+   已有正式审查覆盖同一增量且输入与归属可核验时直接复用。无法立即派审时按 return 记录待派审欠项，后续扫描继续处理。
+5. **限定阻塞范围并继续安排。** 审阅跟不上时暂停依赖未审假设的实现链，其他工作继续。无可推进候选才等待或返回，idle 不能判定业务完成。
+
+完成标准：派发均有真实 receipt，返回均按来源消费，代码增量有独立审查回执或明确待派审事实，已复扫独立候选。整体收口归业务 owner。
+
+## Implementer executor
+
+`implementer` 保留为逻辑角色。前端用 `frontend-worker`，后端用 `backend-worker`。跨端沿共享契约按可独立验收的候选和 write ownership 拆分 brief，同一 profile 可并行派发多次。
+两端把 Decision、Spec、API/schema 等共享契约视为只读输入，只改本侧代码、测试及 fixture。缺失、矛盾或不可实现时返回 `CONTRACT_CHANGE_REQUEST`，继续无关工作。
+主控裁决契约问题，可委派对应 owner 调查或解决，不要求主控亲自完成所有动作。没有前后端归属的实现候选与 `investigate | fix | verify` 按上下文和资源选人。
+
+## Reviewer executor
+
+独立只读审查由调用方选择并启动执行者，默认使用 `luna-worker`，提供 [reviewer](../reviewer/SKILL.md) 和 brief。审阅者直接执行回报，始终独立于实现。
+正式审查的选人、拓扑、覆盖和 `finding-closure` 由所属流程决定。同范围复核续用可信的独立审阅者，每次核对新固定输入。
+
+## 候选、归因与返回
+
+- `investigate | implement | fix | verify` 的 worker 回 `DONE | BLOCKED | INCOMPLETE`，调查附 `EVIDENCE_SUFFICIENT | EVIDENCE_GAP`，已有必需审查标 `PENDING_REVIEW | PASSED`。局部状态不代替 Ticket、验收或 Gate。
+- 主控核实调查或审查结论再转交。短意见随消息传，长材料或共同修订用用户临时目录，消费后清理，不进仓库、Git、业务状态或长期文档。
+- 实施包用 `candidate_id` 标识工作及可信续接。已绑定包的 Claude 原生派发按 dev-with-track 的 Runtime Protocol 声明。声明不能代替接单。
+- 独占资源先取得 lease 再启动。dispatch 记录 `dispatch_id/candidate_id/subject/mode/chosen/lease_id/resource_keys/receipt`。return 以 `of` 指回 dispatch，带唯一 `return_id`。
+- 代码返回和审查共用 `code_delta` 与 `consumption_id`。旧轨迹只读，缺字段不得归到同票其他派发。
+
+## 并行、复用与恢复
+
+- `foundation`、`acceptance`、`resource`、`authorization` 按候选限制动作。仅包自行声明的实现依赖，经核实下游能独立实现和局部验证后可降为 `acceptance`，记 judgment Execution Record。升级及 Owner 明示依赖与授权归 Owner。
+- 恢复沿用 Execution Record、checkpoint、handoff 和 trail，不另建阻塞记录。同主题实现和修复续用原人，写集或范围变化时重核。不可用、上下文失信或需独立审查时另选。
+- `running` 时等原 worker，需收敛则请其停止扩展并总结。超时只调轮询，不因 Topic、固定等待时间或 `INCOMPLETE` 次数换人或重派。
+- 仅用户取消、确认越权或危险写入、不可恢复的资源冲突、载体或工具明确失败时中断。边界可信的工具故障仍由原人恢复。</pre></details><details><summary><b>kickoff</b>　70 → 48 行　2,117 → 1,343 Token</summary><pre># Kickoff
+
+主控把需求推进到可开工。`python &lt;skill-dir&gt;/scripts/kickoff.py` 按 `pipeline.json` 校验输入与阶段门禁，维护角色和轮次。`&lt;skill-dir&gt;` 取本文件所在目录。
+按 `advance`、`status` 输出调用阶段 Skill，执行硬原则。可选工具按场景用，插件缺失走声明的 `fallback`，不卡门禁。
+「下一步」由 `next_command` 推导。主控先核实工作完成、授权和占位参数，再执行建议命令。阶段 Skill 负责产物关系与内容，`advance --artifact &lt;path&gt;` 只查路径存在并登记。
+
+## 启动与恢复
+
+1. 新需求用 `init --slug &lt;slug&gt; --research &lt;path|none&gt; --prototype &lt;path|none&gt;`。
+   调研可重复传 `--research`，目标与文档用 `--goal`、`--docs`，探索和计划默认开启，可分别设 `--discover off`、`--plan off`。
+2. 向 Owner 复述目标、输入、开关与代理分工，区分已有答案和待确认项。等明确同意才执行 `confirm`，这是唯一必停点。
+3. 暂存用 `--state output/kickoff/&lt;slug&gt;.json`。
+   进 align 前用 `bind-pkg --state &lt;path&gt; --pkg &lt;dir&gt;` 迁入 `&lt;dir&gt;/kickoff-state.json`。
+   已有包可用 `init --pkg &lt;dir&gt;` 代替 `--slug`，绑定后用 `--pkg &lt;dir&gt;` 定位。
+
+恢复先用 `status` 核对阶段、确认、绑定包、审阅者与分诊轮次。重读当前阶段及动作相关的 Decision / Spec / Plan、后续更正与 Owner 授权原文。
+即使状态未变，撤权或改向也要停止旧动作。证据不全只暂停受影响动作，笔记不能授权。仅实际获准豁免审阅门禁时用 `advance --override &quot;理由&quot;`。
+
+## 主链
+
+- `discover` 用 `req-discover` 查材料、原型与未知项，交出冲突和缺口依据。此阶段不建包、不写合同。关闭时确认并绑定包后直接进 align。
+- `align` 用 `/impl-package:req-align` 先做 `/impl-package:decision` 再做 `/impl-package:spec`，确定方向与行为合同。
+  两份定稿后同轮送审，`register` 登记并续用同一 `reviewer`，遇替换警告先核实身份。
+- `plan` 用 `/impl-package:impl-planning` 拆实施顺序与验证，
+  `package check-spec` 清零后按 `/impl-package:plan-review` 登记至少一名独立 `plan-reviewer`。
+  多轨可并行追加，用 `--label` 区分，复审沿用。
+- 两阶段审阅者独立只读，挑全漏洞。主控每轮先分诊再改。
+  按当前阶段 `round --stage align|plan` 如实填往下钻 `--added`、根部裁剪加人工兜底 `--cut`、交 Owner `--owner`、驳回 `--rejected`。
+  历史补录才加 `--backfill`。
+- 方向与合同决定当场写进 Decision / Spec，标明替代关系。分诊理由进 `round --summary`。记录结论、理由、否决原因、授权出处、必要证据与未决项，复用既有记录。
+- 同阶段连续两轮新增分支就停下回看原型，判断能否从根部裁剪。第 4 轮起确认确在收尾。
+  计划回改上游合同加 `--touched-upstream`，重跑确定性校验与受影响合同复验。
+- 每个启用的审阅阶段至少一轮，默认 `open`，修订后聚焦复验清零才记 `--verdict clean`。按 `advance` 列出的缺口逐项补齐。关闭 plan 时 align 收敛后直接进 ready。
+- 确认后仅业务取舍、范围扩大、外部写入（push、PR、Staging/生产）需停下找 Owner。
+  到 `ready` 用人话汇报范围、关键决定与 Owner 拍板项、计划顺序、待决建议和能否开工。实施与收口交 `dev-loop`。
+
+改 `pipeline.json` 后用同一脚本 `diagram --sync-md &lt;skill-dir&gt;/SKILL.md` 同步下图，加 `--check` 只校验。
+
+&lt;!-- BEGIN:PIPELINE_DIAGRAM --&gt;
+```mermaid
+flowchart TD
+    init[&quot;init&lt;br/&gt;(唯一必停点: confirm)&quot;]
+    discover[&quot;discover&lt;br/&gt;(可选, 默认 on)&quot;]
+    align[&quot;align&quot;]
+    plan[&quot;plan&lt;br/&gt;(可选, 默认 on)&quot;]
+    ready([&quot;ready&quot;])
+
+    init --&gt;|&quot;discover=on&lt;br/&gt;owner_confirmed&quot;| discover
+    init -.-&gt;|&quot;discover=off&lt;br/&gt;owner_confirmed &amp; pkg_bound&quot;| align
+    discover --&gt;|&quot;discover=on&lt;br/&gt;pkg_bound&quot;| align
+    align --&gt;|&quot;plan=on&lt;br/&gt;reviewer &amp; rounds&gt;=1 &amp; last=clean&quot;| plan
+    align -.-&gt;|&quot;plan=off&lt;br/&gt;rounds&gt;=1 &amp; last=clean&quot;| ready
+    plan --&gt;|&quot;plan=on&lt;br/&gt;plan-reviewer &amp; rounds&gt;=1 &amp; last=clean&quot;| ready
+
+    align --&gt;|&quot;round (连续2轮 added&gt;0 警告)&quot;| align
+    plan --&gt;|&quot;round (连续2轮 added&gt;0 警告)&quot;| plan
+```
+&lt;!-- END:PIPELINE_DIAGRAM --&gt;</pre></details><details><summary><b>run-acceptance</b>　75 → 54 行　3,108 → 2,079 Token</summary><pre># Run Acceptance
+
+用户调用即授权本轮主控与验收者按此流程通信。新开会话另需授权。走查按本手册，步骤、变体及取证方式取自包内 `acceptance.yaml`。
+
+## 按动作读取
+
+启动、续接或压缩后按角色读[主控](references/controller.md)或[验收者](references/verifier.md)，核对未关闭项再继续。执行各步前读对应链接，分诊和判定前核对验收依据与证据。
+
+## 验收依据
+
+1. 主控锁定批准的 Decision、Spec、PRD、AC、Journey 和验收分支。覆盖表逐条列合同要求，标准不随实现缺失或个人推断增减。
+   已批且与合同一致的 Journey 直接按步骤编号判定，仅缺口补专项验证。冲突按合同修订 Journey。
+2. 合同外能力按固定基线 SHA 判断，原本没有的只记录。模糊或冲突先查合同原文与基线代码。
+   批准材料互相冲突、仍定不了的产品取舍或范围变更交 Owner，须本人验的三类步骤见[走查记录模板](assets/walkthrough-record.md)。
+3. 每轮锁定受验 HEAD。现场与集成分开工作目录，主控默认起好环境，明确委派才由验收者起栈。按项目约定交接环境、账号与隔离数据。
+   独立验收者（会话或子代理）独占走查现场。交接后主控与 worker 只读诊断，建议交验收者执行，环境故障报主控。
+4. Journey、覆盖表各自同一时刻一人维护，接手先声明，改完交还。并发产物唯一命名，共享 `state.json` 等运行状态串行登记。
+
+## 变体走查
+
+- 所有入口按 `journeyVariants[]` 选齐必验变体。每条有变体的 Journey 至少走一个，全可选时主控选，逐个列入覆盖表。
+- 用独立于主路径的 runId，按变体前置准备账号和数据，以指定身份走到受验步。完成类继续到下游，部分或拒绝类截下表现即可。
+- 按变体预期核对可观察表现。只写走查记录与截图，沿用理由写入记录，不登记 journey-step evidence。
+
+## 证据
+
+1. 验收者按[走查](references/verifier.md#2-走查旅程)和模板逐步操作、登记。页面默认 `browser`，用自带浏览器逐步截图，登记截图与走查人。目标缺失或含糊时按验收者手册展开核对，局部未命中不能证明不存在。
+   `evidence.mode=playwright` 仅对 `playwrightSteps[]` 点名且 `playwrightReason` 说明精确测量的步骤跑脚本、登记 trace。改模式走 Spec 修订。
+   内置工具做不到的单步可用 Playwright 补位，逐步记原因，其余仍走查。Gate 原图无法落盘时按验收者手册用 MCP 交互取图。
+2. **证据配对**：对照前确认业务条件一致，再配对对象、身份或范围、版本或采集时点与原始工具调用定位。文件同名不足以配对，后态不能倒推前态。
+   条件不符的样本保留并标无效，不计结果。无关场景隔离数据，合同要求连续验证时保留前序状态。查询和解析优先用项目只读脱敏入口，按日志边界先投影本次判定所需字段再输出。
+3. 证据只追加，唯一命名。截图、API/MCP 返回、查询和临时脚本留在主工作区忽略的 `output/qa/&lt;runId&gt;/`。
+   若落在其他工作树，登记前用 `evidence collect-qa --run &lt;runId&gt;` 收回。
+   按项目约定，默认截图不入库。验收者每走通一条仅向证据目录提交走查记录（结论、关键数值、本机路径）。
+   每个文件或接口步另交主控入库 1 个关键返回。
+   页面步指向本地截图，其余指向记录，trace 和复验按对应路由。
+4. 首次优先同一 run 完整走通、判 PASS 并登记[证据索引](references/verifier.md#5-证据索引)，此前不能用 R1/R2。
+   复测由主控看 diff 按[复验路由](references/controller.md#2a-复验路由)逐步指定并登记 `route`。
+   仅非运行时改动自动沿用。运行时未受影响步用 `evidence carry-forward` 写理由。
+   受影响步在最终 HEAD 走 R1 文案格式、R2 状态显隐或 R3 从最近能证明因果链的起点重走，需重建状态就从产生处起。
+   共享函数或全局改动至少 R3，存疑从重。
+   仅波及旅程前置数据或全局行为（夹具、迁移、权限模型、时钟等），或改到合同要求整条连续验证的链路，才从第 1 步重走。中途修数据或代码也按影响范围处理。
+
+## 结果包
+
+过程日志留证据目录。跨会话只发结果、问题或阻塞、只读诊断与入口或数据准备咨询、依据或范围变化、复核回执和集成握手。
+问题立即报主控，注明是否影响其他旅程。同类失败连续两次按[走查](references/verifier.md#2-走查旅程)上报。
+
+- 验收者只发一行「旅程步骤或覆盖行（含适用变体）@ HEAD｜候选 PASS / FAIL / BLOCKED / INCONCLUSIVE｜记录与截图或工具输出精确位置、断言所需对象与版本」。
+- 有例外另列条件、数据或操作偏差，证据缺口、失败实际与预期、现场是否保留。
+  主控按[分诊](references/controller.md#2-分诊)核依据，逐步核图与 trace 后[判 PASS](references/controller.md#5-判-pass)。
+- 每走通一条，主控派[业务复审者](references/semantic-reviewer.md)一次只读该 Journey、设计和截图，按每步角色判断业务合理性，不读代码。
+- 验收与修复并行。主控按 [Dispatcher](../dispatcher/SKILL.md) 为每个不相交问题域派一名 worker，各用独立 worktree 和隔离可变资源并行修复。
+  给独立 reviewer 传[执行合同](../reviewer/SKILL.md)审修复代码。证据存疑或整包终审时由独立 reviewer 核判证据。
+
+## 集成窗口
+
+1. 主控合并安排已过复核的修复，通知验收者影响程度（无影响、停写、停服重启或迁移）。代码只经窗口进入现场。
+2. 验收者到安全点，需停服只停自有进程树并确认端口释放，迁移先备份并记录迁移状态，按起栈分工协调后回复“可集成”。
+3. 仅主控串行 merge 或 cherry-pick 到验收分支，回传新 HEAD、迁移文件与回退方式（如有）、复测入口和受影响结论。
+4. SendMessage 或 resume 续用原验收者，现场或上下文不可用才换人。核对 HEAD，按需重启并通过健康检查，按复验路由复测原失败场景。
+
+## 收口
+
+主控对照覆盖表与索引逐项核实，全部满足才判整包 PASS。
+
+- 每条合同要求有结论与对应层级证据。主控亲核每个选定变体的完整记录、预期通过及最终 HEAD 或沿用依据，runtime 不识别执行者。
+- 确认缺陷均已修复、复核、集成、复测。每条旅程有业务复审记录，本包项已修、补拍已复看，后续项有去向。
+- 无效样本、证据缺口、范围调整与 Owner 决策均有处置。Impl-Package 通过 terminal review，其余由独立 reviewer 审最终 diff 通过。
+- 按[收尾](references/verifier.md#6-收尾)恢复临时配置、清理自有进程、保留验收数据与证据。
+
+分别说明验收是否结束、是否通过。Owner 接受已知缺陷或调整范围时写明新范围。</pre></details><details><summary><b>write-skill-smartly</b>　64 → 22 行　1,509 → 975 Token</summary><pre># Write Skill Smartly
+
+创建、修改或评测 Skill 时，先确定它应改变什么行为，再选择最小的实现和验证。请求明确就交付，只要求评审时给建议。
+
+## 入口要让主控理解什么
+
+- 读完入口，应能解释目标、整体流程、分支理由、职责、关键判断、升级与完成条件。先讲影响判断的原则，删掉不改变行为的句子。
+- 状态机根据已有事实推导阶段、可行动作、缺口和所需材料。主控判断优先级、语义、取舍与例外。已有脚本能给出的状态和参数只留调用入口。保留足以独立理解流程的例子和理由。
+- 规则只维护一处。具体步骤按需提供可解析路径和读取时机，避免层层跳转。嵌套 Skill 要说明何时读取，不能假定会自动触发。
+- 自建入口正文以 50 行为目标，51–60 行合理，超过 60 行只提示。排除 YAML 和空行。不要挤长行或把必读内容整段搬走。
+
+## 选择改动范围
+
+1. 始终读 [Writing for Agents](../writing-for-agents/SKILL.md)。新建或改变调用、frontmatter、路由结构时再读 [Skill Mechanics](../writing-for-agents/SKILL-MECHANICS.md)。
+2. 查目标、相邻入口、仓库约定和用户示例，明确目标路径、可写范围与保护文件。自建可新建或原地修改，不进第三方登记。
+3. 第三方原件默认只读。定制用本地包装、分叉或伴生，保留来源、许可和登记。只有用户明确授权才直接改原件。
+4. 写清任务、触发、输入、产物、副作用和宿主边界、验证证据。只有高影响的意图、风险或范围仍不明确时才问用户。
+
+## 实现与验证
+
+- 按稳定名称、精确描述与调用方式、主路径、条件引用和交付格式组织入口。新建先用一个 `SKILL.md`，只为减少重复或交付必需拆出脚本、参考和资产。默认简体中文，代码、标识符、frontmatter 键和已有 Skill 主语言保持原样。
+- 改写前列出旧版行为约束，逐项保留、明确替换或有意删除。实验及个人入口优先显式调用。
+- 常规改动走轻量验证，用 2–3 个真实提示 dry run 或一次有边界的子代理试用。检查触发与排除、指针可达、输出和边界可观察，至少核实一个真实场景或说明阻碍。
+- 基准对比、触发优化、调用方式或脚本变化、外部副作用或集成、多文件联动、核心流程或输出变化，以及高风险、高不确定任务，先确认宿主，再读[内部 creator](sub-skills/skill-creator/SUB-SKILL.md)，只执行风险相关阶段。
+- `claude -p` 与描述优化器只证明兼容的 Claude Code 场景。其他宿主复用测试集、盲评与迭代方法，用原生调用验证。
+- 流程精简先让新主控只读入口解释流程和取舍，再跑同题对照，计入参考页、状态返回、重试与补读。漏掉关键行为就修正并复验。
+- 在工作台仓库根运行 `python scripts/decision_replay/skill_inventory.py` 可查看篇幅提示。长度不影响退出码，结构和调用配置仍用原校验器检查。
+
+## 完成
+
+验证暴露新的高影响选择时，暂停受影响改动，交用户裁决。修正发现并重跑最小相关检查。用简短中文说明路径、模式、调用方式、验证深度、行为变化、结果及仍需用户决定的事项。</pre></details><details><summary><b>dev-with-track</b>　36 → 60 行　3,254 → 2,821 Token</summary><pre># Dev With Track
+
+主控依据已批 Plan 判断哪些 Ticket 能开工、哪些结果能验收，凭当前 Attempt 的直接证据写 Gate。适用 3.7 Journey，其他旧包冻结、不迁移。
+开工只读 `$dispatcher` 的执行原则。业务、协作与状态的分工见 [Control Flow](references/control-flow.md)。
+
+## Restore
+
+首次确认 package anchor 后，支持绑定的宿主用 `python &lt;plugin-root&gt;/hooks/impl_package_hooks.py activate --package &lt;package&gt;` 绑定当前 session，离开时 `deactivate`。
+`Impl-Package Resume Capsule v1` 只提供入口。复核 package、Attempt、HEAD、checkpoint 与 initial approval，按 [Runtime Protocol](references/runtime-protocol.md#codex-resume-capsule) 判断完整恢复或增量更新。
+按[恢复顺序](references/runtime-protocol.md#恢复顺序)核对最新决定、后续更正、授权原文、在途、待消费回执与失效项。即使状态未变，撤权或改向也要停止旧动作。笔记不授权，证据或授权不足只暂停受影响动作。
+
+## 业务判断点
+
+1. 开工、直接调用、恢复、派发前和每次返回后，先看 `$dev-loop` 的 `dev-loop status`（同源 JSON 用 `impl_package_state.py status --package &lt;package&gt; --json`）。
+   先查 `blocking`、`inFlight` 和 `pending_returns`，先消费已有回执，不重派在途工作。有全局阻断时先解除。
+   主控结合剩余工作和 `actions` 判断 `next` 与 `alternatives`，交所属工具登记执行，再刷新状态。偏离或表外行动按命令用 `--reason` 或 `--override` 记理由。
+2. **依赖与重点**。`implementation` 阻止绑定未稳定语义的实现，`acceptance` 只阻止正式验收与状态宣称，独立实现可并行。`release` 在 Gate 前复核。
+   Decision/Spec 能唯一裁决就按实现缺陷处理。来源缺失、含糊或冲突先补证据或回 `/impl-package:req-align`。有多个合理业务结果交 Owner，裁决前不派相关写入。
+3. **派发**。给 `$dispatcher` 目标、事实、授权、候选 subject、依赖、验收条件与禁改范围。主控自做同样遵守写入归属、自证与独立 delta review。
+   Claude 原生 `Agent`/`Task` 按[派发声明](references/runtime-protocol.md#claude-原生派发声明)写 `impl-dispatch:` 并处理拒绝。Progress/checkpoint 不授权派发。
+4. **消费返回**。核对可归因 diff、证据、残留、清理和审阅状态。局部 `DONE`、`PASSED` 或 checkpoint PASS 只释放对应候选。`INCOMPLETE` 只说明局部未完成。
+   未实现部分继续实施，缺验收证据保持 `acceptance pending`，真实缺陷按影响安排 `fix`。每次状态变化须有直接 evidence。
+
+## Owner 边界
+
+- 主控负责 Ticket readiness、语义裁决、State、Evidence、Execution Record、Checkpoint 与 Gate。Dispatcher 管候选选择、委派合同、资源隔离、receipt、return、delta review、reviewer lifecycle 与 idle。
+- Owner 或宿主选择 provider/executor/model/profile。push、merge、发布、生产或共享环境写入、数据迁移、删除需独立授权。高风险动作先明确 rollback 与可观察结果。
+
+## State、ER 与 Trail
+
+- `.impl-package/state.json` 是运行事实源。worker 只返回结构化事实，主控用 `impl_package_state.py` 语义 CLI 写入。被拒按报错处理，stale 先重读。矛盾、部分写入或跨阶段对账直接核对 state 与 artifact，复杂时可委派只读调查。
+- 查唯一 writer、Task/Ticket 关系或 Journey 合同（§7）用 [Composition Contract](../../references/impl-package-composition-contract.md)。
+- 查字段、命令与派发回执用 [Current State](../../references/impl-package-current-state.md) 的 State schema、Ticket 与 evidence、Trail 合同。
+- 恢复、返工、写 evidence 或 Gate 时按 [Runtime Protocol](references/runtime-protocol.md)。关键取舍当场写回 Decision/Spec 或 `recovery judgment`，修订标明替代关系，不另建决定日志。
+- 显式 handoff 先写 checkpoint 再轮换 trail，写错追加更正。连接中断后按幂等事实恢复。
+
+## Journey 验收
+
+1. 每次合入后按 `$run-acceptance` 从第 1 步走到当前最远一步。每个 run 先执行 `plan.yaml` 的 `harness.setup` 与 `harness.precheck`，登记 `run-setup`，用自己新建的业务对象（见 `validation-harness`）。
+2. 每步走通立即按 Current State 登记当前比较点的 `journey-step`。`actor`、`entry` 分别逐字取 `acceptance.yaml` 的 `role`、`operationEntry`，不能用 `control`。
+   page 每步截图加 `manualBy`，图片可放包内或忽略的 `output/qa/&lt;runId&gt;/…`，截图不进 git。仅 `evidence.mode = playwright` 且 `playwrightSteps[]` 点名时录 trace。
+   UI 就绪前 API 预演记 `surface: api`，只计 `rehearsalReach`。局部测试、mock 和套件只帮助定位。分层取证按需查 [progressive-system-evidence](../../references/progressive-system-evidence.md)。
+3. Required Suites 按指定入口与环境跑，登记 `suite:&lt;id&gt;`。合同修订保持 `suites[].environment` 逐字一致，否则旧证据会被拒。
+   澄清会改变用户可见结果时先 `package amendment add --affected &lt;contract file&gt;` 登记并告知 Owner，再继续不依赖它的工作。Amendment 待确认或漏登只阻止最终 `gate pass`。
+   Gate pass 后纯文字更正用 `amendment add --post-gate` 登记并 `confirm`，不重开 Gate。Planned Verification 点名 Owner 亲验时用 `$run-acceptance` 模板登记。
+
+## Review、Findings 与人工验收
+
+- 主控按 [formal review requirement](../../references/impl-package-composition-contract.md#8-formal-review-requirement) 判断重大风险和 Plan/policy、Ticket Coverage 的 Required review。命中即保持 `PENDING_REVIEW` 至完成，单个 return 不决定审阅范围。
+- `/impl-package:do-review` 管 initial、topic、finding-closure、terminal-final 的选轨、比较点、覆盖和闭合。主控消费报告，裁定 finding 等级、disposition、影响与期限，用 package CLI 写入。
+- Dispatcher 按影响、资源和整合成本安排立即修、随相关下一步修或隔离并行修。延后仍挡依赖它的实现与验收。方向失去可信边界、同机制再现或跨多个 writer、入口、shared authority 时先用 `/diagnosing-bugs` 定位。
+- 终审 FAIL/INCOMPLETE 后 `fix`，再由一名独立 reviewer 做 `finding-closure`，只核点名 findings。整包重审由主控按下节判断。
+- required review 按 do-review 的 Review group continuation 收敛后，`review_rounds.py export --ledger &lt;ledger&gt; --apply` 批量写入 `review-home:&lt;相对路径&gt;` 记录，含 `reviewGroup`、`reviewRound`。
+  去掉 `--apply` 只预览。当前目录所属包与 ledger 头 `Package` 不符且未传 `--package` 时按拒绝提示核对完整命令。
+- revision 已合入、入边已释放、负责套件通过且 required review 完成后才 `ticket satisfy`。
+
+## Verify and Gate
+
+1. 临近完成时终审与 Journey 并行，哪边先出结果先分诊修复，逐条处理走查问题。影响在走 Journey 的修复在下个集成窗口同步。
+2. 修后跑聚焦测试。证据待复验时先 `evidence impact --to HEAD`，按 R1/R2/R3 重走受影响步骤，其余 `evidence carry-forward`。只改包内文件不使记录失效。
+   波及夹具、迁移、权限、时钟等前置或全局行为时整条重走。仅修复改变边界、合同、数据模型或范围很广时，主控判断升级整包终审或从第 1 步重走。
+3. 终审后每次修复由 `finding-closure` 或独立 reviewer 审 diff，向 `review.terminal_summary.deltaReviews` 追加 `from`、`to`、`artifact`、`verdict`、`reason`、`judgedBy`。
+   terminal pass 要求阻断 findings 已闭合，`review.terminal_summary` 证明 terminal-final 覆盖完整，从终审 HEAD 到当前 HEAD 有连续 PASS 链。unknown 拒绝。
+4. 全量门禁最后在最终 HEAD 上跑一次。只查 current Attempt，按 Journey 与 Required Suites 两层核对，检查 `journeyVariants[]`、Ticket/依赖、终审、Amendment、发布顺序及既有终态条件。
+   缺必需事实或 unknown 时拒绝通过。先 `gate preflight`，退出码 0 再 `gate pass`。`gate blocked` 保持 active，记录缺口与 next action，继续独立工作。`fail|defer` 如实终结，后续实现进 patch Attempt。
+5. terminal Gate 完成 Stage 7。将 verdict、comparison commit、evidence、Durable Delta 与 truth pointer（或 `noDurableDeltaReason`）写入 `attemptHistory[].gate`，随后冻结 state、checkpoint 与 Execution Record。
+
+**流程例外**。仅流程顺序拒绝可用 `--override &quot;&lt;理由&gt;&quot;`，在当前 Attempt trail 留 escape，Owner Summary 列出。hook 声明用 `override=&quot;&lt;理由&gt;&quot;`，do-review 记 ledger decisions，kickoff 记 overrides。
+- 可放行范围为 `gate pass` 的 Journey reach、Required Suite、Ticket/依赖、terminal coverage、活体引用、Amendment、release，以及 `ticket satisfy` 的依赖与证据。
+- 派发限 Ticket 状态、依赖、DONE 候选、draft Ticket、root-cut plan 轮。`evidence add` 限承接链、首步对象复用、缺 run-setup。
+- 不可跳过 terminal Gate comparison commit 等于 HEAD、Attempt 冻结保护、trail 完好且未冻结、state 有效、artifact 存在性/sha256/trace、evidence revision 祖先、在途去重、lease 冲突与 kickoff `owner_confirmed`。
+
+**完成声明不能宽于 evidence**。只实现部分 Spec AC 就只报该子切片。证据缺失或 stale 报 `implemented, not verified` 或具体 pending gate。
+- 合入未 Gate 报 `Integrated, gate open`。默认 `gate-before-merge` 下 finalized `pass` 才 merge-ready。提前集成缺事前 Owner 授权记录须报 process violation。
+- 复用 subagent、Execution Record 或 CI 证据先对照实际 diff，不能只信成功标签。lint≠build，unit≠integration，mock 不是真实 browser/provider/E2E。
+- terminal metadata commit、merge 或环境变化后，声明前重审 delta。行为代码、合同或影响行为的配置变化使旧 Gate 失效，进入 patch Attempt 重验受影响范围。仅 runtime metadata 变化可复用来源完整的行为证据。
+- 汇报先说产品结果，依据权威事实给出 Ticket 总数、剩余数、blocker、是否 closed 和待 Owner 决定项。按需用 `package render --view gate` 查看 Journey、套件、待确认 Amendment、发布顺序与最终版本。</pre></details><details><summary><b>do-review</b>　30 → 45 行　2,684 → 2,375 Token</summary><pre># Do Review
+
+`do-review` 统一编排独立审阅。主控固定 ReviewRun、选轨、核实候选、维护唯一 ledger 并裁定覆盖与收敛，不兼任 reviewer。
+实施包的 formal review requirement 由 `dev-with-track` 判断，普通代码返回的 delta review 由 `$dispatcher` 安排。
+
+## Gate 0（硬边界）
+
+1. 先核对授权与执行能力。leaf 或其 worker 不可用或未授权时，在创建 ReviewRun 前停止并说明缺口。不得自行降级、创建、请求或推断 owner approval。
+   恢复时核对最新决定、更正、授权原文、在途与失效项。即使 ledger 和 HEAD 未变，撤权或改向也要叫停旧动作并确认在途会话收到，证据不足只暂停受影响动作。
+2. 用已有 commit 固定比较 SHA。审未提交改动时固定隔离快照的文件清单与内容哈希，其他 dirty 文件标为范围外，终审采信前复核漂移。合同始终取固定 HEAD。
+3. 按 tracker 引用 → 用户路径 → 匹配的 `docs/`、`specs/`、`.scratch/` → 包内 Decision/Spec/Plan/DAG 找合同，记录搜索和空结果。tracker 独有内容只留发现记录。
+   无可用证据时酌情询问，继续则记缺口并保留默认 Track C。
+4. 用 `review_ledger.py create --package P --ticket T01 --base B --head H` 原子创建 ledger 与固定范围，每份仓库合同用 `--source` 指定。ledger 和报告落包外审阅目录。
+   终审加 `--terminal`。所有票级审阅后、包级终审前可为跨票接缝或共同主题加 `--topic &quot;&lt;主题&gt;&quot; --ticket T02`，每主题至少两票，不增 Gate。
+   以返回的 `ledgerPath`、resolved SHAs、`diff_range` 和 `contract_sources` 为准。失败停在选人前。
+
+## 选轨与独立派发
+
+恢复时用 `review_rounds.py status --ledger L` 核对当前组（可显式传 `--group G`）。每步按上一条命令返回的 `state`、`next` 与 `alternatives` 选合法动作，主控判断适用性，不另拼命令序列。
+偏离建议用 `--reason`，确需越过允许的流程拒绝时主控在对应命令用 `--override &quot;&lt;理由&gt;&quot;`，记入 ledger `decisions`。口头降级无效，流程例外不授予权限。
+
+- 先定 scope、phase 和 topology，再预留 capacity。按 [reviewer-registry.json](references/reviewer-registry.json) 映射 leaf。只有 reviewer skill 定义变化才调整 reviewer 职责或拓扑定义。
+- 未指定 reviewer 时，`initial` 从 `default_tracks`、`terminal-final` 独立从 `terminal_tracks` 起步（均为 Track A/C）。`topic` 默认 Track A，可选 Track C 和 Safety。
+- **Safety admission** 与 **Track B admission** 依 [review-topology.md](references/review-topology.md) 按完整 diff 与合同判断，默认追加适用轨。脚本对 `package.yaml` 的 surfaces、riskSignals 只给提示。
+  显式全审按声明顺序原样执行，记下遗漏。终审在 ledger 与 `terminal_summary` 记录两轨适用性和依据，漏掉适用轨则 coverage `INCOMPLETE`，不能 PASS。
+- Ticket 级 `initial` 涉权限、并发、公开接口或跨前后端用 Track A，照既有结构或小改用一名独立 `reviewer`。Ticket Coverage 的 Required review 或 Safety admission 命中加 Safety，核对合同、文案或 Journey 控件加 Track C。选择理由记入 ReviewRun。
+- **Closure ≠ terminal**。`finding-closure` 含显式选择都只派一名独立 `reviewer` 核对 named findings 及其 Safety 影响，不拆轨或扩大范围。复用遵循 `$dispatcher` 的 reviewer lifecycle。
+  已知会改变实现或合同的事项闭合后启动 `terminal-final`。同一 ReviewRun 的 B/C/Safety 旧 PASS 到本轮 HEAD 的 delta 未触发该轨准入时沿用，记下 PASS HEAD 与依据并跳过该轨。
+  沿用已 PASS 的轨不等于用 closure 顶替终审：closure 只核对点名 findings；沿用 PASS 的依据是该轨输入未变、结论继续成立。两者依据不同，不可互相替代。
+- 调用方指定模型或 subagent 时用 `review_rounds.py open --track &quot;Track A=&lt;subagent_type&gt;&quot;` 只替换该轨 leaf，保留拓扑、简报、ledger、轮次与等待规则，不另起流程，无需 override。
+- 每条本轮需跑的轨经 native subagents 恰好派一次独立 leaf，不得把两条轨合并。leaf 定义负责 skill 和 brief，主控按 [subagent-briefs.md](references/subagent-briefs.md) 传共同 ReviewRun 与 phase 附录。
+  首轮不传旧 findings。后续轮续用同组会话，只传主控核实的 canonical context，逐轮写明“重新分析”或“只核实关闭”。
+- leaf 只写指定报告，不改业务代码、issue、源仓库 Git 状态、数据或外部系统。不得调用 `do-review`、再派代理、重算拓扑或容量、看同轮其他轨输出、跨轨分类或决定总 verdict。跨域候选附证据交主控。
+  合同只用 `git show &lt;resolved-head&gt;:&lt;path&gt;` 读取，不重新哈希或捕获。涉及到达路径的声明须核实证据经过 composition root 并连上真实依赖，单层文件不足以证明路径。
+
+## 收齐报告与裁决
+
+1. `record --ledger L --report &lt;路径&gt;` 从四行头读取 `verdict` 和 `review-track`。leaf 只返回文本时加 `--stdin` 保存完整原文。
+   `review-run` 须匹配 ledger 的 ReviewRun ID，`reviewed-head` 须匹配本轮比较点，失配拒绝，例外用 `--override` 留痕。Gate 对 `review-home:&lt;相对路径&gt;` 仅校验相对且无 `..`，不查存在性。
+   最后一轨返回自动关轮，`close` 是幂等别名。关轮前不得派修复或报告本轮结论。
+2. required 轨任一 `FAIL` 则整体 `FAIL`，否则有 `UNCERTAIN` 则 `UNCERTAIN`。至少一条 required 轨且全 `PASS` 才通过，其余 `INCOMPLETE`。
+   超时、取消、`PARTIAL`、缺 verdict 或证据均属未完成。缺失或未完成阻断流程，除非显式 `--override` 留痕。报告始终披露不可用和未完成的轨。
+3. 主控按被破坏的不变量或可观察故障去重，核实并写入 canonical ledger 才采信。证据不足只可 disputed、downgraded、out-of-scope 或 `UNCERTAIN`。
+   仅用户可见行为与数据安全阻断，包括业务数据、资金、库存、订单、客户状态、安全及运行时可见产品数据风险。真实非阻断项列 follow-up，非紧急清理列 backlog。
+4. Track C coverage 的“合同缺口（待裁决）”非空时交 Owner 或修订 Spec，不进 finding closure。
+   **Track C source recheck**。移交实现前，accepted 的 Spec fidelity finding 交 fresh independent reviewer 复核一次，只查该意见、固定 HEAD 的 `decision.md`、`spec.md`、`package.yaml`、`acceptance.yaml` 及直接引用的 Ticket/跨模块权威来源。
+   `disposition = detailed` 时加 `contract-design.yaml`，`not-required` 时缺该文件本身不是 gap。只登记一次结论（来源唯一裁决、需修合同或留 Owner 决定），不能再派第二次。source recheck 不可用或 incomplete 阻断 handoff。
+
+## Loop convergence 与交付
+
+- 关轮后用 `triage` 登记接受或拒绝及理由。主控区分 design/control，control 自修自验不开轮。设计缺口先修方案并过方案轮，再交原实现者修，原组核实或重开。
+- 同类问题第二次出现先判断能否从源头收窄，按 review-topology 的 Review group continuation 处理重开、交接和降级。组内每个问题须已核实或降级，且末轮没有新设计问题才算完成。
+- 普通与终审 Loop 在组完成后换全新组全量确认。新组完成且自身未提出设计问题才收敛，否则再换新组。每组最多 5 轮代码审，未完由新组接手，跨组不限总轮数。专题组完成即收敛。指定 N 轮与单独 closure 按指定轮次结束。
+- 终审并行用 `codex_round.py` 时查 review-topology 的 Parallel terminal entry，输出可 `trail append` 为 `review.terminal_summary`。收口、delta review 与重启终审按 [Verify and Gate](../dev-with-track/SKILL.md#verify-and-gate)。
+- 按 [output-templates.md](references/output-templates.md) 选最小模板，先报 phase、各轨适用性和 coverage、逐轨 verdict、复用的 PASS HEAD 与依据、重要 findings、停止原因和下一步。GO attempt 将 findings 交 `/impl-package:dev-with-track`，直接调用停在 review checkpoint。</pre></details><footer>按正文非空行统计，Token 计入元数据，采用 o200k_base。仅比较入口，未计调用频率、补读、工具和缓存。改动保留在专项工作树，未安装。</footer></html>
