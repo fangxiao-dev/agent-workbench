@@ -51,7 +51,7 @@ description: 从主控会话启动或继续验收，协调独立验收者走查 
 过程日志留证据目录。跨会话只发结果、问题或阻塞、只读诊断与入口或数据准备咨询、依据或范围变化、复核回执和集成握手。
 问题立即报主控，注明是否影响其他旅程。同类失败连续两次按[走查](references/verifier.md#2-走查旅程)上报。
 
-- 验收者只发一行「旅程步骤或覆盖行（含适用变体）@ HEAD｜候选 PASS / FAIL / BLOCKED / INCONCLUSIVE｜记录与截图或工具输出精确位置、断言所需对象与版本」。
+- 验收者只发一行「旅程步骤或覆盖行（含适用变体）@ HEAD｜候选 PASS / FAIL / BLOCKED / INCONCLUSIVE｜记录与截图或工具输出精确位置、断言所需对象与版本」。HEAD 写被测环境实际运行代码的完整 SHA，截图位置用相对主工作区根的 `output/qa/<runId>/walk/` 路径。
 - 有例外另列条件、数据或操作偏差，证据缺口、失败实际与预期、现场是否保留。
   主控按[分诊](references/controller.md#2-分诊)核依据，逐步核图与 trace 后[判 PASS](references/controller.md#5-判-pass)。
 - 每走通一条，主控派[业务复审者](references/semantic-reviewer.md)一次只读该 Journey、设计和截图，按每步角色判断业务合理性，不读代码。
