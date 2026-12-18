@@ -12,6 +12,7 @@ allowed-tools:
 
 `do-review` 统一编排独立审阅。主控固定 ReviewRun、选轨、核实候选、维护唯一 ledger 并裁定覆盖与收敛，不兼任 reviewer。
 实施包的 formal review requirement 由 `dev-with-track` 判断，普通代码返回的 delta review 由 `$dispatcher` 安排。
+包内所有 Ticket 都写了 `requiredReview.tracks` 时走[报告模式](references/report-mode.md)：简报、报告、分诊与修复按该页执行，不用本页的 ledger、`review_rounds.py` 与 `terminal_summary`。以下各节只适用于其他包。
 
 ## Gate 0（硬边界）
 

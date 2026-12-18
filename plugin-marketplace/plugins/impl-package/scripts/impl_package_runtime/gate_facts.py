@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from . import review_reports
 from .evidence_facts import SituationError, _git_result, _runtime_diff, _safe_relative_path, review_home_relative
 
 LIVE_PACKAGE_REFERENCE_RE = re.compile(
@@ -38,6 +39,14 @@ def _when_attempt_terminal_coverage_complete(context: Any) -> Any:
         return near_terminal
     if near_terminal.value is not True:
         return context.unknown("尚未进入终审阶段，terminal-final coverage 暂不适用")
+
+    model = getattr(context.snapshot, "model", None)
+    if model is not None and review_reports.is_report_mode(getattr(model, "tickets", None)):
+        head = context.snapshot.head
+        if not head:
+            return context.unknown("无法读取当前 HEAD，不能核对终审覆盖")
+        gaps = review_reports.terminal_gaps(context.snapshot.package, model.tickets, getattr(model, "plan", None), head)
+        return _fact_value(False, "；".join(gaps)) if gaps else _fact_value(True)
 
     summary = summary_fact.value if summary_fact is not None else None
     if not isinstance(summary, dict):

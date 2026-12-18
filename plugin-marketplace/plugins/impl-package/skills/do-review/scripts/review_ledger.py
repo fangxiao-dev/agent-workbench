@@ -116,6 +116,24 @@ def package_review_directory(package: Path) -> tuple[Path, str, Path]:
     return root, attempt_id, directory
 
 
+TICKET_DIR_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+
+
+def report_directory(package: Path, ticket: str) -> Path:
+    """`review_home()/<repo>-<hash>/<packageId>/<ticket|package>/`: where review reports for one ticket live.
+
+    Reuses `_repo_identity`, so every worktree of one repository resolves to the same directory.
+    """
+    if TICKET_DIR_NAME.fullmatch(ticket) is None:
+        raise ReviewRunError(f"invalid ticket directory name: {ticket!r}")
+    root = package.resolve()
+    repo_name, repo_hash = _repo_identity(resolve_repo_root(root))
+    directory = review_home() / f"{repo_name}-{repo_hash}" / root.name / ticket
+    if not directory.resolve().is_relative_to(review_home().resolve()):
+        raise ReviewRunError("report directory escapes review home")
+    return directory
+
+
 def _header_value(content: str, field: str) -> str | None:
     header = re.split(r"(?m)^## ", content, maxsplit=1)[0]
     match = re.search(rf"^- {re.escape(field)}: `(.*)`[ \t]*$", header, re.MULTILINE)

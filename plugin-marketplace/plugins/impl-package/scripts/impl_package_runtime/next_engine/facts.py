@@ -185,7 +185,10 @@ def read_terminal_coverage(snapshot) -> dict:
         fact = terminal_coverage_fact_from_snapshot(snapshot)
         if not fact.known:
             return {"known": False, "reason": fact.reason or "terminal coverage 无法判定"}
-        return {"known": True, "value": bool(fact.value)}
+        result = {"known": True, "value": bool(fact.value)}
+        if not fact.value and fact.reason:
+            result["reason"] = fact.reason
+        return result
     except Exception as error:
         return {"known": False, "reason": f"terminal coverage 读取失败：{error}"}
 

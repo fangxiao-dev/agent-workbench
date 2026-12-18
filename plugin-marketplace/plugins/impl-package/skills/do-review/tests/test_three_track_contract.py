@@ -111,6 +111,7 @@ class ThreeTrackContractTests(unittest.TestCase):
                 "references/review-topology.md",
                 "references/subagent-briefs.md",
                 "references/output-templates.md",
+                "references/report-mode.md",
             },
         )
         for reference in references:

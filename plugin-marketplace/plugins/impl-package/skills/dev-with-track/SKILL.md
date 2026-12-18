@@ -10,7 +10,7 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 
 ## Restore
 
-首次确认 package anchor 后，支持绑定的宿主用 `python <plugin-root>/hooks/impl_package_hooks.py activate --package <package>` 绑定当前 session，离开时 `deactivate`。
+报告模式的包（所有 Ticket 写了 `requiredReview.tracks`）不需要绑定和 `impl-dispatch:` 声明，审阅与分诊按 do-review 的 [report-mode](../do-review/references/report-mode.md)，status、satisfy 与 Gate 从报告和 git 推导。其他包首次确认 package anchor 后，支持绑定的宿主用 `python <plugin-root>/hooks/impl_package_hooks.py activate --package <package>` 绑定当前 session，离开时 `deactivate`。
 `Impl-Package Resume Capsule v1` 只提供入口。复核 package、Attempt、HEAD、checkpoint 与 initial approval，按 [Runtime Protocol](references/runtime-protocol.md#codex-resume-capsule) 判断完整恢复或增量更新。
 按[恢复顺序](references/runtime-protocol.md#恢复顺序)核对最新决定、后续更正、授权原文、在途、待消费回执与失效项。即使状态未变，撤权或改向也要停止旧动作。笔记不授权，证据或授权不足只暂停受影响动作。
 

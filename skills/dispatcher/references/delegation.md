@@ -35,7 +35,7 @@ worker 以 `DONE | BLOCKED | INCOMPLETE` 返回局部 outcome；调查附 `EVIDE
 - `investigate`：回答影响决策的问题，带 EVIDENCE_SUFFICIENT / EVIDENCE_GAP，说明依据、缺口及影响的选择。
 - `implement` / `fix`：限已裁决范围，回传实际改动与版本；修复限已确认的 finding，按原编号写结果，偏离裁决先停报。
 - `verify`：逐项对照预期与实测，给证据定位；Journey 直接用 run-acceptance 结果包。
-- `review`：直接用 reviewer 或正式审阅合同，保留独立判断、候选顺序、原编号和缺证项。
+- `review`：实施包按 do-review 的报告模式或正式审阅合同；其余直接用 reviewer 合同。保留独立判断、候选顺序、原编号和缺证项。
 
 短回执证据保真：保留反证、缺证、残留、原编号与报告定位；压缩或摘要不替代主控核实。
 
