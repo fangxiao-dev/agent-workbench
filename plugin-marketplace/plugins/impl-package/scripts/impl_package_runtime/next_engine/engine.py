@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import agents, batches, closeout, facts, rules
+from .. import review_reports
 from .facts import BAD_VERDICTS
 
 IN_FLIGHT_TIMEOUT_MINUTES = 60
@@ -160,6 +161,11 @@ def derive_pipeline(facts_: dict, batch_rows: list[dict] | None = None,
     elif coverage is not True:
         coverage_unknown_reason = "terminal coverage 事实格式无效"
     terminal_coverage_incomplete = coverage_incomplete
+    report_mode = bool(facts_.get("report_mode"))
+    if report_mode:
+        # Report mode: the report-derived terminal coverage fact replaces ledger convergence.
+        review_converged = (isinstance(coverage, dict) and coverage.get("known") is True
+                            and coverage.get("value") is True and all_terminal)
     if not state_confirmed:
         intake = ("attention", f"Package state 未确认：{facts_.get('state_error') or 'state.json 不可读'}")
         ticket_stage = ("attention", "Ticket 状态缺失或未确认")
@@ -184,6 +190,16 @@ def derive_pipeline(facts_: dict, batch_rows: list[dict] | None = None,
         review_stage = ("attention", "多个 terminal-final 文件来源冲突或不明，请主控核对对应终审文件")
     elif trail_unknown:
         review_stage = ("attention", f"trail 读取失败：{trail_error}，无法确认待审 return")
+    elif report_mode:
+        if not all_terminal:
+            review_stage = ("pending", "Ticket 尚未全部收口；票级审阅由各票报告推导，satisfy 时核对")
+        elif coverage_unknown_reason:
+            review_stage = ("attention", f"终审报告状态未知：{coverage_unknown_reason}")
+        elif review_converged:
+            review_stage = ("done", "终审报告齐全：各轨 PASS、accept 已关闭、分诊完整、终审后改动已覆盖")
+        else:
+            reason = coverage.get("reason") if isinstance(coverage, dict) else None
+            review_stage = ("active", f"终审报告未完成：{reason or '见 next 的审阅动作'}")
     elif early_terminal_review:
         review_stage = ("active", "首轮终审进行中，可与已可执行的走查并行；问题按旅程成批与已采纳 finding 合批修；最终 HEAD 仍需收敛后才算完成")
     elif returns:
@@ -507,7 +523,7 @@ def _pick_next(stages: list[dict], batch_view: dict, actions: list[dict],
         return next_item, [], {"command": next_item["command"], "reason": next_item["reason"]}
     chosen = next((action for action in actions if action.get("important")), None)
     if chosen is None:
-        chosen = next((action for action in actions if action.get("kind") == "pending-return"), None)
+        chosen = next((action for action in actions if action.get("kind") in {"pending-return", "report"}), None)
     if chosen is None:
         alerts = next((row for row in batch_view.get("items", []) if row.get("alerts")), None)
         if alerts:
@@ -600,8 +616,19 @@ def status_view(package: str | Path) -> dict:
         read.get("pending_returns", []), root, read.get("code_returns", []), model=model,
     )
     pipeline_facts = {**read, "uncovered_returns": batch_view["uncovered_returns"]}
+    report_mode = model is not None and review_reports.is_report_mode(getattr(model, "tickets", None))
+    if report_mode:
+        pipeline_facts["report_mode"] = True
+        pipeline_facts["uncovered_returns"] = []
     stages = derive_pipeline(pipeline_facts, batch_view["items"], root)
     actions = _review_actions(pipeline_facts, batch_view, rule_result["actions"], root)
+    if report_mode:
+        # Ledger-based pending-return/triage actions do not apply; reports drive the next step.
+        actions = [a for a in actions if a.get("kind") not in {"pending-return", "triage"}]
+        ticket_states = {key: row.get("state") for key, row in (pipeline_facts.get("state") or {}).get("tickets", {}).items()
+                         if isinstance(row, dict)}
+        actions[:0] = review_reports.derive_actions(root, model.tickets, getattr(model, "plan", None),
+                                                    ticket_states, pipeline_facts.get("head"))
     unregistered = pipeline_facts.get("unregistered_amendments") or []
     if unregistered:
         actions.insert(0, {"object": "、".join(unregistered), "skill": "/impl-package:dev-with-track",
@@ -613,7 +640,8 @@ def status_view(package: str | Path) -> dict:
     preflight = None
     if review_stage and review_stage["status"] != "pending":
         preflight = closeout.preflight_summary(root)
-        actions[:0] = closeout.final_pass_actions(current_rounds(pipeline_facts, batch_view["items"], root))
+        if not report_mode:
+            actions[:0] = closeout.final_pass_actions(current_rounds(pipeline_facts, batch_view["items"], root))
     state = pipeline_facts.get("state")
     freeze = closeout.freeze_alert(root) if state is not None else None
     if freeze:

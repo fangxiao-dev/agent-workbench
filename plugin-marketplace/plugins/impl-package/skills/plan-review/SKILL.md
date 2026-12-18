@@ -46,13 +46,14 @@ mode 省略时使用 `full-review`。主 thread 不自拟评审简报：每个 m
 3. **审查维度**：按以下顺序逐项检查：
    1. **完整性**：对照 Decision/Spec 结构与全部 Ticket 的 Contract references 与 AC，确认 candidate 对其声明的 Composition 完整；完整性核对直接读 Ticket 集合。新 package 另核：`acceptance.yaml` 的每个 Journey step 与 ticket 级套件都被某张 Ticket 的 `coverage` 认领，套件清单对照 `rules[].suiteId` 完整，没有既不启用 step 也不负责套件的 Ticket；`package.yaml` 的 `assessment.surfaces` 与 `riskSignals` 是否漏报。否则可能只实现 happy path，留下无法验收的半套接线。
    2. **范围**：scope，检查真实消费者、跨平台镜像、旧布局/旧 contract 入口以及 `NOT in scope`；否则遗漏或静默扩大的范围会在实施时才暴露。
-   3. **顺序**：sequencing，检查前置依赖、迁移窗口、integration point 和 release gate 的先后，以及第一个用户可见 Journey step 由哪张 Ticket、合入几张后可走通（首票是否窄而完整，harness 是否只做到第一条窄路径所需；`plan.yaml.harness` 的 `setup/precheck/cleanup` 是否为项目里真实可运行的命令、`firstVisibleStep` 是否排得靠前）；`batches: 1` 但建设内容明显超出一次上下文（例如新建多个组件加套件、大文件先补特征测试再拆再改行为、跨前后端）的返回 `revise`；否则依赖未释放或迁移窗口错位会让计划不可执行，Owner 要到包尾才看到产品结果。
-   4. **结构**：architecture/seams，检查组件责任、依赖方向、数据流、失败隔离和跨边界耦合；否则 ownership 与真实生产失败场景会被推迟到实施阶段才发现。
-   5. **验证**：Planned Verification，确认每个 material behavior 有入口、测试层级、可观察 oracle 和 evidence owner，每个 Journey step 声明了操作入口与观察表面（页面承诺的步骤是页面入口）；否则“增加测试”不能区分正确实现与常见错误实现。
-   6. **回退**：rollback，检查兼容、迁移、拒绝、归档或 compensation 语义；否则破坏性变化会把恢复方案留给实施者猜测。
-   7. **归属**：ownership/dependencies，确认 owner、handoff、依赖释放和真实消费者边界；否则没有明确责任人承接失败、迁移或发布协调。
-   8. **验收**：Ticket AC，检查验收条件是否能落到可验证行为与 evidence，`acceptance.yaml` 的每个 Journey step 与 ticket 级套件被某张 Ticket 的 `coverage` 认领；可独立失败或依赖不同 oracle/evidence lane 的结论混在同一承诺里时返回 `revise`，同一不可分割 oracle 裁决的一组场景不强拆。否则 runtime 可能用部分 evidence 错误满足整个 Ticket。
-   9. **授权**：integration authorization，确认 bundle approval、owner decision 和 integration gate；否则执行可能先于授权改变方案结果或产生不可逆影响。
+   3. **顺序**：sequencing，检查前置依赖、迁移窗口、integration point 和 release gate 的先后，以及第一个用户可见 Journey step 由哪张 Ticket、合入几张后可走通（首票是否窄而完整，harness 是否只做到第一条窄路径所需；`plan.yaml.harness` 的 `setup/precheck/cleanup` 是否为项目里真实可运行的命令、`firstVisibleStep` 是否排得靠前）；否则依赖未释放或迁移窗口错位会让计划不可执行，Owner 要到包尾才看到产品结果。
+   4. **票的大小**：逐票数出并在报告里列表：新建持久模型数、新增或改动的 API / seam 数、触及的模块数（含改其他模块写入路径）、被它 `implementation` 阻塞的下游票数、`batchEstimate`。数字明显高于其他票、或阻塞两张以上下游的票，逐个问下游依赖的是它的全部还是一部分；只依赖一部分的返回 `revise`，要求拆出窄首票、其余与下游并行；`batchEstimate` 分批不算拆分；`batches: 1` 但建设内容明显超出一次上下文（例如新建多个组件加套件、大文件先补特征测试再拆再改行为、跨前后端）的返回 `revise`。closure 复审同样重列该表，核对修复是否让某张票变大。否则一张过大的首票会让全包串行等待，审阅也难以聚焦。
+   5. **结构**：architecture/seams，检查组件责任、依赖方向、数据流、失败隔离和跨边界耦合；否则 ownership 与真实生产失败场景会被推迟到实施阶段才发现。
+   6. **验证**：Planned Verification，确认每个 material behavior 有入口、测试层级、可观察 oracle 和 evidence owner，每个 Journey step 声明了操作入口与观察表面（页面承诺的步骤是页面入口）；否则“增加测试”不能区分正确实现与常见错误实现。
+   7. **回退**：rollback，检查兼容、迁移、拒绝、归档或 compensation 语义；否则破坏性变化会把恢复方案留给实施者猜测。
+   8. **归属**：ownership/dependencies，确认 owner、handoff、依赖释放和真实消费者边界；否则没有明确责任人承接失败、迁移或发布协调。
+   9. **验收**：Ticket AC，检查验收条件是否能落到可验证行为与 evidence，`acceptance.yaml` 的每个 Journey step 与 ticket 级套件被某张 Ticket 的 `coverage` 认领；可独立失败或依赖不同 oracle/evidence lane 的结论混在同一承诺里时返回 `revise`，同一不可分割 oracle 裁决的一组场景不强拆。否则 runtime 可能用部分 evidence 错误满足整个 Ticket。
+   10. **授权**：integration authorization，确认 bundle approval、owner decision 和 integration gate；否则执行可能先于授权改变方案结果或产生不可逆影响。
 4. **区分问题类型**：material finding 会改变 behavior、safety、feasibility、acceptance、authority 或 execution order；editorial improvement 单独归类。
 5. **形成可执行结论**：每个 material item 给 evidence、impact、recommendation；仅当证据支持两个以上 material 不同有效结果时才请求 exact owner decision。
 6. **有限 decision waves**：初始 bundle 形成完整 material batch，取得 owner decision，应用一个 closure batch，只重审 affected scope；初始 approval 后的更新可直接应用，review 只报告 affected scope/findings 并沿用既有 approval。

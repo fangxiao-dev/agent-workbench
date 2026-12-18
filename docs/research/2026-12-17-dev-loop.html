@@ -1,0 +1,50 @@
+<!doctype html><html lang="zh-CN"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>dev-loop 样板</title><style>body{background:#f6f5ee;color:#192f31;font:17px/1.76 system-ui;margin:auto;max-width:760px;padding:5vh 6vw;overflow-wrap:anywhere}small,b{color:#006959}h1{font-size:clamp(28px,4vw,40px);line-height:1.28}summary{cursor:pointer;font-weight:650;padding:16px 0}details{border-block:1px solid #becbc5}pre{white-space:pre-wrap;font:16px/1.8 system-ui}footer{margin-top:24px;color:#516667;font-size:14px}</style><small>AGENT WORKBENCH　 /　 DEV-LOOP</small><h1>主控读完 36 行正文，<br>能讲清两种开发流程。</h1><p>集成复核后，dev-loop 明确接单后登记、仅接受项建单。当前入口 1,339 Token，七项各读一次共 12,536（较原版少 30.1%）。样板盲测与展示正文保留测试时版本，实际执行以仓库入口为准。</p><p>每次加载入口从 3,135 降到 1,319 Token，<b>少了 57.9%</b>。主链和判断原则留在入口，详细状态图按需查。沿用已有状态机。</p><p><b>主控理解</b>　两名独立代理分别只读旧版和最终版，七道题均覆盖关键动作。新版加测也答对了记录存在但事实无法推导时的处理。</p><p><b>具体场景</b>　两张票只在验收时互相依赖。主控可以先让它们独立实施，再等依赖齐备后验收。哪些票已派、哪些回执还没处理，由状态机提供。</p><details><summary>展开看最终入口全文（不含元数据）</summary><pre># Dev Loop
+
+主控把方案、实施、独立审阅、修复和验证串成闭环，直到证据支持交付。先判断任务归属。
+
+- 任务已进入有 `tickets/` 和 `.impl-package/state.json` 的实施包，走实施包流程。已知属于包但材料缺失时先查缺口，不能降为普通任务绕过 Gate。
+- 其余走普通任务。归属不明先用 3–5 行复述理解，查明后再动手。
+
+## 主控的判断
+
+- 续用原实现者修复、原独立审阅者复核，保留 agentId 和已接受的取舍，避免反复推翻已定方向。给忙碌代理的重要要求写入可读的已授权记录，或在回报时逐项核实。
+- 只把业务取舍、超出授权的扩项和未获准的外部写入交给 Owner。范围内的扩大或收窄由主控裁决并在收尾说明。push、PR、线上操作须有对应授权。
+- 恢复时核对最新决定、后续更正、授权原文、在途和失效项。即使 HEAD 和状态没变，撤权或改向也要停止旧动作。证据不足只暂停受影响部分，笔记不能授权。
+
+## 普通任务
+
+1. 用 3–5 行说明目标、根因、改法、调用方影响、验证与分工。先查调用方。方向已批则一句话开工。
+2. 方案先独立审，改到通过。默认 UI 用 `magpie-terra-high`，终审或安全边界用 `magpie-sol-high`，其余二选一。
+   方案作者实施，机械活可交 DeepSeek，复杂逻辑用 Sonnet high。
+3. 实现完成即交原审阅者，后续每次提交立即复审新增 diff，核实旧问题及新回归。
+   测试并行，失败并入下一轮。后台测试时监控新提交。边改边集成测试用固定提交的独立 worktree。
+4. 聚焦用户可见行为和数据安全，拒绝过度设计并说明理由。
+   相同问题第二次出现就重定规则、收窄需求。放行只认可信条件，其余拦截或确认。原人修复后复审至确认关闭。
+5. 验证限方案点名项及 build、lint、contracts。改动用户流程时，推送前还要用真实样本走页面。
+
+关键决定原位记在已有且获准写入的本地方案或交接中，写明理由、否决原因、授权出处、替代关系和未决项。没有可写记录就不另建。
+
+## 实施包
+
+包内多票并行，靠同一份状态区分「可以开工」与「可以验收」。
+主控选动作，`dev-with-track` 管业务裁决、证据与 Gate，Dispatcher 管派发及增量审阅，`/impl-package:do-review` 管正式轮次。
+
+接到已批 Plan、恢复、派发前和执行或审阅返回后，运行 `python &lt;skill-dir&gt;/scripts/dev_loop.py status --package &lt;pkg&gt;`（可加 `--json`）。恢复另按 `dev-with-track` 的 Restore 核对包、Attempt、HEAD、checkpoint 与授权。
+
+1. 读重要提醒、候选动作、在途与未消费回执。先核对并消费已有结果。
+   `status` 只读推导，推荐命令不会自动执行。选定动作后用所属工具先登记再执行，回报登记 return 后刷新。偏离建议用对应命令的 `--reason` 或 `--override` 记理由。
+2. 先稳住共享契约。仅验收依赖不挡独立实现。无冲突工作用独立 worktree 并行，同范围在途不重派。
+   已绑定包的 Claude 原生派发按 Runtime Protocol 声明。记录缺失或事实不可推导时标 `unconfirmed`，只限制相关收口。
+3. 方案或合同变化先用 `impl_package_state.py package amendment add` 登记，方案审过再派依赖实现。
+   Ticket 要求或主控判断有重大风险时走正式审阅，普通 reviewer 回复不能替代轮次记录。
+4. 审阅意见用 `review_rounds.py triage add` 逐条登记接受或拒绝、业务后果和人工兜底，再派修复复验。
+   每波只跑相关单测和类型检查。看就绪信号或新提交，20 分钟无进展查日志或询问执行者。
+5. 首轮终审可提前，完成须全部 Ticket 收口。收口时终审与 Journey 并行，先出结果先处理。
+   集成套件和完整 Journey 在终审或 Gate 版本跑一次，版本变化按 Verify and Gate 判断补验或重审。
+6. 终审收敛后做最终验证，验收和证据齐备才进 Gate。Gate 通过且无冲突才收尾。
+
+同一脚本按需运行 `diagram` 查看[流程图](references/pipeline.md)，或 `view --package &lt;pkg&gt;`（也可用 `--json &lt;status.json&gt;`，可加 `--out &lt;file.html&gt;`）生成离线看板，实时判断用 `status`。
+
+## 交付
+
+汇报改动、审阅轮次、拒绝意见及理由、范围取舍及主控裁决、验证结果和未验部分。</pre></details><footer>临时包读取三次状态，连入口共 4,627 → 2,811 Token。即使额外读一次完整图，合计 3,895。按可见文本估算，未测整包账单。仅专项工作树，未安装。</footer></html>

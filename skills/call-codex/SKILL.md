@@ -14,7 +14,7 @@ description: Recommend effective Codex CLI collaboration — resume continuation
 | 起法 | 怎么用 | 续派 |
 | --- | --- | --- |
 | 原生子代理 | Agent 工具 `subagent_type: magpie-sol-high` / `magpie-sol-medium` / `magpie-terra-high` / `magpie-terra-medium` | `SendMessage` 发给原子代理;写代码的子代理接着在原 worktree 工作 |
-| Codex CLI(下文各节) | `codex exec -C <worktree>`,后台进程 | `codex exec resume <session-id>`,必须同时显式传 `-m <model>` 和 `-c 'model_reasoning_effort="<effort>"'`(resume 不继承原会话的模型与强度) |
+| Codex CLI(下文各节) | `codex exec -C <worktree>`,后台进程 | `codex exec resume <session-id>`,必须同时显式传 `-m <model>` 和 `-c 'model_reasoning_effort="<effort>"'`(resume 不继承原会话的模型与强度),并沿用原会话的 cwd 与沙箱 |
 
 ## 协作模式
 
@@ -26,16 +26,18 @@ description: Recommend effective Codex CLI collaboration — resume continuation
 - `codex exec resume <session-id> <新prompt>`：**续接已有会话**，保留 in-context 状态（不用重读全部材料）。
 - `codex exec resume --last [prompt]`：恢复最近会话；**并行多个会话时不可靠**（可能恢复到错误的会话），尽量用显式 session id。
 
+**续接边界**：resume 沿用原会话的 cwd 与沙箱，不接受 `-C`/`-s`；续接前先核对两者与本轮一致，不一致时改起新会话。停止旧执行后再续接：确认旧进程已停、检查现场与副作用，用明确 session id 续接；不重复派发，不用旧身份接管不可信状态。
+
 **何时选 resume**：任务中断要续跑；发现方向/范围需要调整而上下文有价值（重新读材料成本高）；想在同一会话里追加指令。
 
 ### 2. 及时调整 prompt（发现不对就改，别等）
 
-推荐流程（案例：B2A 整包 20 分钟零写入 → kill → resume 改三步小步，首提交 ee946ef2）：
+需要调整任务时按以下步骤续接。
 
-1. 派发时定好「干预线」：例如连续 N 跳（tick）无 progress 行、无 commit，或与预期偏差明显；
-2. 到线后**停掉 job**（`job_kill`）；
+1. watchdog 提醒后核对任务状态，静默或没有提交本身不足以中断。
+2. 主控确认需要中断时停止 job，核实进程已退出、写入结果及续接授权。
 3. 取 session id：job 输出头部（`session id: <uuid>`），或 `~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-<ts>-<sessionid>.jsonl`（用文件名时间或内容 prompt 标记 grep 定位）；
-4. `codex exec resume <id> "<调整后的 prompt>"`：明确「继续原任务 + 本次调整点」（如：改小步、换范围、补真实契约）。
+4. `codex exec resume <id> -m <model> -c 'model_reasoning_effort="<effort>"' "<调整后的 prompt>"`：明确「继续原任务 + 本次调整点」（如：改小步、换范围、补真实契约）。
 
 案例 B2B：给语义契约但缺真实类型时，worker 正确拒绝猜接口——**不要让它猜**；等上游契约落地（commit）后 resume 带真实类型。
 
@@ -43,6 +45,7 @@ description: Recommend effective Codex CLI collaboration — resume continuation
 
 - `codex exec --json`：stdout 为 **JSONL 事件流**（含 `message_delta` 增量）。
 - **后台 job 运行即隔离**：输出进 job 的 stdout，主 session 只读尾部，不会污染对话上下文——**不需要为了隔离再包一层 subagent**（除非还要自动重试/解析归纳逻辑）。
+- 原生 CLI 后台运行没有静默超时：长时间无新输出不等于失败，主控的 watchdog 只提醒检查，由主控判断等待、要求总结、停止或续接。
 
 ### 4. 小步合作纪律（给 worker 的 brief 要求）
 
@@ -64,8 +67,10 @@ description: Recommend effective Codex CLI collaboration — resume continuation
 reviewer(fresh, read-only) → findings
   → 主 session 分流（哪些 finding 属于该 implementer 的原任务边界）
   → 找原 implementer 的 session id（job 输出 / rollout 文件名）
-  → codex exec resume <implementer-session-id> "<findings 摘要 + 修复要求 + 验证命令 + 禁区 + 返回格式>"
+  → codex exec resume <implementer-session-id> -m <model> -c 'model_reasoning_effort="<effort>"' "<findings 摘要 + 修复要求 + 验证命令 + 禁区 + 返回格式>"
 ```
+
+resume 的 cwd/沙箱核对与停止后续接边界同 §1。
 
 **适用条件**：
 - fix 范围在 implementer 原任务边界内、上下文有显著价值；
@@ -137,7 +142,7 @@ subdir. Pinning the stale one produces misleading failures that all look like co
 errors: a valid `~/.codex/config.toml` gets rejected key by key
 (`model_reasoning_effort`, `service_tier`, `[agents]`), and newer models fail with HTTP
 400 `"requires a newer version of Codex"`. If a config value is rejected, suspect the
-binary version before editing the user's config. The wrapper emits exactly one JSON envelope on stdout; diagnostics go to stderr. Each invocation launches a new Codex process and never resumes or shares a session.
+binary version before editing the user's config. The wrapper emits exactly one JSON envelope on stdout; diagnostics go to stderr. Each invocation launches a new Codex process and never resumes or shares a session. `--timeout-s` is an overall process timeout (default 1800 seconds, kills the process), not a silence detector; controller-managed long jobs use native CLI background execution.
 
 ## Background launch guardrail
 

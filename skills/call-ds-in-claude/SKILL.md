@@ -21,10 +21,11 @@ CLI 的环境变量只设在子进程内;默认每次是新进程,上下文必�
 ## 调用
 
 ```powershell
-python "$HOME/.claude/skills/call-ds-in-claude/scripts/call_ds.py" --prompt "<任务>" --cwd "<目录>"
+# 主控后台管理
+python "$HOME/.claude/skills/call-ds-in-claude/scripts/call_ds.py" --prompt "<任务>" --cwd "<目录>" --idle-timeout-sec 0
 ```
 
-prompt 长或含引号时用 `--prompt-file <文件>`。耗时长就用终端宿主的 `run_in_background`,完成会通知。
+prompt 长或含引号时用 `--prompt-file <文件>`。耗时长就用终端宿主的 `run_in_background`,完成会通知。主控后台管理显式传 `--idle-timeout-sec 0`;独立运行保留默认 `900`。
 
 ## 参数
 
@@ -35,9 +36,9 @@ prompt 长或含引号时用 `--prompt-file <文件>`。耗时长就用终端宿
 | `--model` | `deepseek-v4-flash` | 同时映射到 Haiku/Sonnet/Opus 与子代理档 |
 | `--permission` | `acceptEdits` | 要让它无人值守跑 Bash 用 `bypassPermissions`;只读任务用 `plan` |
 | `--tools` | 全部默认工具 | 如 `Read,Grep,Glob` 限制为只读 |
-| `--resume` | 无 | 续接上次会话:传 `[done]` 行里的 `session=` 值,且 `--cwd` 必须与上次相同 |
+| `--resume` | 无 | 续接上次会话:传 `[done]` 行里的 `session=` 值,且 `--cwd` 必须与上次相同。续接前确认旧执行已停、现场与副作用已核对;不重复派发,不用旧身份接管不可信状态 |
 | `--clip-chars` | `400` | 日志里每条工具结果的截断长度 |
-| `--idle-timeout-sec` | `900` | 连续这么久没有任何输出行就杀掉子进程树并退出(exit 2),`[timeout]` 行带 `session=` 可 `--resume` 续跑;`0` = 不限 |
+| `--idle-timeout-sec` | `900` | 连续这么久没有任何输出行就杀掉子进程树并退出(exit 2),`[timeout]` 行带 `session=` 可 `--resume` 续跑;`0` = 不限。主控后台管理时显式传 `0`(默认 `900` 仅用于独立运行):主控 watchdog 只提醒检查、不杀进程,静默不等于失败,由主控判断等待、要求总结、停止或续接 |
 | `--heartbeat-sec` | `60` | 静默超过该秒数输出一行 `[hb] elapsed/idle/events`;`0` = 关闭 |
 
 ## 输出

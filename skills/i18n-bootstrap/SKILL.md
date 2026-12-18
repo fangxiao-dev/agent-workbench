@@ -1,6 +1,6 @@
 ---
 name: i18n-bootstrap
-description: 把零 i18n 应用自举到有明确 ownership 的 messages catalog，并在首个代表 surface 验证后按 gate 放开规模化抽取/迁移；覆盖 Inspect、Decide、Classify、Dedup、Scaffold、值不变 Migrate 与 Locale-format。用于首次引入 i18n、next-intl、messages 目录，或已有 bootstrap seam 后向更多 app/surface 铺开；审计、browser 验收和翻译质量交给后续流程。
+description: "首次接入 i18n、next-intl、messages 目录，或向更多应用/页面推广。先定归属、验证代表页，再分批抽取、去重、原值迁移和本地化格式。审计、浏览器验收和翻译质量另走。"
 ---
 
 # i18n Bootstrap

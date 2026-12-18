@@ -1,20 +1,45 @@
 ---
 name: kickoff
-description: 新需求从探索到可开工的一键编排：先复述理解等 Owner 点头，再串 req-discover → req-align 设计审查 loop → impl-planning 计划审查，最后用人话汇报“可以开工”。由确定性 `scripts/kickoff.py` 状态机驱动主链、输入契约、角色登记、分诊轮次与阶段门禁。用户输入 /kickoff 或说“按老流程启动一个新需求”时使用。
+description: "用户输入 /kickoff 或说“按老流程启动一个新需求”时，先复述等 Owner 确认，再编排需求探索、设计与计划审查至可开工。"
 ---
 
 # Kickoff
 
-本 skill 只做编排。流程、阶段 Skill、门禁、硬原则与节点可选工具声明在 `pipeline.json`，由 `scripts/kickoff.py`（拆分为 `store.py` 状态读写、`engine.py` 规则与门禁引擎、`render.py` 文本渲染、`diagram.py` 流程图生成）强制执行；各阶段“怎么做”交给被调用的 skill 与审阅者。
+主控把需求推进到可开工。`python <skill-dir>/scripts/kickoff.py` 按 `pipeline.json` 校验输入与阶段门禁，维护角色和轮次。`<skill-dir>` 取本文件所在目录。
+按 `advance`、`status` 输出调用阶段 Skill，执行硬原则。可选工具按场景用，插件缺失走声明的 `fallback`，不卡门禁。
+「下一步」由 `next_command` 推导。主控先核实工作完成、授权和占位参数，再执行建议命令。阶段 Skill 负责产物关系与内容，`advance --artifact <path>` 只查路径存在并登记。
 
-## 职责分工
+## 启动与恢复
 
-- **kickoff（Pipeline）**：编排主链、校验输入契约、维护角色池（设计审阅者 / 计划审阅者）、记录分诊轮次、阶段门禁、按阶段提示对应 Skill、硬原则与可选工具菜单（`optional_tools`，不卡门禁），为主设计师降载。
-- **下游 Skill**：管单阶段怎么做与包内产物关系（`discover -> req-discover`，`align -> /impl-package:req-align`，由它调用 `/impl-package:decision` 与 `/impl-package:spec`，`plan -> /impl-package:impl-planning + /impl-package:plan-review`）。
-- **审阅者**：独立只读，负责挑全漏洞，不替 Owner 做业务取舍；`align`（Decision 与 Spec 合并为一次审阅）续用同一 `reviewer`，`plan` 按 `plan-review` 登记独立 `plan-reviewer`（支持多轨标签，便于后续推翻或复审时复用）。
-- **主控**：负责四类分诊（往下钻 / 根部裁剪+人工兜底 / 交 Owner / 驳回）与根部裁剪，业务取舍升级给 Owner。
+1. 新需求用 `init --slug <slug> --research <path|none> --prototype <path|none>`。
+   调研可重复传 `--research`，目标与文档用 `--goal`、`--docs`，探索和计划默认开启，可分别设 `--discover off`、`--plan off`。
+2. 向 Owner 复述目标、输入、开关与代理分工，区分已有答案和待确认项。等明确同意才执行 `confirm`，这是唯一必停点。
+3. 暂存用 `--state output/kickoff/<slug>.json`。
+   进 align 前用 `bind-pkg --state <path> --pkg <dir>` 迁入 `<dir>/kickoff-state.json`。
+   已有包可用 `init --pkg <dir>` 代替 `--slug`，绑定后用 `--pkg <dir>` 定位。
+
+恢复先用 `status` 核对阶段、确认、绑定包、审阅者与分诊轮次。重读当前阶段及动作相关的 Decision / Spec / Plan、后续更正与 Owner 授权原文。
+即使状态未变，撤权或改向也要停止旧动作。证据不全只暂停受影响动作，笔记不能授权。仅实际获准豁免审阅门禁时用 `advance --override "理由"`。
 
 ## 主链
+
+- `discover` 用 `req-discover` 查材料、原型与未知项，交出冲突和缺口依据。此阶段不建包、不写合同。关闭时确认并绑定包后直接进 align。
+- `align` 用 `/impl-package:req-align` 先做 `/impl-package:decision` 再做 `/impl-package:spec`，确定方向与行为合同。
+  两份定稿后同轮送审，`register` 登记并续用同一 `reviewer`，遇替换警告先核实身份。
+- `plan` 用 `/impl-package:impl-planning` 拆实施顺序与验证，
+  `package check-spec` 清零后按 `/impl-package:plan-review` 登记至少一名独立 `plan-reviewer`。
+  多轨可并行追加，用 `--label` 区分，复审沿用。
+- 两阶段审阅者独立只读，挑全漏洞。主控每轮先分诊再改。
+  按当前阶段 `round --stage align|plan` 如实填往下钻 `--added`、根部裁剪加人工兜底 `--cut`、交 Owner `--owner`、驳回 `--rejected`。
+  历史补录才加 `--backfill`。
+- 方向与合同决定当场写进 Decision / Spec，标明替代关系。分诊理由进 `round --summary`。记录结论、理由、否决原因、授权出处、必要证据与未决项，复用既有记录。
+- 同阶段连续两轮新增分支就停下回看原型，判断能否从根部裁剪。第 4 轮起确认确在收尾。
+  计划回改上游合同加 `--touched-upstream`，重跑确定性校验与受影响合同复验。
+- 每个启用的审阅阶段至少一轮，默认 `open`，修订后聚焦复验清零才记 `--verdict clean`。按 `advance` 列出的缺口逐项补齐。关闭 plan 时 align 收敛后直接进 ready。
+- 确认后仅业务取舍、范围扩大、外部写入（push、PR、Staging/生产）需停下找 Owner。
+  到 `ready` 用人话汇报范围、关键决定与 Owner 拍板项、计划顺序、待决建议和能否开工。实施与收口交 `dev-loop`。
+
+改 `pipeline.json` 后用同一脚本 `diagram --sync-md <skill-dir>/SKILL.md` 同步下图，加 `--check` 只校验。
 
 <!-- BEGIN:PIPELINE_DIAGRAM -->
 ```mermaid
@@ -36,59 +61,3 @@ flowchart TD
     plan -->|"round (连续2轮 added>0 警告)"| plan
 ```
 <!-- END:PIPELINE_DIAGRAM -->
-
-两段式落点：`init --slug` 先写暂存 `output/kickoff/<slug>.json`；`bind-pkg` 再迁到
-`<pkg>/kickoff-state.json` 并绑定 `pkg_dir`。除 `init` / `diagram` 外，所有命令用 `--pkg <dir>` 或
-`--state <path>` 指定状态文件。
-
-## 命令
-
-脚本路径：相对本 skill 目录的 `scripts/kickoff.py`（以当前已加载 `SKILL.md` 所在目录为基准，不假设宿主安装路径）。
-
-```bash
-# 1. 初始化（--pkg 直接绑定，或 --slug 暂存）
-python scripts/kickoff.py init --slug <slug> \
-  --research <path|none> [--research ...] --prototype <path|none> \
-  [--discover on|off] [--plan on|off] [--goal ...] [--docs ...]
-
-# 2. 复述对齐后，Owner 确认（唯一必停点）
-python scripts/kickoff.py confirm --state <path>
-
-# 3. 暂存状态迁入包目录
-python scripts/kickoff.py bind-pkg --state <path> --pkg <dir>
-
-# 4. 设计/计划：登记审阅者并记录每轮分诊（--verdict 默认 open，复验清零后记 clean；回改上游合同加 --touched-upstream；补录历史阶段加 --backfill）
-python scripts/kickoff.py register --pkg <dir> --role reviewer --agent-id <id>
-python scripts/kickoff.py register --pkg <dir> --role plan-reviewer --agent-id <id> [--label scope|risk|delivery]
-python scripts/kickoff.py round --pkg <dir> --stage align|plan \
-  --added N --cut N --owner N --rejected N --verdict open|clean [--touched-upstream] --summary "本轮分诊摘要"
-
-# 5. 过门进入下一阶段（门禁不满足会一次列出全部原因；可选 --artifact 登记产出路径）
-python scripts/kickoff.py advance discover|align|plan|ready --pkg <dir> [--artifact <path>]
-
-# 6. 随时查看状态与下一步有效命令
-python scripts/kickoff.py status --pkg <dir>
-
-# 7. 从外部 pipeline.json 自动生成 / 同步主链 Mermaid 图（改动 pipeline.json 后执行）
-python scripts/kickoff.py diagram
-python scripts/kickoff.py diagram --sync-md SKILL.md
-python scripts/kickoff.py diagram --sync-md SKILL.md --check
-```
-
-## 门禁与熔断（由 CLI 强制，纯流程不解析下游文档）
-
-- 所有 `advance` 前必须 `owner_confirmed=true`。
-- 进 `align` 前必须已绑定包目录。
-- 进 `plan` 前：已登记 `reviewer`、align 至少 1 轮分诊且最后一轮 `--verdict clean`（Decision 与 Spec 同轮审阅，不分两次过门）；`plan=off` 时从 `align` 直接到 `ready`。
-- 进 `ready`（`plan=on`）前：已登记至少 1 名 `plan-reviewer`、plan 至少 1 轮分诊且最后一轮 `--verdict clean`。
-- `round` 默认校验 `--stage` 与当前阶段一致（防记串阶段）；补录历史阶段需显式传 `--backfill`；`plan` 阶段若回改上游合同加 `--touched-upstream` 触发重验提醒。
-- 替换已登记的 `reviewer` 时 CLI 打出 `[警告]`，防止误开新代理破坏续用原则；`plan-reviewer` 支持多轨追加与可选 `--label`，不触发替换警告。
-- 若传入 `--artifact <path>`，CLI 仅校验路径存在并登记到状态文件，不假设文件名也不解析文档内容（文档结构与内容由各阶段 skill 自行校验）。
-- 同一阶段连续 2 轮都 `added > 0` → CLI 打出 `[收敛警告]`，停下回看原型，判断能否根部裁剪；同一阶段进入第 4 轮及以上 → CLI 打出 `[轮次提醒]`，确认是在收尾而非细节拉锯。
-
-各阶段硬原则与可选工具菜单（init / discover / align / plan / ready）由 `advance` 与 `status` 自动打印，按其执行即可。节点可选工具（`optional_tools`）仅在适用时机提示，不卡门禁；对应插件不存在时直接按声明的 `fallback` 回退。实施与收口期工具（如代码 diff 瘦身审阅、临时妥协账本扫描）不进入只管到 `ready` 的 `kickoff`，由下游实施或收口编排按需挂载。
-
-## 升级规则
-
-只在业务取舍、范围扩大、需要外部写入（push、PR、Staging/生产）时停下找 Owner。
-其余自行推进，最后按 `ready` 原则用人话统一汇报。

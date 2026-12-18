@@ -496,7 +496,7 @@ def _resume_capsule(binding: dict[str, Any], rendered: dict[str, Any]) -> str:
         summary.extend([
             "Read the FULL status before decisions or writes: python <plugin-root>/scripts/impl_package_state.py status --package <package-above> --json",
             "Resolve plugin-root from the loaded dev-with-track Skill.",
-            "This capsule is navigation context only; it is not Evidence, Acceptance, Gate, or closure.",
+            "Navigation only. Verify latest decisions, corrections and original grants before acting.",
         ])
         return "\n".join(summary)
 
@@ -527,7 +527,7 @@ def _resume_capsule(binding: dict[str, Any], rendered: dict[str, Any]) -> str:
     for item in pending_returns:
         lines.append("  " + json.dumps(item, ensure_ascii=False, separators=(",", ":")))
     lines.extend([
-        "This capsule is navigation context only; it is not Evidence, Acceptance, Gate, or closure.",
+        "Navigation only. Verify latest decisions, corrections and original grants before acting.",
         "Consume successful CLI updates without full restore; trail append dispatch checks current global blocking itself.",
     ])
     text = "\n".join(lines)

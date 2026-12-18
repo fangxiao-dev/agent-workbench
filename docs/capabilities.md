@@ -75,7 +75,6 @@ flowchart LR
 
 - **Azure 应用与消息系统**：支持容器镜像构建、Container Apps 部署，以及 Service Bus 的权限、消息处理、重试、死信、监控和排障。通过 [Azure 入口](../skills/azure-skills/using-azure/SKILL.md) 按当前问题读取相应方法。
 - **Lark International 办公协作与集成**：围绕文档、知识库、表格、多维表格、消息、日历、任务、审批和会议资料开展操作，也支持 SDK、事件和工作流集成。[Lark 入口](../skills/lark-skills/using-lark/SKILL.md) 区分一次性操作与应用代码集成；其服务范围是国际版 Lark。
-- **德国 DATEV 会计与税务知识**：查询科目、税码和导出规则，区分专业依据、具体客户配置与软件实际能力。[DATEV 入口](../skills/datev-tax-accounting/SKILL.md) 帮助明确适用条件和证据缺口，不用通用知识替代客户已批准的会计政策。
 - **Git、Issue 与任务协作**：管理分支、提交和冲突，起草与整理 Issue，核对 Issue/PR 关系和状态，也能把任务与讨论记录到本地任务管理库。涉及远程发布的动作遵循各入口的授权约定。
 - **解释技术工作与持续学习**：[how](../skills/how/SKILL.md) 追踪系统怎么运行；[why-this](../skills/why-this/SKILL.md) 解释一次改动或子系统及其设计原因；[lets-study](../skills/lets-study/SKILL.md) 延续跨会话的课程、练习和学习记录。
 

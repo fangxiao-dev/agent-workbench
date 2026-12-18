@@ -1,6 +1,6 @@
 ---
 name: i18n-advisor
-description: Diagnose and improve internationalization/localization/i18n quality in any software project. Use this whenever the user asks to audit translations, find wrong-language leaks, design an i18n gate, review locale fallback behavior, check dictionary coverage, validate browser-rendered locale output, or prevent false-positive i18n checks. Works as a general advisor across projects and frameworks; discover the project's own i18n stack before recommending fixes.
+description: "Audit i18n quality across frameworks: translations, language leaks, locale fallback, dictionaries, rendered UI, gates and false positives. Check the project stack first."
 ---
 
 # i18n Advisor

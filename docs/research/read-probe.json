@@ -1,0 +1,52 @@
+{
+  "lookups": [
+    {
+      "name": "replay",
+      "full": 1163,
+      "local": 187,
+      "related": 1,
+      "with_context": 393
+    },
+    {
+      "name": "reserve",
+      "full": 1778,
+      "local": 128,
+      "related": 1,
+      "with_context": 572
+    },
+    {
+      "name": "advance",
+      "full": 3697,
+      "local": 296,
+      "related": 2,
+      "with_context": 1112
+    },
+    {
+      "name": "status_text",
+      "full": 2029,
+      "local": 782,
+      "related": 1,
+      "with_context": 878
+    },
+    {
+      "name": "status_view",
+      "full": 344,
+      "local": 58,
+      "related": 0,
+      "with_context": 58
+    },
+    {
+      "name": "status_text",
+      "full": 1747,
+      "local": 1460,
+      "related": 2,
+      "with_context": 1675
+    }
+  ],
+  "diagnostics": {
+    "full": 2167,
+    "short": 510,
+    "failed": 3,
+    "locations": 2
+  }
+}

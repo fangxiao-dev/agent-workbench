@@ -14,6 +14,7 @@ from .gate_facts import (
 )
 
 from . import package_model
+from . import review_reports
 from . import override as override_util
 from . import retro as retro_util
 from .acceptance import _acceptance_status
@@ -191,8 +192,11 @@ def _gate_items(
     coverage = terminal_coverage_fact(package)
     if not coverage.known or coverage.value is not True:
         label = "unknown" if not coverage.known else "incomplete"
-        gap("review", f"terminal review coverage {label}：{coverage.reason or '未通过'}",
-            f"{state_cmd} trail append --help（写 review.terminal_summary；报告头四行须为 verdict/reviewed-head/review-run/review-track）")
+        if review_reports.is_report_mode(model.tickets):
+            fix = f'python "{review_reports.brief_script()}" review --package <package> --ticket package --base <base> --head <HEAD>（终审报告；缺哪轨或未覆盖就派哪轨）'
+        else:
+            fix = f"{state_cmd} trail append --help（写 review.terminal_summary；报告头四行须为 verdict/reviewed-head/review-run/review-track）"
+        gap("review", f"terminal review coverage {label}：{coverage.reason or '未通过'}", fix)
     live_references = live_package_reference_fact(package)
     if not live_references.known:
         gap("references", f"live package reference 无法判定：{live_references.reason or 'unknown'}")
@@ -236,6 +240,7 @@ def gate_preflight(
     head = _run_git(repo, "rev-parse", "HEAD")
     resolved = _validate_commit(repo, commit or head)
     items: list[dict[str, str]] = []
+    known_items: list[dict[str, Any]] = []
     delta_rows = []
     for value in durable:
         error = _durable_delta_error(value)
@@ -256,6 +261,7 @@ def gate_preflight(
         model = _contract_model(package, resolved, summary["_model"])
         gate_items, *_ = _gate_items(package, state, summary, resolved, durable or delta_rows, no_durable_reason, contract_model=model)
         items.extend(gate_items)
+        known_items.extend(review_reports.known_items(package, model.tickets))
         stale = [i for i in items if i["category"] == "stale"]
         if stale:
             impact = evidence_impact(package, resolved)
@@ -268,18 +274,30 @@ def gate_preflight(
                 item["fix"] = fixes.get(key) or fixes.get(unit, item["fix"])
     except StateError as exc:
         items.append({"category": "state", "message": str(exc), "fix": ""})
-    return _preflight_result(resolved, items)
+    return _preflight_result(resolved, items, known_items=known_items)
 
 
-def _preflight_result(commit: str, items: list[dict[str, str]], already_passed: bool = False) -> dict[str, Any]:
+def _preflight_result(commit: str, items: list[dict[str, str]], already_passed: bool = False,
+                      known_items: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     items = sorted(items, key=lambda i: CATEGORY_ORDER.index(i["category"]))
     counts: dict[str, int] = {}
     for item in items:
         counts[item["category"]] = counts.get(item["category"], 0) + 1
-    return {"commit": commit, "ok": not items, "alreadyPassed": already_passed, "counts": counts, "gaps": items}
+    result = {"commit": commit, "ok": not items, "alreadyPassed": already_passed, "counts": counts, "gaps": items}
+    if known_items:
+        result["knownItems"] = known_items
+    return result
 
 
 def render_preflight(result: dict[str, Any], *, summary_only: bool = False) -> str:
+    text = _render_preflight(result, summary_only=summary_only)
+    if summary_only or not result.get("knownItems"):
+        return text
+    known = [f"已知项 {item['ticket']} {item['track']} {item['slug']}：{item['reason']}" for item in result["knownItems"]]
+    return text + "\n" + "\n".join(known)
+
+
+def _render_preflight(result: dict[str, Any], *, summary_only: bool = False) -> str:
     if result["ok"]:
         return "gate preflight: Gate 已 pass（Attempt 已冻结）" if result["alreadyPassed"] else "gate preflight: OK，可以 gate pass"
     head = "gate preflight: " + f"{len(result['gaps'])} 个缺口（" + "，".join(f"{k} {v}" for k, v in result["counts"].items()) + "）"
@@ -301,6 +319,7 @@ def _owner_summary(
     escapes: list[dict[str, Any]] | None = None,
     delta_reviews: list[dict[str, Any]] | None = None,
     retro: dict[str, Any] | None = None,
+    known_items: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     lines = ["## Owner Summary\n"]
     for journey in status["journeys"]:
@@ -351,6 +370,8 @@ def _owner_summary(
             f"- 终审增量复核：{str(row.get('from', ''))[:7]}→{str(row.get('to', ''))[:7]}，"
             f"{row.get('reason', '')}（{row.get('judgedBy', '')}判断）\n"
         )
+    for item in known_items or []:
+        lines.append(f"- 已知项：{item['ticket']} {item['track']} {item['slug']} — {item['reason']}\n")
     if retro is not None:
         lines.extend(retro_util.render_lines(retro))
     return lines
@@ -428,8 +449,11 @@ def command_gate(package: Path, verdict: str, commit: str, reason: str, evidence
             retro_data = retro_util.collect(package, summary["attempt"])
         except Exception:
             retro_data = None
+        known = review_reports.known_items(package, contract_model.tickets)
+        if known:
+            result["knownItems"] = known
         result["ownerSummary"] = "".join(
-            _owner_summary(status, resolved, verdict, reason_text, escapes, delta_reviews, retro_data)
+            _owner_summary(status, resolved, verdict, reason_text, escapes, delta_reviews, retro_data, known)
         )
     if verdict in TERMINAL_VERDICTS:
         try:

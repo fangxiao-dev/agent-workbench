@@ -9,6 +9,7 @@ from typing import Any
 
 from .evidence_facts import evidence_record_valid
 from . import override as override_util
+from . import review_reports
 
 from .attempt_store import (
     _append_execution_record,
@@ -90,7 +91,9 @@ def _ticket_satisfy_gaps(package: Path, state: dict[str, Any], summary: dict[str
         ):
             template = json.dumps({"kind": "suite", "suiteId": suite_id, "environment": suite["environment"], "revision": revision, "artifact": "<package-relative file>", "conclusion": "supporting"}, ensure_ascii=False)
             gaps.append(f"Suite {suite_id} 缺少对当前 revision 有效的 supporting 记录；补登：echo '{template}' | impl_package_state.py --package <package> evidence add")
-    if document["coverage"]["requiredReview"]["required"]:
+    if document["coverage"]["requiredReview"]["required"] and review_reports.is_report_mode(summary["_documents"]):
+        gaps.extend(review_reports.ticket_review_gaps(package, identifier, review_reports.required_tracks(document)))
+    elif document["coverage"]["requiredReview"]["required"]:
         records = state["evidenceIndex"].get(f"review:{identifier}", [])
         if not any(
             _record_valid(package, record, revision, attempt_active=not lifecycle.frozen)

@@ -647,7 +647,7 @@ class DiagramTest(unittest.TestCase):
         ids = set(engine.PIPELINE_STAGES)
         for edge in engine.PIPELINE["transitions"]:
             self.assertLessEqual({edge["src"], edge["dst"]}, ids)
-        skill = SCRIPT.parents[1] / "SKILL.md"
+        skill = SCRIPT.parents[1] / "references" / "pipeline.md"
         result = self._run("--sync-md", str(skill), "--check")
         self.assertEqual(result.returncode, 0, result.stderr)
         stdout = self._run().stdout

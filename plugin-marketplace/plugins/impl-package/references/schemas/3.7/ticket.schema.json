@@ -11,6 +11,7 @@
     "title": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
     "publicationStatus": { "enum": ["draft", "approved"] },
     "scope": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+    "executor": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
     "batchEstimate": {
       "type": "object",
       "additionalProperties": false,
@@ -91,7 +92,13 @@
           "required": ["required", "reason"],
           "properties": {
             "required": { "type": "boolean" },
-            "reason": { "$ref": "common.schema.json#/$defs/nonEmptyString" }
+            "reason": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+            "tracks": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "enum": ["code", "spec", "safety", "architecture"] }
+            }
           }
         }
       }

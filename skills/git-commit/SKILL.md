@@ -1,6 +1,6 @@
 ---
 name: git-commit
-description: Make clean git commits from the current workspace, including the common intents "清空工作区", "提交本session的改动", "提交本次改动", "commit工作区", and close Chinese aliases like "把这次改动提交一下" or "帮我分批提交". Use this whenever the user asks to commit changes, clear the worktree into a clean state, batch a session's edits into one or more commits, or write a concise commit message with bullet-point details.
+description: "Commit workspace/session changes, batch commits, or draft concise commit messages with bullets. Includes 清空工作区、提交本次改动、提交本session的改动、commit工作区、分批提交。"
 metadata:
   tags: git, commit, workspace-cleanup, powerShell, conventional-commits
 ---

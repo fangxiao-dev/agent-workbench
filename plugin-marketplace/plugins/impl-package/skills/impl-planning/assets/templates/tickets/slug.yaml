@@ -6,6 +6,8 @@ title: <Ticket 标题>
 # draft | approved；只由 package init 翻转，LLM 不手改
 publicationStatus: draft
 scope: <范围窄、边界完整、用户可见的交付与验收切片>
+# 可选：实现者的模型档位（例如 sonnet）；开工时按它派，不校验实际用了哪个模型
+executor: sonnet
 batchEstimate:
   # >= 1；一个执行者一次上下文能否完成实现并自证
   batches: 1
@@ -47,6 +49,11 @@ coverage:
   requiredReview:
     required: false
     reason: none
+    # 报告模式：要求的审阅轨，取 code | spec | safety | architecture。全包所有票都写才进入报告模式，否则按旧流程。
+    # 取值参考 package.yaml 的 riskSignals 默认：始终 code、spec；
+    # 命中 permission-tenant-privacy / concurrency-timing-retry-recovery / idempotency-data-integrity /
+    # external-side-effect / migration-compatibility 任一加 safety；命中 cross-scope-or-module-write 加 architecture
+    tracks: [code, spec]
 blockingDependencies:
   # kind: implementation | acceptance | release；ticketId 必须是本 Attempt 的 Ticket
   []

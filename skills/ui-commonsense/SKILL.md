@@ -1,6 +1,6 @@
 ---
 name: ui-commonsense
-description: "Use when implementing, refactoring, or reviewing frontend UI with common usability defects: unclear object/action ownership, mixed-abstraction navigation, excessive spacing, stretched drawers, nested cards, awkward forms, broken combobox/dropdown behavior, misaligned fields, quantity inputs without steppers, unclear table/list structure, weak visual states, private-page loading boundaries, or incomplete browser verification. This is an entry-map skill: load the relevant references before changing UI."
+description: "前端实现、重构或审查易用性：操作归属、导航层次、间距、抽屉、嵌套卡片、表单对齐、下拉、数量步进、表格列表、视觉状态、私页加载或浏览器验证缺口。改前读对应指引。"
 ---
 
 # UI Commonsense
