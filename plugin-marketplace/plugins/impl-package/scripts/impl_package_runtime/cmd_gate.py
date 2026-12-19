@@ -193,7 +193,7 @@ def _gate_items(
     if not coverage.known or coverage.value is not True:
         label = "unknown" if not coverage.known else "incomplete"
         if review_reports.is_report_mode(model.tickets):
-            fix = f'python "{review_reports.brief_script()}" review --package <package> --ticket package --base <base> --head <HEAD>（终审报告；缺哪轨或未覆盖就派哪轨）'
+            fix = f'python "{review_reports.brief_script()}" review --package <package> --ticket package --base <base> --head <HEAD>（终审报告；缺哪轨或未覆盖就派哪轨，缺确认组加 --confirm）'
         else:
             fix = f"{state_cmd} trail append --help（写 review.terminal_summary；报告头四行须为 verdict/reviewed-head/review-run/review-track）"
         gap("review", f"terminal review coverage {label}：{coverage.reason or '未通过'}", fix)

@@ -2,7 +2,7 @@
 
 Report mode applies to a package only when every Ticket carries `coverage.requiredReview.tracks`;
 other packages keep the ledger/evidence path. Reports live at
-`review_home()/<repo>-<hash>/<packageId>/<ticket|package>/<track>-<round>.md`.
+`review_home()/<repo>-<hash>/<packageId>/<ticket|package>/<track>[-confirm]-<round>.md`.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import importlib.util
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from .evidence_facts import _git_result, runtime_changed_files
 from .retro import DELTA_REVIEW_MAX_FILES, DELTA_REVIEW_MAX_LINES
@@ -26,14 +26,15 @@ CATEGORIES = ("impl-drift", "plan-gap")
 HEADER_KEYS = ("verdict", "reviewed-base", "reviewed-head", "review-track")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-REPORT_NAME_RE = re.compile(r"(%s)-(\d+)\.md" % "|".join(TRACKS))
+REPORT_NAME_RE = re.compile(r"(%s)(-confirm)?-(\d+)\.md" % "|".join(TRACKS))
+TRIAGE_FORMAT = "- <slug> | accept|reject | impl-drift|plan-gap | new|recurs:<之前的slug> | <理由>"
 # Files whose commits count as "fixing the plan" for an accepted plan-gap finding.
 PLAN_PATHS = ("spec.md", "plan.yaml", "contract-design.yaml", "tickets")
 SAFETY_SIGNALS = frozenset({
     "permission-tenant-privacy", "concurrency-timing-retry-recovery", "idempotency-data-integrity",
     "external-side-effect", "migration-compatibility",
 })
-STEP_ORDER = ("format", "triage", "fix-plan", "fix", "dispatch", "incremental", "ready")
+STEP_ORDER = ("format", "triage", "fix-plan", "fix", "dispatch", "confirm", "incremental", "ready")
 
 
 class ReportError(ValueError):
@@ -54,6 +55,12 @@ class Triage:
     decision: str
     category: str
     reason: str
+    recurrence: str | None = None  # "new" or "recurs:<slug>"; None only for rows without the column
+    line: int = 0
+
+    @property
+    def recurs(self) -> str | None:
+        return self.recurrence[len("recurs:"):] if self.recurrence and self.recurrence.startswith("recurs:") else None
 
 
 @dataclass(frozen=True)
@@ -67,6 +74,7 @@ class Report:
     head: str
     findings: tuple[Finding, ...]
     triage: dict[str, Triage] = field(default_factory=dict)
+    confirm: bool = False
 
     def missing_triage(self) -> list[str]:
         return [item.slug for item in self.findings if item.slug not in self.triage]
@@ -117,29 +125,46 @@ def package_context(package: Path) -> tuple[Path, str]:
 # Parsing
 
 
-def _split_row(line: str, parts: int, label: str, path: Path) -> list[str]:
+def _split_row(line: str, parts: int, label: str, path: Path, number: int) -> list[str]:
     cells = [cell.strip() for cell in line[2:].split(" | ", parts - 1)]
     if len(cells) != parts or not all(cells):
-        raise ReportError(f"{path}: {label} 行须为 `- " + " | ".join(("<%s>" % name) for name in _ROW_FIELDS[label])
-                          + f"`（各段非空，以 ` | ` 分隔），实际为 {line!r}")
+        raise ReportError(f"{path}: 第 {number} 行：{label} 行须为 `{_ROW_FORMATS[label]}`（各段非空，以 ` | ` 分隔），实际为 {line!r}")
     return cells
 
 
-_ROW_FIELDS = {
-    "finding": ("slug", "文件:行", "级别", "一句话"),
-    "triage": ("slug", "accept|reject", "impl-drift|plan-gap", "理由"),
-}
+_ROW_FORMATS = {"finding": "- <slug> | <文件:行> | <级别> | <一句话>", "triage": TRIAGE_FORMAT}
 
 
-def parse_report(path: Path) -> Report:
+def _triage_row(line: str, path: Path, number: int) -> Triage:
+    cells = [cell.strip() for cell in line[2:].split(" | ", 4)]
+    if len(cells) > 3 and re.fullmatch(r"new|recurs?(:\S*)?", cells[3]):
+        slug, decision, category, recurrence, reason = _split_row(line, 5, "triage", path, number)
+        if recurrence != "new" and not (recurrence.startswith("recurs:") and SLUG_RE.fullmatch(recurrence[7:])):
+            raise ReportError(f"{path}: 第 {number} 行：复发栏须为 `new` 或 `recurs:<之前的slug>`，实际为 {recurrence!r}")
+    else:  # rows written before the recurrence column existed
+        slug, decision, category, reason = _split_row(line, 4, "triage", path, number)
+        recurrence = None
+    if decision not in DECISIONS:
+        raise ReportError(f"{path}: 第 {number} 行：分诊 {slug!r} 的结论须为 {' | '.join(DECISIONS)}，实际为 {decision!r}")
+    if category not in CATEGORIES:
+        raise ReportError(f"{path}: 第 {number} 行：分诊 {slug!r} 的类别须为 {' | '.join(CATEGORIES)}，实际为 {category!r}")
+    return Triage(slug, decision, category, reason, recurrence, number)
+
+
+def parse_report(path: Path, text: str | None = None) -> Report:
+    """Parse the report at `path`; with `text`, validate that content under the name of `path` instead."""
     match = REPORT_NAME_RE.fullmatch(path.name)
     if match is None:
-        raise ReportError(f"{path}: 文件名须为 <track>-<round>.md，track 取 {', '.join(TRACKS)}")
-    track, number = match.group(1), int(match.group(2))
-    try:
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
-    except (OSError, UnicodeError) as exc:
-        raise ReportError(f"{path}: 无法读取：{exc}") from exc
+        raise ReportError(f"{path}: 文件名须为 <track>-<round>.md 或 <track>-confirm-<round>.md，track 取 {', '.join(TRACKS)}")
+    track, confirm, number = match.group(1), bool(match.group(2)), int(match.group(3))
+    if confirm and track not in TICKET_TRACKS:
+        raise ReportError(f"{path}: 确认组只适用于 {', '.join(TICKET_TRACKS)} 轨")
+    if text is None:
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as exc:
+            raise ReportError(f"{path}: 无法读取：{exc}") from exc
+    lines = text.splitlines()
 
     header: dict[str, str] = {}
     for index, key in enumerate(HEADER_KEYS):
@@ -152,69 +177,65 @@ def parse_report(path: Path) -> Report:
             )
         header[key] = value.strip()
     if header["verdict"] not in VERDICTS:
-        raise ReportError(f"{path}: verdict 须为 {' | '.join(VERDICTS)}，实际为 {header['verdict']!r}")
-    for key in ("reviewed-base", "reviewed-head"):
+        raise ReportError(f"{path}: 第 1 行：verdict 须为 {' | '.join(VERDICTS)}，实际为 {header['verdict']!r}")
+    for row, key in ((2, "reviewed-base"), (3, "reviewed-head")):
         header[key] = header[key].lower()
         if SHA_RE.fullmatch(header[key]) is None:
-            raise ReportError(f"{path}: {key} 须为完整的 40 位 SHA（git rev-parse 得到），实际为 {header[key]!r}")
+            raise ReportError(f"{path}: 第 {row} 行：{key} 须为完整的 40 位 SHA（git rev-parse 得到），实际为 {header[key]!r}")
     if header["review-track"] != track:
-        raise ReportError(f"{path}: review-track 是 {header['review-track']!r}，与文件名的轨 {track!r} 不一致")
+        raise ReportError(f"{path}: 第 4 行：review-track 是 {header['review-track']!r}，与文件名的轨 {track!r} 不一致")
 
-    sections: dict[str, list[str]] = {}
+    sections: dict[str, list[tuple[int, str]]] = {}
     current: str | None = None
-    for line in lines[4:]:
+    for index, line in enumerate(lines[4:], 5):
         if line.startswith("## "):
             current = line[3:].strip()
             sections.setdefault(current, [])
         elif current is not None:
-            sections[current].append(line)
+            sections[current].append((index, line))
 
     if "Findings" not in sections:
         raise ReportError(f"{path}: 缺少 `## Findings` 段（没有发现时在段内写 `findings: none`）")
     findings: list[Finding] = []
-    none_marker = False
-    for line in sections["Findings"]:
+    none_line = 0
+    for index, line in sections["Findings"]:
         if not line.strip():
             continue
         if line.strip().lower() == "findings: none":
-            none_marker = True
+            none_line = index
         elif line.startswith("- "):
-            slug, where, level, text = _split_row(line, 4, "finding", path)
+            slug, where, level, summary = _split_row(line, 4, "finding", path, index)
             if SLUG_RE.fullmatch(slug) is None:
-                raise ReportError(f"{path}: finding slug {slug!r} 只能含字母、数字、. _ -，且以字母或数字开头")
+                raise ReportError(f"{path}: 第 {index} 行：finding slug {slug!r} 只能含字母、数字、. _ -，且以字母或数字开头")
             if any(item.slug == slug for item in findings):
-                raise ReportError(f"{path}: finding slug {slug!r} 重复")
-            findings.append(Finding(slug, where, level, text))
+                raise ReportError(f"{path}: 第 {index} 行：finding slug {slug!r} 重复")
+            findings.append(Finding(slug, where, level, summary))
         else:
-            raise ReportError(f"{path}: `## Findings` 下无法识别的行 {line!r}；每条写 `- <slug> | <文件:行> | <级别> | <一句话>`")
-    if none_marker and findings:
-        raise ReportError(f"{path}: `findings: none` 与具体 finding 不能同时出现")
-    if not none_marker and not findings:
+            raise ReportError(f"{path}: 第 {index} 行：`## Findings` 下无法识别的行 {line!r}；每条写 `{_ROW_FORMATS['finding']}`")
+    if none_line and findings:
+        raise ReportError(f"{path}: 第 {none_line} 行：`findings: none` 与具体 finding 不能同时出现")
+    if not none_line and not findings:
         raise ReportError(f"{path}: `## Findings` 下没有 finding；没有发现时写 `findings: none`")
 
     triage: dict[str, Triage] = {}
-    for line in sections.get("Triage", []):
+    for index, line in sections.get("Triage", []):
         if not line.strip():
             continue
         if not line.startswith("- "):
-            raise ReportError(f"{path}: `## Triage` 下无法识别的行 {line!r}；每条写 `- <slug> | accept|reject | impl-drift|plan-gap | <理由>`")
-        slug, decision, category, reason = _split_row(line, 4, "triage", path)
-        if decision not in DECISIONS:
-            raise ReportError(f"{path}: 分诊 {slug!r} 的结论须为 {' | '.join(DECISIONS)}，实际为 {decision!r}")
-        if category not in CATEGORIES:
-            raise ReportError(f"{path}: 分诊 {slug!r} 的类别须为 {' | '.join(CATEGORIES)}，实际为 {category!r}")
-        if not any(item.slug == slug for item in findings):
-            raise ReportError(f"{path}: 分诊行 {slug!r} 在 `## Findings` 中没有对应的 finding")
-        if slug in triage:
-            raise ReportError(f"{path}: 分诊行 {slug!r} 重复")
-        triage[slug] = Triage(slug, decision, category, reason)
+            raise ReportError(f"{path}: 第 {index} 行：`## Triage` 下无法识别的行 {line!r}；每条写 `{TRIAGE_FORMAT}`")
+        row = _triage_row(line, path, index)
+        if not any(item.slug == row.slug for item in findings):
+            raise ReportError(f"{path}: 第 {index} 行：分诊行 {row.slug!r} 在 `## Findings` 中没有对应的 finding")
+        if row.slug in triage:
+            raise ReportError(f"{path}: 第 {index} 行：分诊行 {row.slug!r} 重复")
+        triage[row.slug] = row
 
     return Report(path, path.parent.name, track, number, header["verdict"], header["reviewed-base"],
-                  header["reviewed-head"], tuple(findings), triage)
+                  header["reviewed-head"], tuple(findings), triage, confirm)
 
 
 def load_reports(directory: Path) -> tuple[list[Report], list[str]]:
-    """Parse every `<track>-<n>.md` in a report directory; format errors come back as messages."""
+    """Parse every `<track>[-confirm]-<n>.md` in a report directory; format errors come back as messages."""
     reports: list[Report] = []
     errors: list[str] = []
     if not directory.is_dir():
@@ -230,7 +251,7 @@ def load_reports(directory: Path) -> tuple[list[Report], list[str]]:
 
 
 def next_round(directory: Path, track: str) -> int:
-    rounds = [int(m.group(2)) for p in (directory.iterdir() if directory.is_dir() else [])
+    rounds = [int(m.group(3)) for p in (directory.iterdir() if directory.is_dir() else [])
               if (m := REPORT_NAME_RE.fullmatch(p.name)) and m.group(1) == track]
     return max(rounds, default=0) + 1
 
@@ -267,16 +288,31 @@ def required_tracks(document: dict[str, Any]) -> list[str]:
     return [t for t in TICKET_TRACKS if review.get("required") is True and t in (review.get("tracks") or [])]
 
 
-def terminal_tracks(documents: Iterable[dict[str, Any]]) -> list[str]:
+def _has_journeys(package: Path) -> bool:
+    path = package / "acceptance.yaml"
+    if not path.is_file():
+        return False
+    import yaml
+
+    try:
+        value = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"无法读取 {path}：{exc}") from exc
+    return isinstance(value, dict) and bool(value.get("journeys"))
+
+
+def terminal_tracks(documents: Iterable[dict[str, Any]], package: Path) -> list[str]:
     union = {track for doc in documents for track in required_tracks(doc)}
-    return [t for t in TICKET_TRACKS if t in union] or ["code", "spec"]
+    tracks = [t for t in TICKET_TRACKS if t in union] or ["code", "spec"]
+    return tracks + ["semantic"] if _has_journeys(package) else tracks
 
 
 def coverage_tracks(plan: Any, terminal: list[str]) -> list[str]:
     value = plan.get("packageCoverageTracks") if isinstance(plan, dict) else None
     if isinstance(value, list) and value and all(item in TRACKS for item in value):
         return list(value)
-    return list(terminal)
+    # The semantic review does not read code, so it covers no commits unless the plan says so.
+    return [t for t in terminal if t != "semantic"]
 
 
 # ---------------------------------------------------------------------------
@@ -355,16 +391,58 @@ def _sorted_steps(steps: list[Step]) -> list[Step]:
     return sorted(steps, key=lambda step: STEP_ORDER.index(step.kind))
 
 
+def recurrence_errors(report: Report, siblings: list[Report], repo: Callable[[], Path]) -> list[str]:
+    """`recurs:<slug>` must name a finding of an earlier report in the same directory.
+
+    Earlier means a smaller round on the same track, or (rounds are per track) an ancestor reviewed-head on another.
+    """
+    errors = []
+    for row in report.triage.values():
+        if row.recurs is None:
+            continue
+        candidates = [other for other in siblings
+                      if other.path != report.path and any(item.slug == row.recurs for item in other.findings)]
+        if any(other.round < report.round if other.track == report.track
+               else other.head != report.head and _is_ancestor(repo(), other.head, report.head) for other in candidates):
+            continue
+        errors.append(f"{report.path}: 第 {row.line} 行：`recurs:{row.recurs}` 须指向同一报告目录里另一份更早报告中的 finding slug"
+                      "（同轨轮次更小，或其他轨 reviewed-head 更早）；首次出现写 `new`")
+    return errors
+
+
+def _missing_confirm(reports: list[Report], ticket: str, tracks: list[str], repo: Path) -> tuple[list[str], str | None]:
+    """(code tracks still without a confirm report, reviewed-head of the newest accepted plan-gap).
+
+    A ticket needs a confirm group only after an accepted plan-gap; the package always does.
+    """
+    gap_head = _pick(repo, [r.head for r in reports if any(i.category == "plan-gap" for i in r.accepted())], newest=True)
+    if gap_head is None and ticket != PACKAGE_TICKET:
+        return [], None
+
+    def counts(row: Report) -> bool:
+        if not row.confirm:
+            return False
+        if gap_head and (row.head == gap_head or not _is_ancestor(repo, gap_head, row.head)):
+            return False
+        # UNCERTAIN reached no conclusion until a later PASS on the same track.
+        return row.verdict != "UNCERTAIN" or any(
+            p.track == row.track and p.verdict == "PASS" and p.round > row.round for p in reports)
+
+    return [t for t in tracks if t in TICKET_TRACKS and not any(r.track == t and counts(r) for r in reports)], gap_head
+
+
 def review_steps(package: Path, ticket: str, tracks: list[str], *, check_lag: bool = True) -> list[Step]:
     """What a ticket (or `package`) still needs from review, most urgent first. Empty list means satisfied."""
     repo, package_rel = package_context(package)
     reports, errors = load_reports(report_dir(package, ticket))
     steps = [Step("format", ticket, f"审阅报告格式错误：{error}") for error in errors]
     for report in reports:
+        steps.extend(Step("format", ticket, f"审阅报告格式错误：{error}")
+                     for error in recurrence_errors(report, reports, lambda: repo))
         missing = report.missing_triage()
         if missing:
             steps.append(Step("triage", ticket, f"报告 {report.path} 缺少分诊行：{', '.join(missing)}；"
-                              "在报告末尾追加 `## Triage`，每条 finding 一行 `- <slug> | accept|reject | impl-drift|plan-gap | <理由>`",
+                              f"在报告末尾追加 `## Triage`，每条 finding 一行 `{TRIAGE_FORMAT}`",
                               report.track, (report.path,)))
     by_track: dict[str, list[Report]] = {}
     for report in reports:
@@ -385,6 +463,13 @@ def review_steps(package: Path, ticket: str, tracks: list[str], *, check_lag: bo
         elif not passes:
             reason = "没有审阅报告" if not rows else "没有 PASS 报告"
             steps.append(Step("dispatch", ticket, f"{ticket} 的 {track} 轨{reason}；派审阅", track))
+    if not any(step.kind in {"fix-plan", "fix", "dispatch"} for step in steps):
+        missing_tracks, gap_head = _missing_confirm(reports, ticket, tracks, repo)
+        if missing_tracks:
+            after = f"（reviewed-head 须晚于已接受 plan-gap 的 {gap_head[:9]}）" if gap_head else ""
+            steps.append(Step("confirm", ticket, f"{ticket} 的 {', '.join(missing_tracks)} 轨缺确认组报告{after}；"
+                              "用 review_brief.py review --confirm 派全新确认组",
+                              base=_pick(repo, [row.base for row in reports], newest=False)))
     if check_lag:
         latest = {}
         for track in tracks:
@@ -471,8 +556,8 @@ def terminal_steps(package: Path, tracks: list[str], coverage: list[str], gate_h
 
 
 def terminal_gaps(package: Path, documents: list[dict[str, Any]], plan: Any, gate_head: str) -> list[str]:
-    tracks = terminal_tracks(documents)
     try:
+        tracks = terminal_tracks(documents, package)
         return [step.message for step in terminal_steps(package, tracks, coverage_tracks(plan, tracks), gate_head)]
     except (OSError, ValueError, FileNotFoundError) as exc:
         return [f"无法读取包级终审报告：{exc}"]
@@ -501,7 +586,8 @@ def brief_script() -> Path:
 def _review_command(package: Path, step: Step, head: str | None) -> str:
     base = step.base or "<base>"
     command = f'python "{brief_script()}" review --package "{package}" --ticket {step.ticket} --base {base} --head {step.head or head or "<head>"}'
-    return command + (f" --track {step.track}" if step.track else "")
+    command += f" --track {step.track}" if step.track else ""
+    return command + (" --confirm" if step.kind == "confirm" else "")
 
 
 def _action(step: Step, command: str, important: bool = True) -> dict[str, Any]:
@@ -510,24 +596,40 @@ def _action(step: Step, command: str, important: bool = True) -> dict[str, Any]:
             "command": command, "reason": step.message, "important": important, "kind": "report"}
 
 
+def _convert(package: Path, step: Step, head: str | None, ready_command: str = "") -> dict[str, Any] | None:
+    if step.kind == "ready":
+        return _action(step, ready_command, important=False) if ready_command else None
+    if step.kind in {"dispatch", "confirm", "incremental"}:
+        return _action(step, _review_command(package, step, head))
+    if step.kind == "triage":
+        return _action(step, f"分诊 {step.reports[0]}")
+    if step.kind == "fix":
+        reports = " ".join(f'--report "{path}"' for path in step.reports)
+        return _action(step, f'python "{brief_script()}" fix --package "{package}" {reports}')
+    if step.kind == "fix-plan":
+        return _action(step, "先改 spec.md / plan.yaml / contract-design.yaml / tickets 并提交，再生成修复简报")
+    return _action(step, "修正报告格式")
+
+
+def next_action(package: Path, ticket: str, documents: list[dict[str, Any]], plan: Any, head: str) -> dict[str, Any]:
+    """The most urgent review step for one ticket (or `package`) and the command that performs it."""
+    if ticket == PACKAGE_TICKET:
+        tracks = terminal_tracks(documents, package)
+        steps = terminal_steps(package, tracks, coverage_tracks(plan, tracks), head)
+        step = steps[0] if steps else Step("ready", ticket, "终审审阅已按计划完成")
+        ready = ""
+    else:
+        document = next((doc for doc in documents if doc.get("id") == ticket), {})
+        step = review_steps(package, ticket, required_tracks(document))[0]
+        ready = f"impl_package_state.py --package {package} ticket satisfy {ticket} --expect <当前状态>"
+    action = _convert(package, step, head, ready)
+    return {"kind": step.kind, "reason": step.message, "command": action["command"] if action else ""}
+
+
 def derive_actions(package: Path, documents: list[dict[str, Any]], plan: Any, ticket_states: dict[str, str],
                    head: str | None) -> list[dict[str, Any]]:
     """Next steps in report mode, from the plan, the report directory and git only."""
     actions: list[dict[str, Any]] = []
-
-    def convert(step: Step, ready_command: str = "") -> dict[str, Any] | None:
-        if step.kind == "ready":
-            return _action(step, ready_command, important=False) if ready_command else None
-        if step.kind in {"dispatch", "incremental"}:
-            return _action(step, _review_command(package, step, head))
-        if step.kind == "triage":
-            return _action(step, f"分诊 {step.reports[0]}")
-        if step.kind == "fix":
-            reports = " ".join(f'--report "{path}"' for path in step.reports)
-            return _action(step, f'python "{brief_script()}" fix --package "{package}" {reports}')
-        if step.kind == "fix-plan":
-            return _action(step, "先改 spec.md / plan.yaml / contract-design.yaml / tickets 并提交，再生成修复简报")
-        return _action(step, "修正报告格式")
 
     try:
         for document in documents:
@@ -540,11 +642,11 @@ def derive_actions(package: Path, documents: list[dict[str, Any]], plan: Any, ti
             if not load_reports(report_dir(package, ticket))[0] and not any(s.kind == "format" for s in steps):
                 continue
             satisfy = f"impl_package_state.py --package {package} ticket satisfy {ticket} --expect {ticket_states.get(ticket, 'PENDING')}"
-            actions.extend(a for a in (convert(step, satisfy) for step in steps) if a)
+            actions.extend(a for a in (_convert(package, step, head, satisfy) for step in steps) if a)
         states = [ticket_states.get(doc.get("id")) for doc in documents]
         if states and all(state in {"SATISFIED", "RETIRED"} for state in states) and head:
-            tracks = terminal_tracks(documents)
-            actions.extend(a for a in (convert(step) for step in terminal_steps(package, tracks, coverage_tracks(plan, tracks), head)) if a)
+            tracks = terminal_tracks(documents, package)
+            actions.extend(a for a in (_convert(package, step, head) for step in terminal_steps(package, tracks, coverage_tracks(plan, tracks), head)) if a)
     except (OSError, ValueError, FileNotFoundError) as exc:
         actions.append({"id": "report-unreadable", "object": "attempt", "subject": "attempt", "skill": "/impl-package:do-review",
                         "command": "核对审阅报告目录", "reason": f"无法读取审阅报告：{exc}", "important": True, "kind": "report"})

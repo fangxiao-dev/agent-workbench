@@ -69,7 +69,7 @@ def env(tmp_path, monkeypatch):
 
 
 def write_report(pkg: Path, ticket: str, track: str, number: int, verdict: str, base: str, head: str,
-                 findings: list[str] | None = None, triage: list[str] | None = None) -> Path:
+                 findings: list[str] | None = None, triage: list[str] | None = None, confirm: bool = False) -> Path:
     directory = rr.report_dir(pkg, ticket)
     directory.mkdir(parents=True, exist_ok=True)
     body = [f"verdict: {verdict}", f"reviewed-base: {base}", f"reviewed-head: {head}", f"review-track: {track}", "",
@@ -77,7 +77,7 @@ def write_report(pkg: Path, ticket: str, track: str, number: int, verdict: str, 
     body += [f"- {item}" for item in findings] if findings else ["findings: none"]
     if triage is not None:
         body += ["", "## Triage", ""] + [f"- {item}" for item in triage]
-    path = directory / f"{track}-{number}.md"
+    path = directory / f"{track}{'-confirm' if confirm else ''}-{number}.md"
     path.write_text("\n".join(body) + "\n", encoding="utf-8", newline="\n")
     return path
 
@@ -152,7 +152,7 @@ def test_report_mode_needs_tracks_on_every_ticket():
     assert rr.is_report_mode(docs(["code"], ["code", "spec"]))
     legacy = docs(["code"]) + [{"id": "TKT-09", "coverage": {"requiredReview": {"required": True, "reason": "r"}}}]
     assert not rr.is_report_mode(legacy) and not rr.is_report_mode([])
-    assert rr.terminal_tracks(docs(["code", "spec"], ["safety", "code"])) == ["code", "spec", "safety"]
+    assert rr.terminal_tracks(docs(["code", "spec"], ["safety", "code"]), ROOT) == ["code", "spec", "safety"]
 
 
 def test_schema_accepts_tracks_executor_and_package_coverage():
@@ -248,12 +248,12 @@ def test_lagging_track_under_threshold_or_docs_only_is_fine(env):
 
 def _final_reports(env, head: str, tracks=("code", "spec")) -> None:
     for track in tracks:
-        write_report(env.pkg, "package", track, 1, "PASS", env.base, head)
+        write_report(env.pkg, "package", track, 1, "PASS", env.base, head, confirm=True)
 
 
 def test_terminal_needs_every_track_pass(env):
     head = commit(env.repo, {"src/app.py": "x = 2\n"})
-    write_report(env.pkg, "package", "code", 1, "PASS", env.base, head)
+    write_report(env.pkg, "package", "code", 1, "PASS", env.base, head, confirm=True)
     steps = rr.terminal_steps(env.pkg, ["code", "spec"], ["code", "spec"], head)
     assert kinds(steps) == [("dispatch", "spec")]
     _final_reports(env, head)
@@ -370,7 +370,7 @@ def test_fix_refuses_missing_triage(env, capsys):
 
 def test_fix_refuses_plan_gap_without_plan_commit_then_passes(env, capsys):
     path = write_report(env.pkg, "TKT-01", "spec", 1, "FAIL", env.base, env.base, ["g | spec.md:1 | major | 缺口"],
-                        ["g | accept | plan-gap | 业务要补"])
+                        ["g | accept | plan-gap | new | 业务要补"])
     code, _, err = run_brief(capsys, "fix", "--report", str(path), "--package", str(env.pkg))
     assert code == 1 and "plan-gap" in err and not list(path.parent.glob("fix-*.brief.md"))
     commit(env.repo, {"docs/implementations/pkg-a/plan.yaml": "plan: 2\n"}, "plan fix")
@@ -381,9 +381,9 @@ def test_fix_refuses_plan_gap_without_plan_commit_then_passes(env, capsys):
 def test_fix_brief_merges_reports_and_lists_rejects_separately(env, capsys):
     first = write_report(env.pkg, "TKT-01", "code", 1, "FAIL", env.base, env.base,
                          ["a | src/app.py:1 | major | 丢数据", "r | src/app.py:2 | nit | 命名"],
-                         ["a | accept | impl-drift | 会丢单", "r | reject | impl-drift | 不影响业务"])
+                         ["a | accept | impl-drift | new | 会丢单", "r | reject | impl-drift | 不影响业务"])
     second = write_report(env.pkg, "TKT-01", "spec", 1, "FAIL", env.base, env.base, ["s | spec.md:1 | major | 漏项"],
-                          ["s | accept | impl-drift | 合同要求"])
+                          ["s | accept | impl-drift | new | 合同要求"])
     code, out, _ = run_brief(capsys, "fix", "--report", str(first), "--report", str(second))
     assert code == 0
     result = json.loads(out)
@@ -493,3 +493,193 @@ def test_derive_pipeline_report_mode_uses_coverage_fact():
     assert stages["final-review"]["status"] == "active" and "缺 spec 轨" in stages["final-review"]["reason"]
     stages = {s["id"]: s for s in engine.derive_pipeline({**base, "terminal_coverage": {"known": True, "value": True}})}
     assert stages["final-review"]["status"] == "done"
+
+
+# --- record -----------------------------------------------------------------
+
+
+def report_text(base: str, head: str, verdict: str = "PASS", findings: str = "findings: none", track: str = "code") -> str:
+    return (f"verdict: {verdict}\nreviewed-base: {base}\nreviewed-head: {head}\nreview-track: {track}\n\n"
+            f"## Findings\n\n{findings}\n")
+
+
+def record(capsys, env, tmp_path, report: Path, body: str) -> tuple[int, str, str]:
+    source = tmp_path / "reply.txt"
+    source.write_text(body, encoding="utf-8")
+    return run_brief(capsys, "record", "--report", str(report), "--from", str(source), "--package", str(env.pkg))
+
+
+def test_record_saves_fenced_reply_and_prints_next_step(env, capsys, tmp_path):
+    directory = rr.report_dir(env.pkg, "TKT-01")
+    directory.mkdir(parents=True)
+    body = "\n```text\n" + report_text(env.base, env.base, "FAIL", "- a | f:1 | major | x") + "```\n\n"
+    code, out, err = record(capsys, env, tmp_path, directory / "code-1.md", body)
+    assert code == 0, err
+    result = json.loads(out)
+    assert result["next"]["kind"] == "triage" and str(directory / "code-1.md") in result["next"]["command"]
+    assert (directory / "code-1.md").read_text(encoding="utf-8").startswith("verdict: FAIL\n")
+
+
+def test_record_reads_stdin(env, capsys, monkeypatch):
+    directory = rr.report_dir(env.pkg, "TKT-01")
+    directory.mkdir(parents=True)
+    body = report_text(env.base, env.base).encode("utf-8")
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=SimpleNamespace(read=lambda: body)))
+    code, out, err = run_brief(capsys, "record", "--report", str(directory / "code-1.md"), "--package", str(env.pkg))
+    assert code == 0, err
+    result = json.loads(out)
+    assert result["next"]["kind"] == "dispatch" and "--track spec" in result["next"]["command"]
+
+
+def test_record_refuses_bad_format_existing_target_and_bad_name(env, capsys, tmp_path):
+    directory = rr.report_dir(env.pkg, "TKT-01")
+    directory.mkdir(parents=True)
+    bad = report_text(env.base, env.base, "FAIL", "- only | two")
+    code, _, err = record(capsys, env, tmp_path, directory / "code-1.md", bad)
+    assert code == 1 and "第 8 行：finding 行须为 `- <slug> | <文件:行>" in err and not (directory / "code-1.md").exists()
+    good = report_text(env.base, env.base)
+    for name in ("notes.md", "journey-confirm-1.md"):
+        assert record(capsys, env, tmp_path, directory / name, good)[0] == 1 and not (directory / name).exists()
+    assert record(capsys, env, tmp_path, tmp_path / "code-1.md", good)[0] == 1 and not (tmp_path / "code-1.md").exists()
+    existing = write_report(env.pkg, "TKT-01", "code", 1, "PASS", env.base, env.base)
+    before = existing.read_bytes()
+    code, _, err = record(capsys, env, tmp_path, existing, good)
+    assert code == 1 and "已存在" in err and existing.read_bytes() == before
+
+
+def test_parse_errors_name_the_line(env):
+    path = write_report(env.pkg, "TKT-01", "code", 1, "FAIL", env.base, env.base, ["a | f:1 | major | x"],
+                        ["a | accept | impl-drift | recur:b | r"])
+    with pytest.raises(rr.ReportError, match="第 12 行：复发栏须为"):
+        rr.parse_report(path)
+    path = write_report(env.pkg, "TKT-01", "code", 1, "FAIL", env.base, env.base, ["a | f:1 | major | x"],
+                        ["a | accept | impl-drift | new"])
+    with pytest.raises(rr.ReportError, match="第 12 行：triage 行须为"):
+        rr.parse_report(path)
+
+
+# --- confirm group ----------------------------------------------------------
+
+
+def test_plan_gap_needs_a_confirm_group_and_another_after_a_second_gap(env):
+    tracks = ["code", "spec"]
+    gap = ["g | spec.md:1 | major | 缺口"], ["g | accept | plan-gap | new | 合同漏写"]
+    write_report(env.pkg, "TKT-01", "code", 1, "PASS", env.base, env.base)
+    write_report(env.pkg, "TKT-01", "spec", 1, "FAIL", env.base, env.base, *gap)
+    # fix pending: not yet time for a confirm group
+    assert "confirm" not in [s.kind for s in rr.review_steps(env.pkg, "TKT-01", tracks)]
+    head = commit(env.repo, {"docs/implementations/pkg-a/spec.md": "v2\n"})
+    write_report(env.pkg, "TKT-01", "spec", 2, "PASS", env.base, head)
+    steps = rr.review_steps(env.pkg, "TKT-01", tracks)
+    assert kinds(steps) == [("confirm", None)] and "code, spec" in steps[0].message and steps[0].base == env.base
+    assert rr.ticket_review_gaps(env.pkg, "TKT-01", tracks)
+    # a confirm report at the plan-gap's own reviewed-head does not count
+    write_report(env.pkg, "TKT-01", "code", 2, "PASS", env.base, env.base, confirm=True)
+    assert "code, spec" in rr.review_steps(env.pkg, "TKT-01", tracks)[0].message
+    write_report(env.pkg, "TKT-01", "code", 3, "PASS", env.base, head, confirm=True)
+    write_report(env.pkg, "TKT-01", "spec", 3, "UNCERTAIN", env.base, head, confirm=True)
+    assert "的 spec 轨缺确认组" in rr.review_steps(env.pkg, "TKT-01", tracks)[0].message
+    write_report(env.pkg, "TKT-01", "spec", 4, "FAIL", env.base, head, *gap, confirm=True)
+    head2 = commit(env.repo, {"docs/implementations/pkg-a/spec.md": "v3\n"})
+    write_report(env.pkg, "TKT-01", "spec", 5, "PASS", env.base, head2)
+    steps = rr.review_steps(env.pkg, "TKT-01", tracks)
+    assert kinds(steps) == [("confirm", None)] and head[:9] in steps[0].message
+    for track, number in (("code", 4), ("spec", 6)):
+        write_report(env.pkg, "TKT-01", track, number, "PASS", env.base, head2, confirm=True)
+    assert kinds(rr.review_steps(env.pkg, "TKT-01", tracks)) == [("ready", None)]
+
+
+def test_package_always_needs_a_confirm_group(env, capsys):
+    head = commit(env.repo, {"src/app.py": "x = 2\n"})
+    tracks = ["code", "spec"]
+    assert [s.kind for s in rr.terminal_steps(env.pkg, tracks, tracks, head)] == ["dispatch", "dispatch"]
+    for track in tracks:
+        write_report(env.pkg, "package", track, 1, "PASS", env.base, head)
+    assert [s.kind for s in rr.terminal_steps(env.pkg, tracks, tracks, head)] == ["confirm"]
+    action = rr.next_action(env.pkg, "package", docs(tracks), {}, head)
+    assert f"--base {env.base} --head {head} --confirm" in action["command"] and "--track" not in action["command"]
+    rows = json.loads(run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "package", "--base", env.base,
+                                "--head", "HEAD", "--confirm")[1])
+    assert [Path(r["reportPath"]).name for r in rows] == ["code-confirm-2.md", "spec-confirm-2.md", "safety-confirm-1.md"]
+    brief = Path(rows[0]["briefPath"]).read_text(encoding="utf-8")
+    assert "你是全新确认组，不读本包已有的审阅报告和修复简报" in brief
+    for needle in ("一次审完整个范围", "跨模块边界 > 安全面 > 实现细节", "从 `verdict:` 行起"):
+        assert needle in brief
+    for track in tracks:
+        write_report(env.pkg, "package", track, 2, "PASS", env.base, head, confirm=True)
+    assert rr.terminal_steps(env.pkg, tracks, tracks, head) == []
+
+
+# --- recurrence -------------------------------------------------------------
+
+
+def test_recurs_must_name_an_earlier_finding_and_gets_its_own_fix_section(env, capsys):
+    write_report(env.pkg, "TKT-01", "code", 1, "FAIL", env.base, env.base, ["a | f:1 | major | x"], ["a | accept | impl-drift | new | r"])
+    path = write_report(env.pkg, "TKT-01", "code", 2, "FAIL", env.base, env.base, ["b | f:2 | major | y"],
+                        ["b | accept | impl-drift | recurs:ghost | r"])
+    assert rr.review_steps(env.pkg, "TKT-01", ["code"])[0].kind == "format"
+    code, _, err = run_brief(capsys, "fix", "--report", str(path), "--package", str(env.pkg))
+    assert code == 1 and "recurs:ghost" in err and "第 12 行" in err
+    path = write_report(env.pkg, "TKT-01", "code", 2, "FAIL", env.base, env.base, ["b | f:2 | major | y"],
+                        ["b | accept | impl-drift | recurs:a | r"])
+    code, out, err = run_brief(capsys, "fix", "--report", str(path), "--package", str(env.pkg))
+    assert code == 0, err
+    brief = Path(json.loads(out)["briefPath"]).read_text(encoding="utf-8")
+    assert "## 同类问题复发" in brief and "须从根上收窄，不只修这一处" in brief and "复发自 `a`" in brief
+    assert "## 要修的" not in brief
+
+
+def test_recurs_across_tracks_needs_an_older_reviewed_head(env):
+    write_report(env.pkg, "TKT-01", "spec", 1, "PASS", env.base, env.base, ["a | f:1 | nit | x"], ["a | reject | impl-drift | new | r"])
+    head = commit(env.repo, {"src/app.py": "x = 2\n"})
+    for reviewed, expected in ((env.base, 1), (head, 0)):
+        path = write_report(env.pkg, "TKT-01", "code", 1, "PASS", env.base, reviewed, ["b | f:2 | nit | y"],
+                            ["b | reject | impl-drift | recurs:a | r"])
+        assert len(rr.recurrence_errors(rr.parse_report(path), rr.load_reports(path.parent)[0], lambda: env.repo)) == expected
+
+
+def test_fix_refuses_triage_without_recurrence_column(env, capsys):
+    path = write_report(env.pkg, "TKT-01", "code", 1, "FAIL", env.base, env.base, ["a | f:1 | major | x"],
+                        ["a | accept | impl-drift | 理由 | 带竖线"])
+    assert rr.parse_report(path).triage["a"].recurrence is None
+    code, _, err = run_brief(capsys, "fix", "--report", str(path))
+    assert code == 1 and "缺复发栏" in err and "new|recurs:<之前的slug>" in err
+
+
+# --- semantic ---------------------------------------------------------------
+
+
+def test_journeys_make_semantic_a_terminal_track(env, capsys):
+    documents = docs(["code", "spec"])
+    (env.pkg / "acceptance.yaml").write_text("journeys: []\n", encoding="utf-8")
+    assert rr.terminal_tracks(documents, env.pkg) == ["code", "spec"]
+    (env.pkg / "acceptance.yaml").write_text("journeys:\n- id: J1\n", encoding="utf-8")
+    tracks = rr.terminal_tracks(documents, env.pkg)
+    assert tracks == ["code", "spec", "semantic"] and rr.coverage_tracks({}, tracks) == ["code", "spec"]
+    head = git(env.repo, "rev-parse", "HEAD")
+    _final_reports(env, head)
+    assert rr.terminal_gaps(env.pkg, documents, {}, head) == [f"package 的 semantic 轨没有审阅报告；派审阅"]
+    write_report(env.pkg, "package", "semantic", 1, "PASS", env.base, head)
+    assert rr.terminal_gaps(env.pkg, documents, {}, head) == []  # no confirm group for semantic
+    rows = json.loads(run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "package", "--base", env.base, "--head", "HEAD")[1])
+    assert [r["track"] for r in rows] == ["code", "spec", "safety"]  # semantic is dispatched on its own
+    assert run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "package", "--base", env.base, "--head", "HEAD",
+                     "--track", "semantic")[0] == 1  # needs --screenshots
+    rows = json.loads(run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "package", "--base", env.base, "--head", "HEAD",
+                                "--confirm")[1])
+    assert [r["track"] for r in rows] == ["code", "spec", "safety"]
+    code, _, err = run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "package", "--base", env.base, "--head", "HEAD",
+                             "--track", "semantic", "--confirm")
+    assert code == 1 and "--confirm" in err
+
+
+def test_semantic_brief_reads_no_code_and_needs_screenshots():
+    import importlib.util, pathlib
+    path = pathlib.Path(__file__).resolve().parents[1] / "plugin-marketplace/plugins/impl-package/skills/do-review/scripts/review_brief.py"
+    spec = importlib.util.spec_from_file_location("review_brief_semantic", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    text = module._semantic_brief(pathlib.Path("pkg"), "package", "a" * 40, "b" * 40, pathlib.Path("semantic-1.md"),
+                                  ["`git show x:spec.md`"], None, ["J1"], "out/qa/shots")
+    assert "semantic-reviewer.md" in text and "不读代码" in text and "git diff" not in text
+    assert "review-track: semantic" in text and "out/qa/shots" in text and "J1" in text
