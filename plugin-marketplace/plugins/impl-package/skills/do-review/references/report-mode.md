@@ -6,7 +6,8 @@
 
 - Ticket `executor`：实现者的模型档位，开工按它派。
 - Ticket `requiredReview.tracks`：`code`、`spec`、`safety`、`architecture` 中要求的轨。
-- Plan `packageCoverageTracks`：终审之后的提交可由哪些轨的 PASS 覆盖，默认等于终审轨。Owner 允许"Journey 重走即可"时加入 `journey`。
+- 终审轨：各票要求轨的并集（都没有要求时为 `code`、`spec`）；包的 `acceptance.yaml` 中 `journeys` 非空时再加 `semantic`。
+- Plan `packageCoverageTracks`：终审之后的提交可由哪些轨的 PASS 覆盖，默认等于终审轨中除 `semantic` 外的轨。Owner 允许"Journey 重走即可"时加入 `journey`。
 
 ## 派审阅
 
@@ -14,14 +15,16 @@
 python <plugin>/skills/do-review/scripts/review_brief.py review --package <P> --ticket <T|package> --base <B> --head <H> [--focus "<重点>"]
 ```
 
-- 默认为该票每条要求的轨各生成一份简报；`--ticket package` 取各票轨的并集，即终审。单轨续派或单轨增量审阅才加 `--track <轨>`。
+- 默认为该票每条要求的轨各生成一份简报；`--ticket package` 取终审轨。单轨续派或单轨增量审阅才加 `--track <轨>`。
 - 简报写明该轨用的 skill 和审阅所在的 worktree（默认当前仓库根，`--worktree` 可改）。按输出的 `subagentType` 派对应的 review-track agent。
+- `semantic` 不随批量生成：Journey 走通后单独派 `--ticket package --track semantic --screenshots <走查截图目录> [--journey <编号> ...]`。它的简报按 run-acceptance 的业务复审合同写，不读代码；`--focus` 可写项目校准样例位置和已登记清单。
 - 票还没有任何报告时，status 不提示派审阅；satisfy 时缺轨照样会拦。
+- 简报要求一次审完整个范围；缺证据无法下结论才写 `UNCERTAIN` 并在 Findings 写明缺什么；范围大时按跨模块边界、安全面、实现细节的顺序审。
 - 输出每轨的 `message`（"读 <简报路径> 并执行"）。首派和 SendMessage 续派都直接发这条消息，主控只在 `--focus` 写重点。
 
 ## 报告格式
 
-审阅者写到简报指定的路径 `review_home()/<仓库子目录>/<package>/<ticket>/<track>-<round>.md`，返回只有一行 `<verdict> | <报告路径>`。
+审阅者写到简报指定的路径 `review_home()/<仓库子目录>/<package>/<ticket|package>/<track>-<round>.md`（确认组为 `<track>-confirm-<round>.md`，同轨两种文件名共用一个递增轮次），返回只有一行 `<verdict> | <报告路径>`。终审的 `semantic` 报告同样放在 `package/`。
 
 ```text
 verdict: PASS | FAIL | UNCERTAIN
@@ -36,6 +39,31 @@ review-track: <code | spec | safety | architecture | journey | semantic>
 
 没有 finding 写 `findings: none`。Journey 走查者和业务复审者用同一格式，track 写 `journey` 或 `semantic`。
 
+### 代录报告
+
+审阅者写不了报告文件时，最终回复返回从 `verdict:` 行起的完整报告原文，主控代录：
+
+```bash
+python <plugin>/skills/do-review/scripts/review_brief.py record --report <简报指定的报告路径> [--from <文件>] [--package <P>]
+```
+
+- 不带 `--from` 时读 stdin；原文前后的空行和代码围栏会去掉。
+- 文件名和内容校验通过才落盘，目标已存在时拒绝。报错的行号从 `verdict:` 行起算。
+- 输出 `next`：该票（或 package）当前的首要下一步和命令。
+
+## 确认组
+
+确认组是不读已有审阅报告和修复简报、独立审完整范围的全新审阅者，只适用于 `code`、`spec`、`safety`、`architecture` 轨。
+
+```bash
+python <plugin>/skills/do-review/scripts/review_brief.py review --package <P> --ticket <T|package> --base <该票最早的 reviewed-base> --head <H> --confirm
+```
+
+- 票级：有 accept 的 plan-gap 时，每条要求的轨需要一份确认组报告，其 reviewed-head 是最新一份含 accept plan-gap 报告的 reviewed-head 的后代（不含自身）。
+- 包级：每条终审代码轨始终需要至少一份确认组报告；包级报告有 accept 的 plan-gap 时，同样要求 reviewed-head 在其后。
+- 确认组的 finding 照常分诊、修复，由之后的同轨 PASS 关闭；`UNCERTAIN` 的确认组报告要有之后的同轨 PASS 才算数。确认组又出 accept 的 plan-gap 时，再派一组。
+- 没有待处理的改方案、修复、派审阅时才提示派确认组；缺确认组时 satisfy 和 Gate 拦截。
+
 ## 分诊
 
 主控站在业务立场逐条判断，在报告末尾追加：
@@ -43,10 +71,12 @@ review-track: <code | spec | safety | architecture | journey | semantic>
 ```text
 ## Triage
 
-- <slug> | accept | reject | impl-drift | plan-gap | <业务理由>
+- <slug> | accept|reject | impl-drift|plan-gap | new|recurs:<之前的slug> | <业务理由>
 ```
 
 理由说明业务后果、人工兜底或拒绝原因。主控自己修的小问题也先分诊。
+
+同类问题以前出现过时写 `recurs:<slug>`，否则写 `new`。`recurs` 的 slug 须来自同一报告目录里另一份更早的报告（同轨轮次更小，或其他轨 reviewed-head 更早）。
 
 ## 派修复
 
@@ -54,13 +84,13 @@ review-track: <code | spec | safety | architecture | journey | semantic>
 python <plugin>/skills/do-review/scripts/review_brief.py fix --report <路径> [--report <路径> ...] [--package <P>]
 ```
 
-- 多份报告可合成一份修复简报。accept 的条目给修复者，reject 的条目及理由带给下一轮审阅者，免得重复报。
-- 有报告缺分诊，或 accept 的 plan-gap 之后还没有改 spec、plan、contract 或 tickets 的提交时，命令拒绝。plan-gap 先改方案、登记 Amendment，再派修复。
+- 多份报告可合成一份修复简报。accept 的条目给修复者，其中复发条目单列并要求从根上收窄；reject 的条目及理由带给下一轮审阅者，免得重复报。
+- 有报告缺分诊、accept 的条目缺复发栏，或 accept 的 plan-gap 之后还没有改 spec、plan、contract 或 tickets 的提交时，命令拒绝。plan-gap 先改方案、登记 Amendment，再派修复。
 
 ## 推导规则
 
-- 票级：每条要求的轨至少一份 PASS；accept 的 finding 之后有同轨 PASS；每条 finding 都有分诊；某轨最新 PASS 落后于其他轨，落后部分的运行时提交超过 15 个文件或 400 行时，对该轨派增量审阅。
-- 包级（Gate）：终审轨都 PASS、accept 的 finding 已关闭、分诊齐全；终审 PASS 之后到 Gate commit 的运行时提交，未被 `packageCoverageTracks` 的 PASS 范围覆盖的部分不超过阈值。超过时补审，或主控用 `--override "<理由>"` 写一次理由。
+- 票级：每条要求的轨至少一份 PASS；accept 的 finding 之后有同轨 PASS；每条 finding 都有分诊；需要时有确认组报告（见上）；某轨最新 PASS 落后于其他轨，落后部分的运行时提交超过 15 个文件或 400 行时，对该轨派增量审阅。
+- 包级（Gate）：终审轨都 PASS、确认组齐全、accept 的 finding 已关闭、分诊齐全；终审 PASS 之后到 Gate commit 的运行时提交，未被 `packageCoverageTracks` 的 PASS 范围覆盖的部分不超过阈值。超过时补审，或主控用 `--override "<理由>"` 写一次理由。
 - Gate 从所有 reject 条目汇总已知项。
 - 运行时提交排除只改 `docs/**`、`**/*.md`、`.agents/**`、`.claude/**` 的提交。
 

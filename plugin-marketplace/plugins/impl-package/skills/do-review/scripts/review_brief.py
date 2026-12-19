@@ -2,8 +2,9 @@
 """Generate review and fix briefs as files (report mode).
 
 review: one brief per required track for a ticket (or the whole package with `--ticket package`).
+record: validate and save a report the reviewer could only return as text; prints the next step.
 fix:    one fix brief from triaged review reports; refuses when triage or the plan fix is missing.
-Both print JSON whose `message` can be sent to an agent as-is.
+All print JSON; the `message` of review and fix can be sent to an agent as-is.
 """
 
 from __future__ import annotations
@@ -87,10 +88,13 @@ def _default_tracks(package: Path) -> list[str]:
 def resolve_tracks(package: Path, ticket: str, explicit: str | None) -> tuple[list[str], Path | None]:
     """(tracks, ticket file). Explicit --track wins; otherwise ticket tracks, package = union, then riskSignals defaults."""
     tickets = _tickets(package)
+    documents = [doc for _path, doc in tickets]
     ticket_file = next((path for path, doc in tickets if doc.get("id") == ticket), None)
     if explicit:
         return [explicit], ticket_file
     if ticket == rr.PACKAGE_TICKET:
+        if rr.is_report_mode(documents):
+            return rr.terminal_tracks(documents, package), None
         union = {t for _path, doc in tickets for t in _tracks_of(doc)
                  if (doc.get("coverage") or {}).get("requiredReview", {}).get("required") is True}
         tracks = [t for t in rr.TICKET_TRACKS if t in union]
@@ -109,7 +113,8 @@ def _resolve_commit(repo: Path, ref: str) -> str:
 
 
 def _review_brief(package: Path, ticket: str, track: str, base: str, head: str, report: Path,
-                  ticket_file: Path | None, focus: str | None, worktree: Path, repo: Path) -> str:
+                  ticket_file: Path | None, focus: str | None, worktree: Path, repo: Path, confirm: bool,
+                  journeys: list[str] | None = None, screenshots: str | None = None) -> str:
     def shown(path: Path) -> str:
         relative = path.resolve().relative_to(repo).as_posix()
         return f"`git show {head}:{relative}`"
@@ -119,6 +124,8 @@ def _review_brief(package: Path, ticket: str, track: str, base: str, head: str, 
         sources.append(shown(ticket_file))
     elif ticket == rr.PACKAGE_TICKET and (package / "tickets").is_dir():
         sources += [shown(path) for path, _doc in _tickets(package)]
+    if track == "semantic":
+        return _semantic_brief(package, ticket, base, head, report, sources, focus, journeys, screenshots)
     skill = TRACK_SKILLS.get(track, (None, None))[0]
     target = "整个实施包" if ticket == rr.PACKAGE_TICKET else f"Ticket {ticket}"
     lines = [
@@ -139,6 +146,13 @@ def _review_brief(package: Path, ticket: str, track: str, base: str, head: str, 
         "## 合同来源（只读）",
         f"用 `git show {head}:<路径>` 读取下列文件，不要读工作区里的文件（工作区可能已超出审阅的提交）：",
         *[f"- {item}" for item in sources],
+        "",
+        "## 审阅方式",
+        "- 一次审完整个范围再交回。",
+        "- 只有确实缺证据无法下结论时才写 `UNCERTAIN`，并在 `## Findings` 里用 finding 行写明缺什么。",
+        "- 范围大时按“跨模块边界 > 安全面 > 实现细节”的顺序审。",
+        *([f"- 你是全新确认组，不读{'本包' if ticket == rr.PACKAGE_TICKET else '该票'}已有的审阅报告和修复简报，独立审完整范围。"]
+          if confirm else []),
         "",
         "## 重点",
         focus.strip() if focus and focus.strip() else "无额外重点；按轨的职责审阅。",
@@ -166,12 +180,55 @@ def _review_brief(package: Path, ticket: str, track: str, base: str, head: str, 
         "## 边界",
         "- 只读：不改业务代码、不改 spec/plan/ticket，不执行会改变 git 状态的命令（commit、checkout、reset、stash 等）。",
         "- 报告文件是你唯一可写的东西。",
+        "- 写不了报告文件时，把完整报告原文（从 `verdict:` 行起）作为最终回复返回，代替下面的一行回执。",
         "",
         "## 返回",
         f"最终回复只写一行：`<verdict> | {report}`，不要复述 finding。",
         "",
     ]
     return "\n".join(lines)
+
+
+def _semantic_brief(package: Path, ticket: str, base: str, head: str, report: Path, sources: list[str],
+                    focus: str | None, journeys: list[str] | None, screenshots: str | None) -> str:
+    """Business review of walked journeys: reads contracts and screenshots, never code (run-acceptance contract)."""
+    lines = [
+        f"# 业务复审简报：{package.name} / {ticket} / semantic",
+        "",
+        "## 合同",
+        "按 run-acceptance skill 的 `references/semantic-reviewer.md` 执行（先读其中指定的校准样例）。不读代码、不看 diff。",
+        "",
+        "## 复审对象",
+        f"- Journey：{', '.join(journeys) if journeys else 'acceptance.yaml 中已走通的全部 Journey'}",
+        f"- 截图目录：`{screenshots}`",
+        f"- 用 `git show {head}:<路径>` 读取合同与设计（不要读工作区文件）：",
+        *[f"  - {item}" for item in sources],
+        "",
+        "## 补充",
+        focus.strip() if focus and focus.strip() else "无。",
+        "",
+        "## 报告",
+        f"写到这个绝对路径（目录已存在，文件不要换名）：`{report}`",
+        "",
+        "```text",
+        "verdict: PASS | FAIL | UNCERTAIN",
+        f"reviewed-base: {base}",
+        f"reviewed-head: {head}",
+        "review-track: semantic",
+        "",
+        "## Findings",
+        "",
+        "- <slug> | <Journey步骤或截图文件> | <级别> | <一句话>",
+        "```",
+        "",
+        "- 没有问题时在 `## Findings` 下只写 `findings: none`；slug 用小写字母、数字、`-`，报告内唯一。",
+        "- 合同要求的逐步判断写在 `## Findings` 之后的其他段落；不要写 `## Triage`。",
+        "- 写不了报告文件时，把完整报告原文（从 `verdict:` 行起）作为最终回复返回。",
+        "",
+        "## 返回",
+        f"最终回复只写一行：`<verdict> | {report}`。",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def cmd_review(args: argparse.Namespace) -> list[dict]:
@@ -184,14 +241,24 @@ def cmd_review(args: argparse.Namespace) -> list[dict]:
     tracks, ticket_file = resolve_tracks(package, args.ticket, args.track)
     if args.track and args.track not in rr.TRACKS:
         raise BriefError(f"--track 须为 {', '.join(rr.TRACKS)}")
+    if not args.track:  # semantic follows the journey walk, so it is only dispatched on its own
+        tracks = [t for t in tracks if t != "semantic"]
+    if args.confirm:
+        if args.track and args.track not in rr.TICKET_TRACKS:
+            raise BriefError(f"--confirm 只适用于 {', '.join(rr.TICKET_TRACKS)} 轨")
+        tracks = [t for t in tracks if t in rr.TICKET_TRACKS]
+    if "semantic" in tracks and not args.screenshots:
+        raise BriefError("semantic 轨须给 --screenshots <走查截图目录>")
     directory = rr.report_dir(package, args.ticket)
     directory.mkdir(parents=True, exist_ok=True)
     result = []
     for track in tracks:
         number = rr.next_round(directory, track)
-        report = directory / f"{track}-{number}.md"
-        brief = directory / f"{track}-{number}.brief.md"
-        brief.write_text(_review_brief(package, args.ticket, track, base, head, report, ticket_file, args.focus, worktree, repo.resolve()),
+        stem = f"{track}-confirm-{number}" if args.confirm else f"{track}-{number}"
+        report = directory / f"{stem}.md"
+        brief = directory / f"{stem}.brief.md"
+        brief.write_text(_review_brief(package, args.ticket, track, base, head, report, ticket_file, args.focus, worktree,
+                                       repo.resolve(), args.confirm, args.journey, args.screenshots),
                          encoding="utf-8", newline="\n")
         result.append({"track": track, "round": number, "briefPath": str(brief), "reportPath": str(report),
                        "subagentType": TRACK_SKILLS.get(track, (None, None))[1],
@@ -204,6 +271,59 @@ def _discover_package(repo: Path, package_id: str) -> Path:
     if len(listed) != 1:
         raise BriefError(f"无法唯一定位实施包 {package_id}（找到 {len(listed)} 个）；用 --package 指定")
     return (repo / listed[0]).parent
+
+
+def _unwrap(text: str) -> str:
+    """Drop blank lines and the code fence a reply may wrap around the report."""
+    lines = text.splitlines()
+
+    def trim() -> None:
+        while lines and not lines[0].strip():
+            lines.pop(0)
+        while lines and not lines[-1].strip():
+            lines.pop()
+
+    trim()
+    if lines and lines[0].startswith("```"):
+        lines.pop(0)
+        trim()
+        if lines and lines[-1].strip() == "```":
+            lines.pop()
+        trim()
+    return "\n".join(lines) + "\n"
+
+
+def cmd_record(args: argparse.Namespace) -> dict:
+    path = Path(args.report).resolve()
+    home = rr._ledger_module().review_home().resolve()
+    if not path.is_relative_to(home) or not path.parent.is_dir():
+        raise BriefError(f"--report 须是审阅简报指定的报告路径（{home} 下已存在的目录）：{path}")
+    if path.exists():
+        raise BriefError(f"{path} 已存在，不覆盖")
+    raw = Path(args.source).read_bytes() if args.source else sys.stdin.buffer.read()
+    try:
+        text = _unwrap(raw.decode("utf-8-sig"))
+    except UnicodeDecodeError as exc:
+        raise BriefError(f"报告原文须是 UTF-8：{exc}") from exc
+    report = rr.parse_report(path, text)  # line numbers in errors count from the `verdict:` line
+    with path.open("x", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    result = {"reportPath": str(path), "verdict": report.verdict}
+    try:
+        if args.package:
+            package = _package(args.package)
+        else:
+            repo = Path(_git(Path.cwd(), "rev-parse", "--show-toplevel"))
+            package = _discover_package(repo, path.parent.parent.name)
+        if rr.report_dir(package, report.ticket).resolve() != path.parent:
+            raise BriefError(f"实施包 {package} 与报告目录不对应")
+        documents = [doc for _path, doc in _tickets(package)]
+        plan = _load_yaml(package / "plan.yaml")
+        head = _resolve_commit(rr.package_context(package)[0], "HEAD")
+        result["next"] = rr.next_action(package, report.ticket, documents, plan, head)
+    except (BriefError, OSError, ValueError) as exc:
+        result["nextError"] = f"报告已落盘，但无法推导下一步：{exc}；用 --package 指定实施包，或看 dev_loop.py status"
+    return result
 
 
 def _next_fix_number(directory: Path) -> int:
@@ -223,7 +343,17 @@ def cmd_fix(args: argparse.Namespace) -> dict:
         missing = report.missing_triage()
         if missing:
             problems.append(f"{report.path} 缺少分诊行：{', '.join(missing)}（在报告末尾追加 `## Triage`，"
-                            "每条一行 `- <slug> | accept|reject | impl-drift|plan-gap | <理由>`）")
+                            f"每条一行 `{rr.TRIAGE_FORMAT}`）")
+        unmarked = [item.slug for item in report.accepted() if item.recurrence is None]
+        if unmarked:
+            problems.append(f"{report.path} 的 accept 分诊缺复发栏：{', '.join(unmarked)}（改成 `{rr.TRIAGE_FORMAT}`）")
+
+        def repo_of_package() -> Path:
+            if args.package:
+                return rr.package_context(_package(args.package))[0]
+            return Path(_git(Path.cwd(), "rev-parse", "--show-toplevel"))
+
+        problems += rr.recurrence_errors(report, rr.load_reports(report.path.parent)[0], repo_of_package)
     if problems:
         raise BriefError("；".join(problems))
     plan_gaps = [r for r in reports if any(item.category == "plan-gap" for item in r.accepted())]
@@ -244,12 +374,20 @@ def cmd_fix(args: argparse.Namespace) -> dict:
 
     def row(report: rr.Report, item: rr.Triage) -> list[str]:
         finding = next(f for f in report.findings if f.slug == item.slug)
-        return [f"- `{item.slug}`（{report.ticket}/{report.track}-{report.round}，{finding.level}，{item.category}）"
+        origin = f"，复发自 `{item.recurs}`" if item.recurs else ""
+        return [f"- `{item.slug}`（{report.path.parent.name}/{report.path.stem}，{finding.level}，{item.category}{origin}）"
                 f" {finding.where}：{finding.text}", f"  业务理由：{item.reason}"]
 
     directory = reports[0].path.parent
     brief = directory / f"fix-{_next_fix_number(directory)}.brief.md"
-    lines = ["# 修复简报", "", "## 要修的（accept）", *[l for r, i in accepted for l in row(r, i)], ""]
+    lines = ["# 修复简报", ""]
+    first_time = [(r, i) for r, i in accepted if not i.recurs]
+    recurring = [(r, i) for r, i in accepted if i.recurs]
+    if first_time:
+        lines += ["## 要修的（accept）", *[l for r, i in first_time for l in row(r, i)], ""]
+    if recurring:
+        lines += ["## 同类问题复发（accept）", "同类问题复发：须从根上收窄，不只修这一处。",
+                  *[l for r, i in recurring for l in row(r, i)], ""]
     if rejected:
         lines += ["## 已拒绝（下一轮审阅者不要重复报）", *[l for r, i in rejected for l in row(r, i)], ""]
     lines += [
@@ -278,6 +416,13 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--track", choices=rr.TRACKS, help="只生成这一轨（续派或单轨增量审阅）")
     review.add_argument("--worktree", help="审阅所在的仓库或 worktree；缺省取当前目录的 git rev-parse --show-toplevel")
     review.add_argument("--focus", help="补一段“重点看什么”")
+    review.add_argument("--journey", action="append", help="semantic 轨：要复审的 Journey 编号，可重复；缺省为全部已走通的")
+    review.add_argument("--screenshots", help="semantic 轨：走查截图目录（必填）")
+    review.add_argument("--confirm", action="store_true", help="派全新确认组（只含代码审阅轨）")
+    record = sub.add_parser("record", help="代审阅者落盘报告原文，校验通过才写入")
+    record.add_argument("--report", required=True, help="简报指定的报告路径")
+    record.add_argument("--from", dest="source", help="报告原文文件；缺省读 stdin")
+    record.add_argument("--package", help="实施包目录，用于推导下一步；缺省从当前仓库定位")
     fix = sub.add_parser("fix", help="由已分诊的报告生成修复简报")
     fix.add_argument("--report", action="append", required=True, help="报告路径，可重复")
     fix.add_argument("--package", help="实施包目录；报告含 plan-gap 时用来核对方案提交，缺省从当前仓库定位")
@@ -287,7 +432,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        result = cmd_review(args) if args.command == "review" else cmd_fix(args)
+        result = {"review": cmd_review, "record": cmd_record, "fix": cmd_fix}[args.command](args)
     except (BriefError, rr.ReportError, OSError, ValueError) as exc:
         print(f"review_brief.py {args.command}: {exc}", file=sys.stderr)
         return 1
