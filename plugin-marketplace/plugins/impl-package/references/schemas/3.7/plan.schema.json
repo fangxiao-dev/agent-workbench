@@ -3,6 +3,20 @@
   "$id": "impl-package/3.7/plan.schema.json",
   "type": "object",
   "additionalProperties": false,
+  "$defs": {
+    "modelName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+    "trackModels": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "#/$defs/modelName" },
+        "spec": { "$ref": "#/$defs/modelName" },
+        "safety": { "$ref": "#/$defs/modelName" },
+        "architecture": { "$ref": "#/$defs/modelName" },
+        "semantic": { "$ref": "#/$defs/modelName" }
+      }
+    }
+  },
   "required": ["schemaVersion", "attemptId", "releaseOrder", "predecessors", "summary", "schedule", "harness", "globalExecutionBoundary", "plannedVerification", "additionalGateCriteria", "bundleReview"],
   "properties": {
     "schemaVersion": { "const": "3.7" },
@@ -75,6 +89,21 @@
       "minItems": 1,
       "uniqueItems": true,
       "items": { "enum": ["code", "spec", "safety", "architecture", "journey", "semantic"] }
+    },
+    "integrationBranch": { "$ref": "common.schema.json#/$defs/nonEmptyString" },
+    "reviewExecutors": {
+      "oneOf": [
+        { "const": "inherit" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "default": { "$ref": "#/$defs/trackModels" },
+            "terminal": { "$ref": "#/$defs/trackModels" }
+          }
+        }
+      ]
     },
     "additionalGateCriteria": {
       "type": "array",

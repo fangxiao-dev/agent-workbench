@@ -69,17 +69,23 @@ def env(tmp_path, monkeypatch):
 
 
 def write_report(pkg: Path, ticket: str, track: str, number: int, verdict: str, base: str, head: str,
-                 findings: list[str] | None = None, triage: list[str] | None = None, confirm: bool = False) -> Path:
+                 findings: list[str] | None = None, triage: list[str] | None = None, confirm: bool = False,
+                 coverage: str | None = None, executor: str | None = None) -> Path:
     directory = rr.report_dir(pkg, ticket)
     directory.mkdir(parents=True, exist_ok=True)
-    body = [f"verdict: {verdict}", f"reviewed-base: {base}", f"reviewed-head: {head}", f"review-track: {track}", "",
-            "## Findings", ""]
+    body = [f"verdict: {verdict}", f"reviewed-base: {base}", f"reviewed-head: {head}", f"review-track: {track}"]
+    body += [f"{key}: {value}" for key, value in (("coverage", coverage), ("executor", executor)) if value]
+    body += ["", "## Findings", ""]
     body += [f"- {item}" for item in findings] if findings else ["findings: none"]
     if triage is not None:
         body += ["", "## Triage", ""] + [f"- {item}" for item in triage]
     path = directory / f"{track}{'-confirm' if confirm else ''}-{number}.md"
     path.write_text("\n".join(body) + "\n", encoding="utf-8", newline="\n")
     return path
+
+
+def set_plan(env, **fields) -> None:
+    (env.pkg / "plan.yaml").write_text(yaml.safe_dump({"plan": 1, **fields}), encoding="utf-8")
 
 
 def docs(*tracks_per_ticket: list[str], required: bool = True) -> list[dict]:
@@ -314,6 +320,7 @@ def run_brief(capsys, *argv: str) -> tuple[int, str, str]:
 
 
 def test_review_brief_one_brief_per_ticket_track_and_round_increments(env, capsys):
+    set_plan(env, reviewExecutors="inherit")
     code, out, _ = run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "TKT-02", "--base", env.base,
                              "--head", "HEAD", "--focus", "看幂等")
     assert code == 0
@@ -338,6 +345,7 @@ def test_review_brief_one_brief_per_ticket_track_and_round_increments(env, capsy
 
 
 def test_review_brief_worktree_override_and_skills(env, capsys, tmp_path):
+    set_plan(env, reviewExecutors="inherit")
     other = tmp_path / "wt"
     other.mkdir()
     rows = json.loads(run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "TKT-01", "--base", env.base,
@@ -349,6 +357,7 @@ def test_review_brief_worktree_override_and_skills(env, capsys, tmp_path):
 
 
 def test_review_brief_package_uses_union_of_ticket_tracks(env, capsys):
+    set_plan(env, reviewExecutors="inherit")
     rows = json.loads(run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "package", "--base", env.base, "--head", "HEAD")[1])
     assert [r["track"] for r in rows] == ["code", "spec", "safety"]
     assert Path(rows[0]["reportPath"]).parent.name == "package"
@@ -499,7 +508,7 @@ def test_derive_pipeline_report_mode_uses_coverage_fact():
 
 
 def report_text(base: str, head: str, verdict: str = "PASS", findings: str = "findings: none", track: str = "code") -> str:
-    return (f"verdict: {verdict}\nreviewed-base: {base}\nreviewed-head: {head}\nreview-track: {track}\n\n"
+    return (f"verdict: {verdict}\nreviewed-base: {base}\nreviewed-head: {head}\nreview-track: {track}\ncoverage: full\n\n"
             f"## Findings\n\n{findings}\n")
 
 
@@ -536,7 +545,7 @@ def test_record_refuses_bad_format_existing_target_and_bad_name(env, capsys, tmp
     directory.mkdir(parents=True)
     bad = report_text(env.base, env.base, "FAIL", "- only | two")
     code, _, err = record(capsys, env, tmp_path, directory / "code-1.md", bad)
-    assert code == 1 and "第 8 行：finding 行须为 `- <slug> | <文件:行>" in err and not (directory / "code-1.md").exists()
+    assert code == 1 and "第 9 行：finding 行须为 `- <slug> | <文件:行>" in err and not (directory / "code-1.md").exists()
     good = report_text(env.base, env.base)
     for name in ("notes.md", "journey-confirm-1.md"):
         assert record(capsys, env, tmp_path, directory / name, good)[0] == 1 and not (directory / name).exists()
@@ -590,11 +599,12 @@ def test_plan_gap_needs_a_confirm_group_and_another_after_a_second_gap(env):
 
 
 def test_package_always_needs_a_confirm_group(env, capsys):
+    set_plan(env, reviewExecutors="inherit")
     head = commit(env.repo, {"src/app.py": "x = 2\n"})
     tracks = ["code", "spec"]
     assert [s.kind for s in rr.terminal_steps(env.pkg, tracks, tracks, head)] == ["dispatch", "dispatch"]
     for track in tracks:
-        write_report(env.pkg, "package", track, 1, "PASS", env.base, head)
+        write_report(env.pkg, "package", track, 1, "PASS", env.base, head, executor="inherit")
     assert [s.kind for s in rr.terminal_steps(env.pkg, tracks, tracks, head)] == ["confirm"]
     action = rr.next_action(env.pkg, "package", docs(tracks), {}, head)
     assert f"--base {env.base} --head {head} --confirm" in action["command"] and "--track" not in action["command"]
@@ -606,7 +616,7 @@ def test_package_always_needs_a_confirm_group(env, capsys):
     for needle in ("一次审完整个范围", "跨模块边界 > 安全面 > 实现细节", "从 `verdict:` 行起"):
         assert needle in brief
     for track in tracks:
-        write_report(env.pkg, "package", track, 2, "PASS", env.base, head, confirm=True)
+        write_report(env.pkg, "package", track, 2, "PASS", env.base, head, confirm=True, executor="inherit")
     assert rr.terminal_steps(env.pkg, tracks, tracks, head) == []
 
 
@@ -661,6 +671,7 @@ def test_journeys_make_semantic_a_terminal_track(env, capsys):
     assert rr.terminal_gaps(env.pkg, documents, {}, head) == [f"package 的 semantic 轨没有审阅报告；派审阅"]
     write_report(env.pkg, "package", "semantic", 1, "PASS", env.base, head)
     assert rr.terminal_gaps(env.pkg, documents, {}, head) == []  # no confirm group for semantic
+    set_plan(env, reviewExecutors="inherit")
     rows = json.loads(run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "package", "--base", env.base, "--head", "HEAD")[1])
     assert [r["track"] for r in rows] == ["code", "spec", "safety"]  # semantic is dispatched on its own
     assert run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "package", "--base", env.base, "--head", "HEAD",
@@ -683,3 +694,116 @@ def test_semantic_brief_reads_no_code_and_needs_screenshots():
                                   ["`git show x:spec.md`"], None, ["J1"], "out/qa/shots")
     assert "semantic-reviewer.md" in text and "不读代码" in text and "git diff" not in text
     assert "review-track: semantic" in text and "out/qa/shots" in text and "J1" in text
+
+
+# --- executors, terminal base, coverage --------------------------------------
+
+EXECUTORS = {"default": {"code": "terra-high", "spec": "sol-high", "safety": "sol-high"}, "terminal": {"code": "sol-xhigh"}}
+
+
+def brief_rows(capsys, env, ticket: str, *extra: str) -> list[dict]:
+    code, out, err = run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", ticket, "--head", "HEAD", *extra)
+    assert code == 0, err
+    return json.loads(out)
+
+
+def test_executor_per_level_with_fallback_and_agent_dispatch(env, capsys, tmp_path, monkeypatch):
+    config = tmp_path / "claude"
+    (config / "agents").mkdir(parents=True)
+    (config / "agents" / "magpie-sol-xhigh.md").write_text("x", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    set_plan(env, reviewExecutors=EXECUTORS)
+    rows = brief_rows(capsys, env, "TKT-01", "--base", env.base)
+    assert [(r["model"], r["subagentType"], r.get("dispatch")) for r in rows] == [
+        ("terra-high", None, "cli"), ("sol-high", None, "cli")]
+    rows = brief_rows(capsys, env, "package", "--base", env.base)
+    assert [(r["track"], r["model"], r["subagentType"]) for r in rows] == [
+        ("code", "sol-xhigh", "magpie-sol-xhigh"), ("spec", "sol-high", None), ("safety", "sol-high", None)]
+    assert "dispatch" not in rows[0]
+    brief = Path(rows[0]["briefPath"]).read_text(encoding="utf-8")
+    for needle in ("执行模型：sol-xhigh", "executor: sol-xhigh", "coverage: full | partial", "用 impl-package:review-code 审阅"):
+        assert needle in brief
+
+
+def test_executor_inherit_keeps_review_track_agent(env, capsys):
+    set_plan(env, reviewExecutors="inherit")
+    rows = brief_rows(capsys, env, "TKT-01", "--base", env.base)
+    assert [(r["model"], r["subagentType"]) for r in rows] == [
+        ("inherit", "impl-package:review-track-code"), ("inherit", "impl-package:review-track-spec")]
+    assert "executor: inherit" in Path(rows[0]["briefPath"]).read_text(encoding="utf-8")
+
+
+def test_review_brief_requires_executors(env, capsys):
+    args = ("review", "--package", str(env.pkg), "--ticket", "TKT-01", "--base", env.base, "--head", "HEAD")
+    code, _, err = run_brief(capsys, *args)
+    assert code == 1 and "reviewExecutors.default 下补 code, spec" in err and "inherit" in err
+    set_plan(env, reviewExecutors={"default": {"code": "sol-high"}})
+    code, _, err = run_brief(capsys, *args)
+    assert code == 1 and "下补 spec。" in err and not list(rr.report_dir(env.pkg, "TKT-01").glob("*.md"))
+
+
+def test_wrong_or_missing_executor_is_not_a_pass(env):
+    set_plan(env, reviewExecutors=EXECUTORS)
+    write_report(env.pkg, "TKT-01", "code", 1, "PASS", env.base, env.base, executor="sol-high")
+    write_report(env.pkg, "TKT-01", "spec", 1, "PASS", env.base, env.base)
+    steps = rr.review_steps(env.pkg, "TKT-01", ["code", "spec"])
+    assert kinds(steps) == [("dispatch", "code"), ("dispatch", "spec")]
+    assert "期望执行模型 terra-high，实际 sol-high" in steps[0].message and "缺 executor 行" in steps[1].message
+    write_report(env.pkg, "TKT-01", "code", 2, "PASS", env.base, env.base, executor="terra-high")
+    write_report(env.pkg, "TKT-01", "spec", 2, "PASS", env.base, env.base, executor="sol-high")
+    assert kinds(rr.review_steps(env.pkg, "TKT-01", ["code", "spec"])) == [("ready", None)]
+    write_report(env.pkg, "TKT-01", "journey", 1, "PASS", env.base, env.base)  # journey needs no executor
+    assert kinds(rr.review_steps(env.pkg, "TKT-01", ["journey"])) == [("ready", None)]
+
+
+def test_partial_report_satisfies_nothing(env):
+    write_report(env.pkg, "TKT-01", "code", 1, "FAIL", env.base, env.base, ["a | f:1 | major | x"], ["a | accept | impl-drift | r"])
+    write_report(env.pkg, "TKT-01", "code", 2, "PASS", env.base, env.base, coverage="partial")
+    steps = rr.review_steps(env.pkg, "TKT-01", ["code"])
+    assert kinds(steps) == [("fix", "code")] and "coverage: partial" in steps[0].message
+    write_report(env.pkg, "package", "code", 1, "PASS", env.base, env.base, confirm=True, coverage="partial")
+    assert kinds(rr.review_steps(env.pkg, "package", ["code"])) == [("dispatch", "code")]
+
+
+def test_partial_report_covers_no_commits(env):
+    final = commit(env.repo, {"src/app.py": "x = 2\n"})
+    _final_reports(env, final)
+    head = commit(env.repo, {"src/big.py": "".join(f"v{i} = {i}\n" for i in range(450))})
+    write_report(env.pkg, "TKT-01", "code", 1, "PASS", final, head, coverage="partial")
+    assert kinds(rr.terminal_steps(env.pkg, ["code", "spec"], ["code", "spec"], head)) == [("incremental", None)]
+
+
+def test_terminal_base_from_integration_branch(env, capsys):
+    set_plan(env, reviewExecutors="inherit")
+    args = ("review", "--package", str(env.pkg), "--ticket", "package", "--head", "HEAD")
+    code, _, err = run_brief(capsys, *args)
+    assert code == 1 and "integrationBranch" in err
+    assert " --base " not in rr.next_action(env.pkg, "package", docs(["code"]), {}, env.base)["command"]
+    git(env.repo, "branch", "develop", env.base)
+    set_plan(env, reviewExecutors="inherit", integrationBranch="develop")
+    head = commit(env.repo, {"src/app.py": "x = 2\n"})
+    rows = brief_rows(capsys, env, "package")
+    assert f"git diff {env.base}..{head}" in Path(rows[0]["briefPath"]).read_text(encoding="utf-8")
+    assert f"--base {env.base} --head {head}" in rr.next_action(env.pkg, "package", docs(["code"]), {}, head)["command"]
+    code, _, err = run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "TKT-01", "--head", "HEAD")
+    assert code == 1 and "--base" in err
+
+
+def test_record_requires_coverage_and_parser_rejects_bad_value(env, capsys, tmp_path):
+    directory = rr.report_dir(env.pkg, "TKT-01")
+    directory.mkdir(parents=True)
+    target = directory / "code-1.md"
+    good = report_text(env.base, env.base)
+    code, _, err = record(capsys, env, tmp_path, target, good.replace("coverage: full\n", ""))
+    assert code == 1 and "coverage" in err and not target.exists()
+    code, _, err = record(capsys, env, tmp_path, target, good.replace(": full", ": full | partial"))
+    assert code == 1 and "第 5 行" in err and not target.exists()
+
+
+def test_schema_accepts_review_executors():
+    plan = yaml.safe_load((FIXTURE_TICKET.parents[1] / "plan.yaml").read_text(encoding="utf-8"))
+    for value in ("inherit", EXECUTORS):
+        document = {**plan, "reviewExecutors": value, "integrationBranch": "develop"}
+        assert package_model.validate_schema(document, "plan.schema.json") == []
+    for value in ("sol-high", {"default": {"journey": "x"}}, {}):
+        assert package_model.validate_schema({**plan, "reviewExecutors": value}, "plan.schema.json")

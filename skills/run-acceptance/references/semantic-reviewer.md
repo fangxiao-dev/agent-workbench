@@ -41,4 +41,4 @@
 
 结论只作候选，由主控核实后交 Owner 定夺。
 
-实施包处于报告模式时（brief 会给出报告路径），把以上内容写进该路径的报告文件，前四行按 do-review `references/report-mode.md`，`review-track: semantic`，发现的问题同时列进 `## Findings`；回报只发一行 `<verdict> | <报告路径>`。
+实施包处于报告模式时（brief 会给出报告路径），把以上内容写进该路径的报告文件，报告头（含 `coverage` 行）按 do-review `references/report-mode.md`，`review-track: semantic`，发现的问题同时列进 `## Findings`；回报只发一行 `<verdict> | <报告路径>`。
