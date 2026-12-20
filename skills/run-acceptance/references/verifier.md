@@ -54,7 +54,7 @@
 
 按 SKILL.md 的结果包格式发给主控，结论写成候选，等主控核对截图后的判定。
 
-实施包处于报告模式时（brief 会给出报告路径），每条旅程另写一份报告，前四行按 do-review `references/report-mode.md`，`review-track: journey`，`reviewed-head` 为受验 HEAD；失败步与缺陷列进 `## Findings`，供主控分诊后生成修复简报。
+实施包处于报告模式时（brief 会给出报告路径），每条旅程另写一份报告，报告头（含 `coverage` 行）按 do-review `references/report-mode.md`，`review-track: journey`，`reviewed-head` 为受验 HEAD；失败步与缺陷列进 `## Findings`，供主控分诊后生成修复简报。
 
 咨询主控时附上：当前旅程、已观察到的事实、精确的问题、相关标识（ID、请求、文件路径）。
 

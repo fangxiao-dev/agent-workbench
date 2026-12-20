@@ -42,6 +42,12 @@ plannedVerification:
     expected: <预期结果>
     evidenceOwners: [TKT-01]
 additionalGateCriteria: []
+# 报告模式（全包 Ticket 都写 requiredReview.tracks）：审阅执行模型必填，或写 reviewExecutors: inherit；说明见 do-review references/report-mode.md
+# reviewExecutors:
+#   default: {code: sol-high, spec: sol-high, safety: sol-high, architecture: sol-high, semantic: sol-high}
+#   terminal: {code: sol-xhigh}
+# 集成分支；终审缺省 base 取它与 head 的 merge-base
+# integrationBranch: develop
 bundleReview:
   # riskSignals 非空时必须 full-review；为空时才可 admission
   mode: admission

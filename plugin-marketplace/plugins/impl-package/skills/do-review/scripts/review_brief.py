@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -112,9 +113,19 @@ def _resolve_commit(repo: Path, ref: str) -> str:
         raise BriefError(f"无法解析提交 {ref!r}：{exc}") from exc
 
 
+def _has_agent(model: str) -> bool:
+    config = os.environ.get("CLAUDE_CONFIG_DIR")
+    return ((Path(config) if config else Path.home() / ".claude") / "agents" / f"magpie-{model}.md").is_file()
+
+
+def _header_lines(base: str, head: str, track: str, model: str | None) -> list[str]:
+    return ["verdict: PASS | FAIL | UNCERTAIN", f"reviewed-base: {base}", f"reviewed-head: {head}",
+            f"review-track: {track}", "coverage: full | partial", *([f"executor: {model}"] if model else [])]
+
+
 def _review_brief(package: Path, ticket: str, track: str, base: str, head: str, report: Path,
                   ticket_file: Path | None, focus: str | None, worktree: Path, repo: Path, confirm: bool,
-                  journeys: list[str] | None = None, screenshots: str | None = None) -> str:
+                  journeys: list[str] | None = None, screenshots: str | None = None, model: str | None = None) -> str:
     def shown(path: Path) -> str:
         relative = path.resolve().relative_to(repo).as_posix()
         return f"`git show {head}:{relative}`"
@@ -125,12 +136,13 @@ def _review_brief(package: Path, ticket: str, track: str, base: str, head: str, 
     elif ticket == rr.PACKAGE_TICKET and (package / "tickets").is_dir():
         sources += [shown(path) for path, _doc in _tickets(package)]
     if track == "semantic":
-        return _semantic_brief(package, ticket, base, head, report, sources, focus, journeys, screenshots)
+        return _semantic_brief(package, ticket, base, head, report, sources, focus, journeys, screenshots, model)
     skill = TRACK_SKILLS.get(track, (None, None))[0]
     target = "整个实施包" if ticket == rr.PACKAGE_TICKET else f"Ticket {ticket}"
     lines = [
         f"# 审阅简报：{package.name} / {ticket} / {track}",
         "",
+        *([f"执行模型：{model}", ""] if model else []),
         "## 目标",
         f"审阅 {target} 的改动，轨：`{track}` — {TRACK_HINTS[track]}。",
         *([f"用 {skill} 审阅。"] if skill else []),
@@ -160,13 +172,10 @@ def _review_brief(package: Path, ticket: str, track: str, base: str, head: str, 
         "## 报告",
         f"把报告写到这个绝对路径（目录已存在，文件不要换名）：`{report}`",
         "",
-        "前四行固定，之后是 `## Findings`：",
+        "报告头（前四行顺序固定）之后是 `## Findings`；没逐个看完范围内全部改动，`coverage` 就写 `partial`（不算 PASS）：",
         "",
         "```text",
-        "verdict: PASS | FAIL | UNCERTAIN",
-        f"reviewed-base: {base}",
-        f"reviewed-head: {head}",
-        f"review-track: {track}",
+        *_header_lines(base, head, track, model),
         "",
         "## Findings",
         "",
@@ -190,11 +199,13 @@ def _review_brief(package: Path, ticket: str, track: str, base: str, head: str, 
 
 
 def _semantic_brief(package: Path, ticket: str, base: str, head: str, report: Path, sources: list[str],
-                    focus: str | None, journeys: list[str] | None, screenshots: str | None) -> str:
+                    focus: str | None, journeys: list[str] | None, screenshots: str | None,
+                    model: str | None = None) -> str:
     """Business review of walked journeys: reads contracts and screenshots, never code (run-acceptance contract)."""
     lines = [
         f"# 业务复审简报：{package.name} / {ticket} / semantic",
         "",
+        *([f"执行模型：{model}", ""] if model else []),
         "## 合同",
         "按 run-acceptance skill 的 `references/semantic-reviewer.md` 执行（先读其中指定的校准样例）。不读代码、不看 diff。",
         "",
@@ -210,11 +221,10 @@ def _semantic_brief(package: Path, ticket: str, base: str, head: str, report: Pa
         "## 报告",
         f"写到这个绝对路径（目录已存在，文件不要换名）：`{report}`",
         "",
+        "没逐个看完范围内全部 Journey 步骤和截图，`coverage` 就写 `partial`（不算 PASS）。",
+        "",
         "```text",
-        "verdict: PASS | FAIL | UNCERTAIN",
-        f"reviewed-base: {base}",
-        f"reviewed-head: {head}",
-        "review-track: semantic",
+        *_header_lines(base, head, "semantic", model),
         "",
         "## Findings",
         "",
@@ -234,7 +244,18 @@ def _semantic_brief(package: Path, ticket: str, base: str, head: str, report: Pa
 def cmd_review(args: argparse.Namespace) -> list[dict]:
     package = _package(args.package)
     repo = rr.package_context(package)[0]
-    base, head = _resolve_commit(repo, args.base), _resolve_commit(repo, args.head)
+    plan = rr.load_plan(package)
+    head = _resolve_commit(repo, args.head)
+    if args.base:
+        base = _resolve_commit(repo, args.base)
+    elif args.ticket != rr.PACKAGE_TICKET:
+        raise BriefError("票级审阅须给 --base")
+    elif not plan.get("integrationBranch"):
+        raise BriefError("终审没有 --base：在 plan.yaml 写 `integrationBranch: <集成分支，如 develop>`，或给 --base")
+    else:
+        base = _git(repo, "merge-base", head, str(plan["integrationBranch"]))
+        if base == head:
+            raise BriefError(f"head 与 {plan['integrationBranch']} 的 merge-base 就是 head，审阅范围为空；用 --base 指定")
     worktree = Path(args.worktree).resolve() if args.worktree else Path(_git(Path.cwd(), "rev-parse", "--show-toplevel")).resolve()
     if not worktree.is_dir():
         raise BriefError(f"--worktree 不是目录：{worktree}")
@@ -249,6 +270,15 @@ def cmd_review(args: argparse.Namespace) -> list[dict]:
         tracks = [t for t in tracks if t in rr.TICKET_TRACKS]
     if "semantic" in tracks and not args.screenshots:
         raise BriefError("semantic 轨须给 --screenshots <走查截图目录>")
+    models = {track: rr.expected_executor(plan, args.ticket, track) for track in tracks}
+    missing = [t for t, model in models.items() if t != "journey" and not model]
+    if missing and rr.is_report_mode([doc for _path, doc in _tickets(package)]):
+        level = "terminal（或 default）" if args.ticket == rr.PACKAGE_TICKET else "default"
+        raise BriefError(f"{package / 'plan.yaml'} 缺审阅执行模型：reviewExecutors.{level} 下补 {', '.join(missing)}。示例：\n"
+                         "reviewExecutors:\n"
+                         "  default: {code: sol-high, spec: sol-high, safety: sol-high, architecture: sol-high, semantic: sol-high}\n"
+                         "  terminal: {code: sol-xhigh}\n"
+                         "或写 `reviewExecutors: inherit`（沿用主控模型）")
     directory = rr.report_dir(package, args.ticket)
     directory.mkdir(parents=True, exist_ok=True)
     result = []
@@ -257,12 +287,17 @@ def cmd_review(args: argparse.Namespace) -> list[dict]:
         stem = f"{track}-confirm-{number}" if args.confirm else f"{track}-{number}"
         report = directory / f"{stem}.md"
         brief = directory / f"{stem}.brief.md"
+        model = models[track] or None
         brief.write_text(_review_brief(package, args.ticket, track, base, head, report, ticket_file, args.focus, worktree,
-                                       repo.resolve(), args.confirm, args.journey, args.screenshots),
+                                       repo.resolve(), args.confirm, args.journey, args.screenshots, model),
                          encoding="utf-8", newline="\n")
-        result.append({"track": track, "round": number, "briefPath": str(brief), "reportPath": str(report),
-                       "subagentType": TRACK_SKILLS.get(track, (None, None))[1],
-                       "message": f"读 {brief} 并执行"})
+        row = {"track": track, "round": number, "briefPath": str(brief), "reportPath": str(report), "model": model,
+               "subagentType": TRACK_SKILLS.get(track, (None, None))[1], "message": f"读 {brief} 并执行"}
+        if model and model != rr.INHERIT:
+            row["subagentType"] = f"magpie-{model}" if _has_agent(model) else None
+            if row["subagentType"] is None:
+                row.update(dispatch="cli", note=f"宿主没有 magpie-{model} agent：用对应 CLI 跑模型 {model}，发送 message")
+        result.append(row)
     return result
 
 
@@ -306,6 +341,8 @@ def cmd_record(args: argparse.Namespace) -> dict:
     except UnicodeDecodeError as exc:
         raise BriefError(f"报告原文须是 UTF-8：{exc}") from exc
     report = rr.parse_report(path, text)  # line numbers in errors count from the `verdict:` line
+    if report.coverage is None:
+        raise BriefError("报告缺 `coverage: full|partial` 行（写在四行头之后、## Findings 之前）")
     with path.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
     result = {"reportPath": str(path), "verdict": report.verdict}
@@ -411,7 +448,7 @@ def build_parser() -> argparse.ArgumentParser:
     review = sub.add_parser("review", help="为票要求的每条轨各生成一份审阅简报")
     review.add_argument("--package", required=True, help="实施包目录")
     review.add_argument("--ticket", required=True, help="Ticket ID，或 package（终审）")
-    review.add_argument("--base", required=True)
+    review.add_argument("--base", help="票级必填；package 缺省取 head 与 plan.integrationBranch 的 merge-base")
     review.add_argument("--head", required=True)
     review.add_argument("--track", choices=rr.TRACKS, help="只生成这一轨（续派或单轨增量审阅）")
     review.add_argument("--worktree", help="审阅所在的仓库或 worktree；缺省取当前目录的 git rev-parse --show-toplevel")

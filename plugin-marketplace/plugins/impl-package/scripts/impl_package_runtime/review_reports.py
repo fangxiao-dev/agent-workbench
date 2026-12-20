@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
@@ -24,6 +24,10 @@ VERDICTS = ("PASS", "FAIL", "UNCERTAIN")
 DECISIONS = ("accept", "reject")
 CATEGORIES = ("impl-drift", "plan-gap")
 HEADER_KEYS = ("verdict", "reviewed-base", "reviewed-head", "review-track")
+# Optional header lines between the four fixed ones and `## Findings`.
+EXTRA_KEYS = ("coverage", "executor")
+COVERAGE = ("full", "partial")
+INHERIT = "inherit"  # reviewExecutors value: review with the controller's own model
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 REPORT_NAME_RE = re.compile(r"(%s)(-confirm)?-(\d+)\.md" % "|".join(TRACKS))
@@ -75,6 +79,8 @@ class Report:
     findings: tuple[Finding, ...]
     triage: dict[str, Triage] = field(default_factory=dict)
     confirm: bool = False
+    coverage: str | None = None  # None: written before the line existed, counts as full
+    executor: str | None = None
 
     def missing_triage(self) -> list[str]:
         return [item.slug for item in self.findings if item.slug not in self.triage]
@@ -185,6 +191,19 @@ def parse_report(path: Path, text: str | None = None) -> Report:
     if header["review-track"] != track:
         raise ReportError(f"{path}: 第 4 行：review-track 是 {header['review-track']!r}，与文件名的轨 {track!r} 不一致")
 
+    extra: dict[str, str] = {}
+    for index, line in enumerate(lines[4:], 5):
+        if line.startswith("## "):
+            break
+        name, separator, value = line.partition(":")
+        key, value = name.strip().lower(), value.strip()
+        if not separator or key not in EXTRA_KEYS:
+            continue
+        if key in extra or not value or (key == "coverage" and value not in COVERAGE):
+            raise ReportError(f"{path}: 第 {index} 行：`{key}` 只写一次，"
+                              f"{'值取 ' + ' | '.join(COVERAGE) if key == 'coverage' else '值为执行模型名'}，实际为 {line!r}")
+        extra[key] = value
+
     sections: dict[str, list[tuple[int, str]]] = {}
     current: str | None = None
     for index, line in enumerate(lines[4:], 5):
@@ -231,7 +250,7 @@ def parse_report(path: Path, text: str | None = None) -> Report:
         triage[row.slug] = row
 
     return Report(path, path.parent.name, track, number, header["verdict"], header["reviewed-base"],
-                  header["reviewed-head"], tuple(findings), triage, confirm)
+                  header["reviewed-head"], tuple(findings), triage, confirm, extra.get("coverage"), extra.get("executor"))
 
 
 def load_reports(directory: Path) -> tuple[list[Report], list[str]]:
@@ -288,17 +307,57 @@ def required_tracks(document: dict[str, Any]) -> list[str]:
     return [t for t in TICKET_TRACKS if review.get("required") is True and t in (review.get("tracks") or [])]
 
 
-def _has_journeys(package: Path) -> bool:
-    path = package / "acceptance.yaml"
+def _load_yaml(path: Path) -> dict[str, Any]:
     if not path.is_file():
-        return False
+        return {}
     import yaml
 
     try:
         value = yaml.safe_load(path.read_text(encoding="utf-8-sig"))
     except yaml.YAMLError as exc:
         raise ValueError(f"无法读取 {path}：{exc}") from exc
-    return isinstance(value, dict) and bool(value.get("journeys"))
+    return value if isinstance(value, dict) else {}
+
+
+def load_plan(package: Path) -> dict[str, Any]:
+    return _load_yaml(package / "plan.yaml")
+
+
+def _has_journeys(package: Path) -> bool:
+    return bool(_load_yaml(package / "acceptance.yaml").get("journeys"))
+
+
+def expected_executor(plan: dict[str, Any], ticket: str, track: str) -> str | None:
+    """Model the plan wants for this track; None = not checked, "" = reviewExecutors has no model for it."""
+    value = plan.get("reviewExecutors")
+    if track == "journey" or value is None:
+        return None
+    if value == INHERIT:
+        return INHERIT
+    for level in ("terminal", "default") if ticket == PACKAGE_TICKET else ("default",):
+        mapping = value.get(level) if isinstance(value, dict) else None
+        if isinstance(mapping, dict) and mapping.get(track):
+            return str(mapping[track])
+    return ""
+
+
+def _discount(report: Report, plan: dict[str, Any]) -> str | None:
+    """Why this report cannot count as a PASS, or None."""
+    if report.coverage == "partial":
+        return "coverage: partial"
+    expected = expected_executor(plan, report.ticket, report.track)
+    if expected is None or report.executor == expected:
+        return None
+    return f"期望执行模型 {expected or '（reviewExecutors 未配置该轨）'}，实际 {report.executor or '缺 executor 行'}"
+
+
+def _judged(reports: list[Report], plan: dict[str, Any]) -> list[Report]:
+    return [replace(row, verdict="UNCERTAIN") if _discount(row, plan) else row for row in reports]
+
+
+def _discount_notes(reports: list[Report], plan: dict[str, Any], tracks: list[str]) -> str:
+    return "".join(f"；{row.path.name} 不算 PASS（{why}）" for row in reports
+                   if row.track in tracks and (row.verdict == "PASS" or row.confirm) and (why := _discount(row, plan)))
 
 
 def terminal_tracks(documents: Iterable[dict[str, Any]], package: Path) -> list[str]:
@@ -434,7 +493,9 @@ def _missing_confirm(reports: list[Report], ticket: str, tracks: list[str], repo
 def review_steps(package: Path, ticket: str, tracks: list[str], *, check_lag: bool = True) -> list[Step]:
     """What a ticket (or `package`) still needs from review, most urgent first. Empty list means satisfied."""
     repo, package_rel = package_context(package)
-    reports, errors = load_reports(report_dir(package, ticket))
+    raw, errors = load_reports(report_dir(package, ticket))
+    plan = load_plan(package)
+    reports = _judged(raw, plan)
     steps = [Step("format", ticket, f"审阅报告格式错误：{error}") for error in errors]
     for report in reports:
         steps.extend(Step("format", ticket, f"审阅报告格式错误：{error}")
@@ -459,16 +520,19 @@ def review_steps(package: Path, ticket: str, tracks: list[str], *, check_lag: bo
         if unclosed:
             detail = "；".join(f"{row.path.name}: {', '.join(item.slug for item in row.accepted())}" for row in unclosed)
             steps.append(Step("fix", ticket, f"{ticket} 的 {track} 轨有已接受的 finding 尚未被之后的同轨 PASS 关闭（{detail}）；"
-                              "派修复，修完续审到同轨 PASS", track, tuple(row.path for row in unclosed)))
+                              "派修复，修完续审到同轨 PASS"
+                              + _discount_notes(raw, plan, [track]), track, tuple(row.path for row in unclosed)))
         elif not passes:
             reason = "没有审阅报告" if not rows else "没有 PASS 报告"
-            steps.append(Step("dispatch", ticket, f"{ticket} 的 {track} 轨{reason}；派审阅", track))
+            steps.append(Step("dispatch", ticket, f"{ticket} 的 {track} 轨{reason}；派审阅"
+                                  + _discount_notes(raw, plan, [track]), track))
     if not any(step.kind in {"fix-plan", "fix", "dispatch"} for step in steps):
         missing_tracks, gap_head = _missing_confirm(reports, ticket, tracks, repo)
         if missing_tracks:
             after = f"（reviewed-head 须晚于已接受 plan-gap 的 {gap_head[:9]}）" if gap_head else ""
             steps.append(Step("confirm", ticket, f"{ticket} 的 {', '.join(missing_tracks)} 轨缺确认组报告{after}；"
-                              "用 review_brief.py review --confirm 派全新确认组",
+                              "用 review_brief.py review --confirm 派全新确认组"
+                              + _discount_notes(raw, plan, missing_tracks),
                               base=_pick(repo, [row.base for row in reports], newest=False)))
     if check_lag:
         latest = {}
@@ -511,7 +575,8 @@ def terminal_steps(package: Path, tracks: list[str], coverage: list[str], gate_h
     """Package-level review state: terminal tracks PASS, accepts closed, triage complete, and post-final commits covered."""
     repo, package_rel = package_context(package)
     steps = _pending(review_steps(package, PACKAGE_TICKET, tracks, check_lag=False))
-    reports, _ = load_reports(report_dir(package, PACKAGE_TICKET))
+    plan = load_plan(package)
+    reports = _judged(load_reports(report_dir(package, PACKAGE_TICKET))[0], plan)
     latest = []
     for track in tracks:
         passes = [row for row in reports if row.track == track and row.verdict == "PASS"]
@@ -529,7 +594,7 @@ def terminal_steps(package: Path, tracks: list[str], coverage: list[str], gate_h
     code, out, _ = _git_result(repo, "rev-list", "--first-parent", "--no-merges", f"{baseline}..{gate_head}")
     commits = out.split() if code == 0 else []
     covered: set[str] = set()
-    for row in _all_reports(package):
+    for row in _judged(_all_reports(package), plan):
         if row.verdict == "PASS" and row.track in coverage:
             c, listed, _ = _git_result(repo, "rev-list", f"{row.base}..{row.head}")
             if c == 0:
@@ -583,9 +648,24 @@ def brief_script() -> Path:
     return Path(__file__).resolve().parents[2] / "skills" / "do-review" / "scripts" / "review_brief.py"
 
 
+def terminal_base(package: Path, head: str) -> str | None:
+    """merge-base of head and the plan's integrationBranch; None when unknown or the range would be empty."""
+    branch = load_plan(package).get("integrationBranch")
+    if not branch:
+        return None
+    code, out, _ = _git_result(package_context(package)[0], "merge-base", head, str(branch))
+    return out if code == 0 and out and out != head else None
+
+
 def _review_command(package: Path, step: Step, head: str | None) -> str:
-    base = step.base or "<base>"
-    command = f'python "{brief_script()}" review --package "{package}" --ticket {step.ticket} --base {base} --head {step.head or head or "<head>"}'
+    target = step.head or head
+    base = step.base
+    if base is None and step.ticket == PACKAGE_TICKET:
+        base = terminal_base(package, target) if target else None  # omitted: review_brief derives it or says why not
+    elif base is None:
+        base = "<base>"
+    command = f'python "{brief_script()}" review --package "{package}" --ticket {step.ticket}'
+    command += (f" --base {base}" if base else "") + f' --head {target or "<head>"}'
     command += f" --track {step.track}" if step.track else ""
     return command + (" --confirm" if step.kind == "confirm" else "")
 

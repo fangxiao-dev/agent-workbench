@@ -7,16 +7,28 @@
 - Ticket `executor`：实现者的模型档位，开工按它派。
 - Ticket `requiredReview.tracks`：`code`、`spec`、`safety`、`architecture` 中要求的轨。
 - 终审轨：各票要求轨的并集（都没有要求时为 `code`、`spec`）；包的 `acceptance.yaml` 中 `journeys` 非空时再加 `semantic`。
+- Plan `reviewExecutors`（报告模式必填）：各轨审阅的执行模型名（模型口径，不是严格参数），或整个字段写 `inherit` 沿用主控模型。票级取 `default`；终审先取 `terminal`，没有该轨再取 `default`。可配 `code`、`spec`、`safety`、`architecture`、`semantic`；`journey` 不要求。
+
+  ```yaml
+  reviewExecutors:
+    default: {code: sol-high, spec: sol-high, safety: sol-high, architecture: sol-high, semantic: sol-high}
+    terminal: {code: sol-xhigh}
+  ```
+
+- Plan `integrationBranch`：集成分支（如 `develop`），终审缺省 base 由它算。
 - Plan `packageCoverageTracks`：终审之后的提交可由哪些轨的 PASS 覆盖，默认等于终审轨中除 `semantic` 外的轨。Owner 允许"Journey 重走即可"时加入 `journey`。
 
 ## 派审阅
 
 ```bash
-python <plugin>/skills/do-review/scripts/review_brief.py review --package <P> --ticket <T|package> --base <B> --head <H> [--focus "<重点>"]
+python <plugin>/skills/do-review/scripts/review_brief.py review --package <P> --ticket <T|package> [--base <B>] --head <H> [--focus "<重点>"]
 ```
 
 - 默认为该票每条要求的轨各生成一份简报；`--ticket package` 取终审轨。单轨续派或单轨增量审阅才加 `--track <轨>`。
-- 简报写明该轨用的 skill 和审阅所在的 worktree（默认当前仓库根，`--worktree` 可改）。按输出的 `subagentType` 派对应的 review-track agent。
+- 票级必须给 `--base`。`--ticket package` 不给时取 `git merge-base <head> <integrationBranch>`；没有 `integrationBranch`，或算出的范围为空时报错。
+- 简报写明该轨用的 skill、执行模型和审阅所在的 worktree（默认当前仓库根，`--worktree` 可改）。
+- 缺 `reviewExecutors`，或要派的轨没有模型时命令报错。
+- 每轨输出 `model` 和 `subagentType`：宿主有 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/agents/magpie-<model>.md` 时为 `magpie-<model>`；没有时 `subagentType` 为 null 且 `dispatch: "cli"`，用对应 CLI 跑该模型；`inherit` 时为该轨的 review-track agent。
 - `semantic` 不随批量生成：Journey 走通后单独派 `--ticket package --track semantic --screenshots <走查截图目录> [--journey <编号> ...]`。它的简报按 run-acceptance 的业务复审合同写，不读代码；`--focus` 可写项目校准样例位置和已登记清单。
 - 票还没有任何报告时，status 不提示派审阅；satisfy 时缺轨照样会拦。
 - 简报要求一次审完整个范围；缺证据无法下结论才写 `UNCERTAIN` 并在 Findings 写明缺什么；范围大时按跨模块边界、安全面、实现细节的顺序审。
@@ -31,11 +43,18 @@ verdict: PASS | FAIL | UNCERTAIN
 reviewed-base: <完整 SHA>
 reviewed-head: <完整 SHA>
 review-track: <code | spec | safety | architecture | journey | semantic>
+coverage: <full | partial>
+executor: <model | inherit>
 
 ## Findings
 
 - <slug> | <文件:行> | <级别> | <一句话>
 ```
+
+前四行顺序固定；`coverage`、`executor` 写在 `## Findings` 之前，顺序不限。
+
+- `coverage`：没逐个看完范围内全部改动就写 `partial`。
+- `executor`：照简报原样写；`journey` 报告不写。
 
 没有 finding 写 `findings: none`。Journey 走查者和业务复审者用同一格式，track 写 `journey` 或 `semantic`。
 
@@ -48,6 +67,7 @@ python <plugin>/skills/do-review/scripts/review_brief.py record --report <简报
 ```
 
 - 不带 `--from` 时读 stdin；原文前后的空行和代码围栏会去掉。
+- 报告须有 `coverage` 行。
 - 文件名和内容校验通过才落盘，目标已存在时拒绝。报错的行号从 `verdict:` 行起算。
 - 输出 `next`：该票（或 package）当前的首要下一步和命令。
 
@@ -89,6 +109,9 @@ python <plugin>/skills/do-review/scripts/review_brief.py fix --report <路径> [
 
 ## 推导规则
 
+- `coverage: partial` 的报告视同 `UNCERTAIN`：不能关闭 finding、满足轨或覆盖提交，确认组按上面的 `UNCERTAIN` 规则处理。
+- plan 有 `reviewExecutors` 时，`executor` 行缺失或与该轨该层级的模型不一致的报告同样视同 `UNCERTAIN`（`journey` 除外）。
+- 没有 `coverage` 行的报告按 `full`；plan 没有 `reviewExecutors` 时不检查 `executor`。
 - 票级：每条要求的轨至少一份 PASS；accept 的 finding 之后有同轨 PASS；每条 finding 都有分诊；需要时有确认组报告（见上）；某轨最新 PASS 落后于其他轨，落后部分的运行时提交超过 15 个文件或 400 行时，对该轨派增量审阅。
 - 包级（Gate）：终审轨都 PASS、确认组齐全、accept 的 finding 已关闭、分诊齐全；终审 PASS 之后到 Gate commit 的运行时提交，未被 `packageCoverageTracks` 的 PASS 范围覆盖的部分不超过阈值。超过时补审，或主控用 `--override "<理由>"` 写一次理由。
 - Gate 从所有 reject 条目汇总已知项。
