@@ -253,9 +253,12 @@ def cmd_review(args: argparse.Namespace) -> list[dict]:
     elif not plan.get("integrationBranch"):
         raise BriefError("终审没有 --base：在 plan.yaml 写 `integrationBranch: <集成分支，如 develop>`，或给 --base")
     else:
-        base = _git(repo, "merge-base", head, str(plan["integrationBranch"]))
+        ref = rr.integration_ref(repo, str(plan["integrationBranch"]), fetch=True)
+        base = _git(repo, "merge-base", head, ref)
         if base == head:
-            raise BriefError(f"head 与 {plan['integrationBranch']} 的 merge-base 就是 head，审阅范围为空；用 --base 指定")
+            raise BriefError(f"head 与 {ref} 的 merge-base 就是 head，审阅范围为空；用 --base 指定")
+    diff_files = len(_git(repo, "diff", "--name-only", base, head).splitlines())
+    print(f"review base {base[:9]}..{head[:9]}：{diff_files} 个文件", file=sys.stderr)
     worktree = Path(args.worktree).resolve() if args.worktree else Path(_git(Path.cwd(), "rev-parse", "--show-toplevel")).resolve()
     if not worktree.is_dir():
         raise BriefError(f"--worktree 不是目录：{worktree}")

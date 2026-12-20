@@ -648,12 +648,21 @@ def brief_script() -> Path:
     return Path(__file__).resolve().parents[2] / "skills" / "do-review" / "scripts" / "review_brief.py"
 
 
+def integration_ref(repo: Path, branch: str, fetch: bool = False) -> str:
+    """Prefer the remote-tracking branch: a local integration branch is often far behind the remote."""
+    if fetch:
+        _git_result(repo, "fetch", "--quiet", "origin", branch)  # offline: fall back to whatever origin/<branch> we have
+    remote = f"origin/{branch}"
+    return remote if _git_result(repo, "rev-parse", "--verify", "--quiet", remote)[0] == 0 else branch
+
+
 def terminal_base(package: Path, head: str) -> str | None:
     """merge-base of head and the plan's integrationBranch; None when unknown or the range would be empty."""
     branch = load_plan(package).get("integrationBranch")
     if not branch:
         return None
-    code, out, _ = _git_result(package_context(package)[0], "merge-base", head, str(branch))
+    repo = package_context(package)[0]
+    code, out, _ = _git_result(repo, "merge-base", head, integration_ref(repo, str(branch)))
     return out if code == 0 and out and out != head else None
 
 

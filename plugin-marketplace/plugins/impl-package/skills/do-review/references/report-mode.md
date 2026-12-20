@@ -25,7 +25,7 @@ python <plugin>/skills/do-review/scripts/review_brief.py review --package <P> --
 ```
 
 - 默认为该票每条要求的轨各生成一份简报；`--ticket package` 取终审轨。单轨续派或单轨增量审阅才加 `--track <轨>`。
-- 票级必须给 `--base`。`--ticket package` 不给时取 `git merge-base <head> <integrationBranch>`；没有 `integrationBranch`，或算出的范围为空时报错。
+- 票级必须给 `--base`。`--ticket package` 不给时先 fetch，再取 `git merge-base <head> origin/<integrationBranch>`（没有远端跟踪分支时用本地分支），并在 stderr 打印 base 和改动文件数；没有 `integrationBranch`，或算出的范围为空时报错。
 - 简报写明该轨用的 skill、执行模型和审阅所在的 worktree（默认当前仓库根，`--worktree` 可改）。
 - 缺 `reviewExecutors`，或要派的轨没有模型时命令报错。
 - 每轨输出 `model` 和 `subagentType`：宿主有 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/agents/magpie-<model>.md` 时为 `magpie-<model>`；没有时 `subagentType` 为 null 且 `dispatch: "cli"`，用对应 CLI 跑该模型；`inherit` 时为该轨的 review-track agent。

@@ -807,3 +807,14 @@ def test_schema_accepts_review_executors():
         assert package_model.validate_schema(document, "plan.schema.json") == []
     for value in ("sol-high", {"default": {"journey": "x"}}, {}):
         assert package_model.validate_schema({**plan, "reviewExecutors": value}, "plan.schema.json")
+
+
+def test_terminal_base_prefers_remote_tracking_branch(env, capsys):
+    git(env.repo, "branch", "develop", env.base)  # stale local integration branch
+    newer = commit(env.repo, {"src/upstream.py": "u = 1\n"})
+    git(env.repo, "update-ref", "refs/remotes/origin/develop", newer)
+    set_plan(env, reviewExecutors="inherit", integrationBranch="develop")
+    head = commit(env.repo, {"src/app.py": "x = 2\n"})
+    rows = brief_rows(capsys, env, "package")
+    assert f"git diff {newer}..{head}" in Path(rows[0]["briefPath"]).read_text(encoding="utf-8")
+    assert f"--base {newer} " in rr.next_action(env.pkg, "package", docs(["code"]), {}, head)["command"]
