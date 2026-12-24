@@ -288,8 +288,11 @@ def _sync(db_path: Path, home: Path) -> dict:
     # A transcript can be synced before it writes its entrypoint (rewind and fresh Desktop segments do);
     # retry those on a slow clock instead of leaving them classified as background forever.
     stamp = db.execute("SELECT value FROM meta WHERE key='reclassify_at'").fetchone()
-    if now - (float(stamp['value']) if stamp else 0) > 600:
-        reclassify(db.execute("SELECT id,path FROM items WHERE ifnull(entrypoint,'')=''").fetchall())
+    slow = now - (float(stamp['value']) if stamp else 0) > 600
+    # A session that just started writes its metadata within moments: retry recent ones on every sync.
+    reclassify(db.execute("SELECT id,path FROM items WHERE ifnull(entrypoint,'')='' AND (? OR source_time>?)",
+                          (slow, now - 600)).fetchall())
+    if slow:
         with db:
             db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('reclassify_at',?)", (str(now),))
     if relink:
@@ -346,6 +349,18 @@ def _sync(db_path: Path, home: Path) -> dict:
                     db.execute("UPDATE items SET ai_title=? WHERE id=?", (found, row["id"]))
         with db:
             db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('ai-title','1')")
+    # One-time: sessions whose tools come through MCP were taken for relayed copies.
+    if not db.execute("SELECT 1 FROM meta WHERE key='relay-mcp'").fetchone():
+        for row in db.execute("SELECT id, path FROM items WHERE entrypoint='sdk-relay'").fetchall():
+            try:
+                real = not HOST.find_mirror(Path(row["path"]))
+            except OSError:
+                continue   # deleted: only the earlier verdict is left
+            if real:
+                with db:
+                    db.execute("UPDATE items SET entrypoint='cli' WHERE id=?", (row["id"],))
+        with db:
+            db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('relay-mcp','1')")
     # One-time: relayed copies stored before they were recognised. Deleted files only leave their cached text.
     if not db.execute("SELECT 1 FROM meta WHERE key='relay'").fetchone():
         # Event-less items count too: a host-generated title alone is enough to put one on the board.
