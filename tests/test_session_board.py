@@ -1045,19 +1045,6 @@ def test_board_opts_out_of_windows_power_throttling():
     assert board.unthrottle() is (os.name == 'nt')
 
 
-def test_tools_served_over_mcp_count_as_working_tools(tmp_path):
-    home, source, dbpath = setup_source(tmp_path)
-    shape = (json.dumps({'type': 'api-request-shape', 'shape': {'tools': [{'name': 'mcp__gateway__Read'}]}}) + '\n').encode()
-    source.write_bytes(record('user', 'go', entrypoint='cli', origin={'kind': 'human'}) + shape)
-    board.sync(dbpath, home)
-    assert board.list_items(dbpath, home)[0]['entrypoint'] == 'cli'
-    with sqlite3.connect(dbpath) as db:   # as stored by the earlier rule
-        db.execute("UPDATE items SET entrypoint='sdk-relay'")
-        db.execute("DELETE FROM meta WHERE key='relay-mcp'")
-    board.sync(dbpath, home)
-    assert board.list_items(dbpath, home)[0]['entrypoint'] == 'cli'
-
-
 def test_new_session_is_classified_on_the_next_sync(tmp_path):
     home, source, dbpath = setup_source(tmp_path)
     source.write_bytes(record('user', 'go'))

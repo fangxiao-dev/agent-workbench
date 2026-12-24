@@ -161,9 +161,7 @@ class ClaudeDesktopHost(HostAdapter):
         tools = shape.get("tools") if isinstance(shape, dict) else None
         if not isinstance(tools, list) or not tools:
             return None
-        # A gateway may serve the built-in tools over MCP, where they are named mcp__<server>__<tool>.
-        names = [str(t.get("name") or "") for t in tools if isinstance(t, dict)]
-        return any((n.rsplit("__", 1)[-1] if n.startswith("mcp__") else n) in self.work_tools for n in names)
+        return any(isinstance(t, dict) and t.get("name") in self.work_tools for t in tools)
 
     def find_mirror(self, path: Path) -> bool:
         # A CLI transcript whose requests never offer a working tool is a program relaying another conversation
