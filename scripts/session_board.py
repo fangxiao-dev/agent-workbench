@@ -697,10 +697,13 @@ def summary_ids(db_path: Path, home: Path) -> set[str]:
     db = open_db(db_path)
     days = recent_days(db)
     wanted = set()
+    # Rows the page no longer loads cannot be in the running lane; leaving them out keeps this off the slow path.
+    busy = [ident for ident, info in live.items() if info.get("status") in ("运行中", "待输入")]
     try:
-        for row in db.execute("""SELECT id,path,title,entrypoint,human,state,state_at,source_time,cwd,
+        for row in db.execute(f"""SELECT id,path,title,entrypoint,human,state,state_at,source_time,cwd,
                               (SELECT MAX(event_time) FROM events WHERE item_id=items.id) AS last_event
-                              FROM items WHERE hidden=0"""):
+                              FROM items WHERE hidden=0 AND (max(source_time, ifnull(state_at,0)) >= ?
+                              OR id IN ({",".join("?" * len(busy))}))""", [time.time() - WEEK, *busy]):
             if not os.path.exists(row['path']):
                 continue
             if HOST.is_background(row['title'], row['entrypoint'] or '', row['human'], row['cwd'] or ''):

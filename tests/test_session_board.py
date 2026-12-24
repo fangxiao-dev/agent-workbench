@@ -1027,3 +1027,15 @@ def test_queue_leaves_a_running_round_progress_alone(tmp_path):
         session_board_summary.queue(tmp_path / 'board.db', ['unused'])
     assert (session_board_summary.progress()['done'], session_board_summary.progress()['total']) == (1, 3)
     session_board_summary._STATUS.update(active=False, done=0, total=0)
+
+
+def test_summary_ids_skips_week_old_rows_without_touching_their_files(tmp_path, monkeypatch):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(titled() + record('user', 'synthetic'))
+    board.sync(dbpath, home)
+    stamp = time.time() - 8 * 86400
+    os.utime(source, (stamp, stamp))
+    board.sync(dbpath, home)
+    monkeypatch.setattr(board.os.path, 'exists', lambda path: (_ for _ in ()).throw(AssertionError(path)))
+    monkeypatch.setattr(board, 'live_sessions', lambda *a, **k: {})
+    assert board.summary_ids(dbpath, home) == set()
