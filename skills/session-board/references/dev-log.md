@@ -22,6 +22,11 @@
 8. **需关注**：摘要的 `attention` 字段 + 按摘要版本确认（`attention_generation/position`），打开抽屉即确认，之后同一对话的新摘要若仍要拍板会再次出现。
 9. **用量**：每次模型调用入库（`usage` 表，kind 分 summary / chat），按近 1 小时 / 今天 / 近 7 天汇总。
 10. **Desktop 深链**用 `hostSessionId` 拼 `claude://…`：它是对话最早那段 transcript 的 id，分叉后不变也仍然有效，不要改成当前 sessionId。
+12. **垃圾桶是派生栏**：`list_items` 按记录的 `path` 是否存在给出 `gone`，不写库、不改 `state`。同步时每个 session id 只认一个文件（mtime 最新者，并列取已记录的），路径变了就更新 `path`。
+13. **标题分两列**：`title` 只存手动标题（`is_background`、`_dead_ids` 依赖它），CLI 自动标题存 `ai_title`，适配层 `auto_title` / `find_auto_title` 读取；旧条目按 meta `ai-title` 回填一次。
+14. **恢复命令**由适配层 `resume_command` 生成。`--resume` 按项目目录查会话，所以从 cwd 向上找与 transcript 目录名对应的那一级；cwd 是不可信输入，必须加引号，含控制字符时丢弃。
+15. **后台会话状态**：结束后没有 `sessions/*.json`，以 `claude agents --json --all` 的 `kind=background` 行为准。
+16. **代跑会话**：`api-request-shape` 里任一条带内置工作工具就是真实会话，全部不带才记 `sdk-relay`（适配层 `runs_tools` / `find_mirror`，不匹配消息正文）。已删除的旧文件回填时只认“缓存里没有任何 user 事件”（meta `relay`）。
 11. **页面交互约束**：hover 不能改变行高或列宽（贴底按钮用绝对定位叠加）；预览固定两行；空区域收起；卡片倾斜只用 `transform`。
 
 ## 已知限制

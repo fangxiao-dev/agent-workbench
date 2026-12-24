@@ -103,7 +103,7 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stro
   backdrop-filter:blur(26px) saturate(120%);-webkit-backdrop-filter:blur(26px) saturate(120%);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 16px 48px rgba(0,0,0,.38)}
 .col[data-tone=run]{--tone:#1c9c90}.col[data-tone=todo]{--tone:#699fe1}
-.col[data-tone=done]{--tone:#8fa3b5}.col[data-tone=mute]{--tone:#b3bec8}
+.col[data-tone=gone]{--tone:#6f7a84}.col[data-tone=done]{--tone:#8fa3b5}.col[data-tone=mute]{--tone:#b3bec8}
 .col.over{border-color:#3fae9f;background:rgba(47,176,158,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 0 0 2px rgba(47,176,158,.18)}
 .colbar{display:flex;align-items:center;gap:8px}
 .colhead{display:flex;align-items:center;gap:9px;flex:1;min-width:0;padding:2px 3px 12px;color:#e9f0f5;font-size:14px;font-weight:650;text-align:left}
@@ -140,13 +140,18 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .card:hover{border-color:rgba(255,255,255,.85);background:rgba(252,254,255,.97);box-shadow:0 16px 36px rgba(0,0,0,.38),inset 0 1px 0 #fff}
 .card.sel{border-color:#3fae9f;box-shadow:0 0 0 2px rgba(47,176,158,.35),0 12px 30px rgba(0,0,0,.3)}
 .card.dragging{opacity:.4}
+.card.gone{filter:grayscale(1);opacity:.62}
+.card.has-copy .meta{padding-right:76px}
 .row{display:flex;align-items:center;gap:9px}
 .st{flex:none;width:15px;height:15px;display:block;border-radius:50%;color:#15968b}
 .st.exec{border:1.8px solid currentColor;border-right-color:transparent;animation:spin 2s linear infinite}
 .st.active{border:1.8px solid currentColor;border-right-color:transparent}
-.st.done{border:1.6px solid #4785c1;border-radius:4px;display:grid;place-items:center;font-size:11px;line-height:1;color:#4785c1}
-.st.done::after{content:'✓'}
-.st.idle{border:1.5px solid #93a7b3}
+.st.done,.st.ended{border:1.6px solid #4785c1;border-radius:4px;display:grid;place-items:center;font-size:11px;line-height:1;color:#4785c1}
+.st.done::after,.st.ended::after{content:'✓'}
+.st.idle,.st.stopped{border:1.5px solid #93a7b3}
+.st.wait,.st.fail{display:grid;place-items:center;font-size:10px;font-weight:700;line-height:1;border:1.6px solid currentColor}
+.st.wait{color:#c08a24}.st.wait::after{content:'?'}
+.st.fail{color:var(--danger)}.st.fail::after{content:'!'}
 .st.unk{border:1.5px dashed #b3bfc8}
 @keyframes spin{to{transform:rotate(360deg)}}
 .title{flex:1;min-width:0;margin:0;font-size:15px;font-weight:650;letter-spacing:-.2px;line-height:1.35;color:#18222b;overflow-wrap:anywhere;
@@ -297,19 +302,21 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 </div>
 <script>
 const token='__BOARD_TOKEN__';
-const P={search:'<circle cx="11" cy="11" r="8" /> <path d="m21 21-4.3-4.3" />',refresh:'<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" />',trash:'<path d="M3 6h18" /> <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /> <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /> <line x1="10" x2="10" y1="11" y2="17" /> <line x1="14" x2="14" y1="11" y2="17" />',folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />',ext:'<path d="M15 3h6v6" /> <path d="M10 14 21 3" /> <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />',close:'<path d="M18 6 6 18" /> <path d="m6 6 12 12" />',alert:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" />',bot:'<path d="M12 8V4H8" /> <rect width="16" height="12" x="4" y="8" rx="2" /> <path d="M2 14h2" /> <path d="M20 14h2" /> <path d="M15 13v2" /> <path d="M9 13v2" />',chat:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />',exec:'<path d="M20 12a8 8 0 1 1-4.7-7.3"/>',active:'<rect x="5.5" y="5.5" width="13" height="13" rx="3.5"/>',idle:'<path d="M7 12h10"/>',done:'<rect x="5.5" y="5.5" width="13" height="13" rx="3.5" fill="currentColor" stroke="none"/>',unk:'<rect x="5.5" y="5.5" width="13" height="13" rx="3.5" stroke-dasharray="2.5 3"/>',note:'<path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4" /> <path d="M2 6h4" /> <path d="M2 10h4" /> <path d="M2 14h4" /> <path d="M2 18h4" /> <path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z" />',chev:'<path d="m6 9 6 6 6-6" />',share:'<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" /> <polyline points="16 6 12 2 8 6" /> <line x1="12" x2="12" y1="2" y2="15" />',plus:'<path d="M12 5v14" /> <path d="M5 12h14" />',spark:'<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" /> <path d="M20 3v4" /> <path d="M22 5h-4" /> <path d="M4 17v2" /> <path d="M5 18H3" />'};
+const P={search:'<circle cx="11" cy="11" r="8" /> <path d="m21 21-4.3-4.3" />',refresh:'<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" />',trash:'<path d="M3 6h18" /> <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /> <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /> <line x1="10" x2="10" y1="11" y2="17" /> <line x1="14" x2="14" y1="11" y2="17" />',folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />',ext:'<path d="M15 3h6v6" /> <path d="M10 14 21 3" /> <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />',close:'<path d="M18 6 6 18" /> <path d="m6 6 12 12" />',alert:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /> <path d="M12 9v4" /> <path d="M12 17h.01" />',bot:'<path d="M12 8V4H8" /> <rect width="16" height="12" x="4" y="8" rx="2" /> <path d="M2 14h2" /> <path d="M20 14h2" /> <path d="M15 13v2" /> <path d="M9 13v2" />',chat:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />',exec:'<path d="M20 12a8 8 0 1 1-4.7-7.3"/>',active:'<rect x="5.5" y="5.5" width="13" height="13" rx="3.5"/>',idle:'<path d="M7 12h10"/>',done:'<rect x="5.5" y="5.5" width="13" height="13" rx="3.5" fill="currentColor" stroke="none"/>',unk:'<rect x="5.5" y="5.5" width="13" height="13" rx="3.5" stroke-dasharray="2.5 3"/>',note:'<path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4" /> <path d="M2 6h4" /> <path d="M2 10h4" /> <path d="M2 14h4" /> <path d="M2 18h4" /> <path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z" />',chev:'<path d="m6 9 6 6 6-6" />',share:'<path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" /> <polyline points="16 6 12 2 8 6" /> <line x1="12" x2="12" y1="2" y2="15" />',copy:'<rect x="9" y="9" width="13" height="13" rx="2" /> <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />',plus:'<path d="M12 5v14" /> <path d="M5 12h14" />',spark:'<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" /> <path d="M20 3v4" /> <path d="M22 5h-4" /> <path d="M4 17v2" /> <path d="M5 18H3" />'};
 const icon=n=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('class','i');s.setAttribute('viewBox','0 0 24 24');s.innerHTML=P[n];return s};
 const STATES=[['进行中','run'],['待查看','todo','最近'],['已完成','done'],['暂不关注','mute','搁置']];
+const LANES=[...STATES,['垃圾桶','gone']]; // 垃圾桶 is derived from a deleted file, never a state the user can pick
 let recentDays=1; // how far the 最近 lane reaches; the server keeps the choice
 // Untriaged ('自动') items are placed by facts: running -> in progress, active within a day -> to review, else shelved.
 const ACTIVE=30*60; // recent activity keeps a session in 进行中, but it is not proof the agent is working
 const act=i=>i.activity||i.source_time;  // last real message, not the file mtime the host keeps rewriting
 const ageOf=i=>Date.now()/1000-act(i);
-const colOf=i=>i.state!=='自动'?i.state:(i.runtime==='运行中'||ageOf(i)<=ACTIVE)?'进行中':ageOf(i)<recentDays*86400?'待查看':'暂不关注';
-const EXEC={exec:'执行中',done:'本轮结束',idle:'空闲',unk:'状态未知',active:'近期活跃'};
+const colOf=i=>i.gone?'垃圾桶':i.state!=='自动'?i.state:(i.runtime==='运行中'||ageOf(i)<=ACTIVE)?'进行中':ageOf(i)<recentDays*86400?'待查看':'暂不关注';
+const EXEC={exec:'执行中',done:'本轮结束',idle:'空闲',unk:'状态未知',active:'近期活跃',wait:'待输入',fail:'失败',ended:'已结束',stopped:'已停止'};
+const RUNTIME_ICON={'待输入':'wait','失败':'fail','已结束':'ended','已停止':'stopped'};
 // only claim what the host can prove: busy, finished its turn (idle with an unread result), idle, or unknown
-const execOf=i=>i.runtime==='运行中'?'exec':i.runtime==='空闲'?(i.unread?'done':'idle'):ageOf(i)<=ACTIVE?'active':'unk';
-const colCollapsed=n=>n in colFold?colFold[n]:['已完成','暂不关注'].includes(n);
+const execOf=i=>i.gone?'unk':RUNTIME_ICON[i.runtime]||(i.runtime==='运行中'?'exec':i.runtime==='空闲'?(i.unread?'done':'idle'):ageOf(i)<=ACTIVE?'active':'unk');
+const colCollapsed=n=>n in colFold?colFold[n]:['已完成','暂不关注','垃圾桶'].includes(n);
 const colFold=JSON.parse(localStorage.getItem('board.colfold')||'{}');
 const $=s=>document.querySelector(s);
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
@@ -378,8 +385,11 @@ async function refresh(sync=true){if(busy)return;busy=true;$('#refresh').disable
 async function update(id,data){const item=items.find(i=>i.id===id),before=item&&{...item};if(item){const local={...data};if(local.tags)local.tags=local.tags.map(t=>boardTags.find(x=>x.id===t)).filter(Boolean);Object.assign(item,data.mark_read?{unread:false}:local);if(data.attention_generation!=null)item.pending=false;render()}
   try{await api('/api/items/'+encodeURIComponent(id),data);refresh(false);return true}catch(e){if(item){Object.assign(item,before);render()}report('保存失败：'+e.message);return false}}
 
+async function copyResume(i){
+  try{await navigator.clipboard.writeText(i.resume)}catch(e){return report('复制失败，请手动复制：'+i.resume)}
+  report('已复制命令，粘贴到终端运行');update(i.id,{mark_read:true,read_generation:i.generation,read_cursor:i.cursor})}
 function card(i,dupes){
-  const c=el('article','card'+(i.runtime==='运行中'?' run':'')+(attention(i)?' warn':'')+(i.id===openId?' sel':''));c.tabIndex=0;c.draggable=true;c.dataset.id=i.id;
+  const c=el('article','card'+(i.runtime==='运行中'?' run':'')+(attention(i)?' warn':'')+(i.id===openId?' sel':'')+(i.gone?' gone':'')+(i.resume?' has-copy':''));c.tabIndex=0;c.draggable=!i.gone;c.dataset.id=i.id;
   const r=el('div','row');const ek=execOf(i),d=el('span','st '+ek);d.title=EXEC[ek]+(ek==='active'?'（最近 30 分钟有活动）':'');
   const h3=el('h3','title',clean(i.title).slice(0,120));if(dupes&&dupes>1){const tag=el('span','dupe','·'+i.id.slice(0,4));tag.title='同名会话，用 ID 前缀区分';h3.append(tag)}
   r.append(d,h3,el('time','t',ago(act(i))));if(i.unread){const n=el('span','new');n.title='有新内容';r.append(n)}c.append(r);
@@ -389,9 +399,11 @@ function card(i,dupes){
   const a=attention(i);if(a&&i.pending){const w=el('div','att');w.append(icon('chat'),el('span','',a));c.append(w)}
   const m=el('div','meta');
   if(i.agent){const g=el('span','chip agent');g.append(el('span','','后台'));m.append(g)}
+  if(i.entrypoint==='cli'){const g=el('span','chip agent');g.append(el('span','','CLI'));m.append(g)}
   for(const t of (i.tags||[]).slice(0,3)){const b=el('button','mchip');b.style.setProperty('--c',t.color);b.title='更换或移除标签';b.append(el('span','',t.name));b.onclick=e=>{e.stopPropagation();tagMenu(b,i)};m.append(b)}
   if((i.tags||[]).length<3){const b=el('button','mchip add');b.title='给这个会话打标签';b.append(icon('plus'));b.onclick=e=>{e.stopPropagation();tagMenu(b,i)};m.append(b)}
   if(i.link){const g=el('a','go');g.href=i.link;g.append('打开',icon('ext'));g.addEventListener('click',e=>{e.stopPropagation();update(i.id,{mark_read:true,read_generation:i.generation,read_cursor:i.cursor})});c.append(g)}
+  else if(i.resume){const g=el('button','go');g.type='button';g.title='复制恢复命令：'+i.resume;g.append('复制命令',icon('copy'));g.addEventListener('click',e=>{e.stopPropagation();copyResume(i)});c.append(g)}
   if(m.childElementCount)c.append(m);
   c.addEventListener('click',()=>openDrawer(i.id));c.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target===c)openDrawer(i.id)});
   // A slight mouse-following tilt; transform only, so nothing reflows (no row height or column width change).
@@ -407,7 +419,7 @@ function card(i,dupes){
 function groupRows(rows){const m=new Map();for(const i of rows){const r=rootOf(i);if(!m.has(r))m.set(r,{root:r,name:dirName(r),rows:[]});m.get(r).rows.push(i)}
   const live=g=>g.rows.some(i=>i.runtime==='运行中'),last=g=>Math.max(...g.rows.map(act));
   return [...m.values()].sort((a,b)=>live(b)-live(a)||last(b)-last(a))}
-function groupEl(lane,g,nameCount,forceOpen){const k=lane+'|'+g.root,closed=!forceOpen&&(k in fold?fold[k]:['暂不关注','已完成'].includes(lane));
+function groupEl(lane,g,nameCount,forceOpen){const k=lane+'|'+g.root,closed=!forceOpen&&(k in fold?fold[k]:['暂不关注','已完成','垃圾桶'].includes(lane));
   const w=el('div','group'),h=el('button','grp');h.type='button';h.setAttribute('aria-expanded',String(!closed));h.title='工作区：'+g.root;
   const chev=icon('chev');chev.classList.add('chev');h.append(chev,icon('folder'),el('span','nm',g.name));
   const need=g.rows.filter(pending).length,fresh=g.rows.filter(i=>i.unread).length;
@@ -469,7 +481,7 @@ function visible(){const q=$('#search').value.toLowerCase().trim();
 
 function render(){if(dragging)return;
   const vis=visible(),board=$('#board'),top=board.scrollLeft,collapsed=[];board.replaceChildren();
-  const lanes=filter==='focus'?STATES.filter(([n])=>n==='进行中'):STATES;
+  const lanes=filter==='focus'?LANES.filter(([n])=>n==='进行中'):LANES;
   for(const [name,tone,label] of lanes){
     const rows=vis.filter(i=>colOf(i)===name).sort((a,b)=>(b.runtime==='运行中')-(a.runtime==='运行中')||act(b)-act(a));
     if(colCollapsed(name)&&filter!=='focus'){collapsed.push({name,label:label||name,count:rows.length,need:rows.some(pending)});continue}
@@ -487,13 +499,13 @@ function render(){if(dragging)return;
     bar.append(el('span','c',String(rows.length)));
     col.append(bar);
     const body=el('div','cards');
-    if(!rows.length)body.append(el('div','empty',showRemoved?'':(filter==='focus'?'当前没有进行中的会话':'拖到这里')));
+    if(!rows.length)body.append(el('div','empty',showRemoved?'':(filter==='focus'?'当前没有进行中的会话':name==='垃圾桶'?'没有已删除的会话':'拖到这里')));
     const laneCount={};for(const i of rows){const t=clean(i.title);laneCount[t]=(laneCount[t]||0)+1}
     const forceOpen=filter!=='all'||Boolean(tagFilter)||Boolean($('#search').value.trim());
     for(const g of groupRows(rows))body.append(groupEl(name,g,laneCount,forceOpen));
     col.append(body);
-    col.addEventListener('dragover',e=>{e.preventDefault();col.classList.add('over')});col.addEventListener('dragleave',e=>{if(!col.contains(e.relatedTarget))col.classList.remove('over')});
-    col.addEventListener('drop',e=>{e.preventDefault();col.classList.remove('over');const id=e.dataTransfer.getData('text/plain'),it=items.find(x=>x.id===id);dragging=false;if(it&&colOf(it)!==name)update(id,{state:name});else render()});
+    if(name!=='垃圾桶'){col.addEventListener('dragover',e=>{e.preventDefault();col.classList.add('over')});col.addEventListener('dragleave',e=>{if(!col.contains(e.relatedTarget))col.classList.remove('over')});
+    col.addEventListener('drop',e=>{e.preventDefault();col.classList.remove('over');const id=e.dataTransfer.getData('text/plain'),it=items.find(x=>x.id===id);dragging=false;if(it&&colOf(it)!==name)update(id,{state:name});else render()})}
     board.append(col)}
   if(collapsed.length){
     const ar=el('aside','archive');
@@ -502,9 +514,9 @@ function render(){if(dragging)return;
       const nm=el('b','',c.label);
       b.append(nm);if(c.need)b.append(el('span','dot'));b.append(el('span','n',c.count+' ›'));
       b.onclick=()=>{colFold[c.name]=false;localStorage.setItem('board.colfold',JSON.stringify(colFold));render()};
-      b.addEventListener('dragover',e=>{e.preventDefault();b.classList.add('over')});
+      if(c.name!=='垃圾桶'){b.addEventListener('dragover',e=>{e.preventDefault();b.classList.add('over')});
       b.addEventListener('dragleave',()=>b.classList.remove('over'));
-      b.addEventListener('drop',e=>{e.preventDefault();b.classList.remove('over');const id=e.dataTransfer.getData('text/plain'),it=items.find(x=>x.id===id);dragging=false;if(it&&colOf(it)!==c.name)update(id,{state:c.name});else render()});
+      b.addEventListener('drop',e=>{e.preventDefault();b.classList.remove('over');const id=e.dataTransfer.getData('text/plain'),it=items.find(x=>x.id===id);dragging=false;if(it&&colOf(it)!==c.name)update(id,{state:c.name});else render()})}
       ar.append(b)}
     board.append(ar)}
   const cols=[...board.querySelectorAll('.col')].length;
@@ -552,14 +564,14 @@ function renderDrawer(){const i=items.find(x=>x.id===openId);if(!i)return;const 
   if(i.forks>0)d.append(el('div','path','含 '+(i.forks+1)+' 段历史 · 经过 '+i.forks+' 次 rewind/分叉，已合并为一个会话'));
   // path and the one primary action share a row, so the title keeps the visual weight
   const sub=el('div','subrow');if(i.cwd)sub.append(el('div','path',i.cwd));
-  const open=el(i.link?'a':'button','open-btn'+(i.link?'':' off'));
-  open.title=i.link?'在 Desktop 中打开':'Desktop 链接不可用';open.setAttribute('aria-label',open.title);
-  open.append(icon('share'));
-  if(i.link){open.href=i.link;open.onclick=()=>update(i.id,{mark_read:true,read_generation:i.generation,read_cursor:i.cursor})}else open.type='button';
-  if(!i.cwd)open.style.marginLeft='auto';sub.append(open);d.append(sub);
+  const open=el(i.link?'a':'button','open-btn'+(i.link||i.resume?'':' off'));
+  open.title=i.link?'在 Desktop 中打开':i.resume?'复制恢复命令':'Desktop 链接不可用';open.setAttribute('aria-label',open.title);
+  open.append(icon(i.resume?'copy':'share'));
+  if(i.link){open.href=i.link;open.onclick=()=>update(i.id,{mark_read:true,read_generation:i.generation,read_cursor:i.cursor})}else{open.type='button';if(i.resume)open.onclick=()=>copyResume(i)}
+  if(!i.cwd)open.style.marginLeft='auto';if(!i.gone)sub.append(open);d.append(sub);
   const st=el('div','states');st.setAttribute('role','group');st.setAttribute('aria-label','我的状态');
   for(const [name,,label] of STATES){const b=el('button');b.type='button';b.title=label||name;b.setAttribute('aria-pressed',String(colOf(i)===name));b.append(label||name);b.onclick=()=>update(i.id,{state:name});st.append(b)}
-  d.append(st);
+  d.append(i.gone?el('div','note','会话文件已删除'):st);
   const tagrow=el('div','tagrow');
   for(const t of (i.tags||[])){const b=el('button','tchip');b.type='button';b.style.setProperty('--c',t.color);b.title='更换或移除「'+t.name+'」';b.append(el('span','nm',t.name));b.onclick=()=>tagMenu(b,i);tagrow.append(b)}
   if((i.tags||[]).length<3){const b=el('button','tchip add');b.type='button';b.append('+ 添加标签');b.onclick=()=>tagMenu(b,i);tagrow.append(b)}

@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import re
+import shlex
 import sqlite3
 import sys
 import tempfile
@@ -10,6 +12,7 @@ import http.client
 from pathlib import Path
 
 from scripts import session_board as board
+from scripts import session_board_chat
 from scripts import session_board_hosts
 from scripts import session_board_summary
 from scripts import session_board_ollama
@@ -759,3 +762,187 @@ def test_board_runs_on_any_host_adapter(tmp_path, monkeypatch):
     item = board.list_items(dbpath, home)[0]
     assert item['entrypoint'] == 'fake-entry'
     assert item['runtime'] == '运行中' and item['events'][0]['text'] == 'hello from another host'
+
+
+def test_deleted_session_goes_to_the_trash_and_comes_back(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(titled('mine') + record('user', 'go'))
+    board.sync(dbpath, home)
+    board.update_item(dbpath, source.stem, {'state': '进行中'})
+    content = source.read_bytes()
+    source.unlink()
+    board.sync(dbpath, home)
+    item = board.list_items(dbpath, home)[0]
+    assert item['gone'] and item['state'] == '进行中' and 'path' not in item and not item['unread']
+    assert board.summary_ids(dbpath, home) == set()
+    assert session_board_chat._rows(dbpath, home) == []
+    source.write_bytes(content)
+    board.sync(dbpath, home)
+    assert not board.list_items(dbpath, home)[0]['gone']
+    assert board.summary_ids(dbpath, home) == {source.stem}
+
+
+def test_moved_or_duplicated_session_is_not_gone(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(titled() + record('user', 'go'))
+    old = time.time() - 30 * 86400
+    board.sync(dbpath, home)
+    os.utime(source, (old, old))
+    board.sync(dbpath, home)
+    moved = home / 'projects' / 'other' / source.name
+    moved.parent.mkdir()
+    os.replace(source, moved)                       # same inode, size and mtime, outside the scan window
+    board.sync(dbpath, home)
+    assert not board.list_items(dbpath, home)[0]['gone']
+    source.write_bytes(moved.read_bytes())          # a second, newer copy
+    for _ in range(3):
+        board.sync(dbpath, home)
+    item = board.list_items(dbpath, home)[0]
+    assert not item['gone'] and item['generation'] == 1
+    source.unlink()
+    board.sync(dbpath, home)
+    assert not board.list_items(dbpath, home)[0]['gone']
+
+
+def ai_titled(name):
+    return (json.dumps({'type': 'ai-title', 'aiTitle': name}) + '\n').encode()
+
+
+def test_auto_title_is_shown_but_does_not_count_as_a_manual_title(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(record('user', 'go', entrypoint='cli') + ai_titled('auto name'))
+    board.sync(dbpath, home)
+    item = board.list_items(dbpath, home)[0]
+    assert item['title'] == 'auto name' and item['agent'] and 'ai_title' not in item
+    with source.open('ab') as stream:
+        stream.write(titled('manual') + ai_titled('newer auto'))
+    board.sync(dbpath, home)
+    assert board.list_items(dbpath, home)[0]['title'] == 'manual'
+
+
+def test_auto_title_is_backfilled_once(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(record('user', 'go') + ai_titled('auto name'))
+    board.sync(dbpath, home)
+    with sqlite3.connect(dbpath) as db:
+        db.execute("UPDATE items SET ai_title=''")
+        db.execute("DELETE FROM meta WHERE key='ai-title'")
+    board.sync(dbpath, home)
+    assert board.list_items(dbpath, home)[0]['title'] == 'auto name'
+
+
+def test_resume_command_finds_the_project_dir_and_quotes_it(tmp_path, monkeypatch):
+    host = session_board_hosts.ClaudeDesktopHost()
+    ident = '11111111-1111-4111-8111-111111111111'
+    root = tmp_path / "it's here"
+    transcript = tmp_path / re.sub(r'[^A-Za-z0-9]', '-', str(root)) / (ident + '.jsonl')
+    quoted = session_board_hosts.quote_dir(str(root), os.name == 'nt')
+    assert host.resume_command(ident, transcript, str(root / 'sub' / 'deeper'), {}) == f'cd {quoted}; claude --resume {ident}'
+    assert host.resume_command(ident, transcript, 'x\ny', {}) == f'claude --resume {ident}'
+    assert host.resume_command(ident, transcript, '', {'attach': 'ab12'}) == 'claude attach ab12'
+    assert session_board_hosts.quote_dir("a'b\u2019c", True) == "'a''b\u2019\u2019c'"
+    assert session_board_hosts.quote_dir("a'b", False) == shlex.quote("a'b")
+
+
+def test_background_sessions_report_their_state_without_a_session_file(tmp_path, monkeypatch):
+    home = tmp_path / '.claude'
+    home.mkdir()
+    states = ['done', 'blocked', 'failed', 'stopped', 'working']
+    rows = [{'sessionId': f'{n}1111111-1111-4111-8111-111111111111', 'id': f'job{n}', 'kind': 'background',
+             'state': state} for n, state in enumerate(states)]
+    rows[1]['status'] = 'busy'
+    rows[4]['id'] = 'x; rm'
+    class Result:
+        stdout = json.dumps(rows)
+    monkeypatch.setattr(board.Path, 'home', classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(board.shutil, 'which', lambda _: 'fake-claude')
+    monkeypatch.setattr(board.subprocess, 'run', lambda *a, **k: Result())
+    live = board.live_sessions(home, fresh=True)
+    assert [live[r['sessionId']]['status'] for r in rows] == ['已结束', '待输入', '失败', '已停止', '运行中']
+    assert [live[r['sessionId']]['attach'] for r in rows] == ['job0', 'job1', 'job2', 'job3', '']
+
+
+def shape(*names):
+    return (json.dumps({'type': 'api-request-shape', 'shape': {'tools': [{'name': n} for n in names]}}) + '\n').encode()
+
+
+MIRROR = shape('mcp__server__x', 'EndConversation')
+
+
+def test_only_working_tools_make_a_real_session(tmp_path):
+    host = session_board_hosts.ClaudeDesktopHost()
+    check = lambda line: host.runs_tools(json.loads(line))
+    assert check(MIRROR) is False
+    assert check(shape('Bash', 'mcp__server__x')) is True
+    assert check(shape()) is None and check(record('user', 'Read')) is None
+    path = tmp_path / 'x.jsonl'
+    path.write_bytes(MIRROR + shape('Read') + MIRROR)
+    assert not host.find_mirror(path)
+    path.write_bytes(shape() + MIRROR)
+    assert host.find_mirror(path)
+
+
+def test_working_tools_win_across_incremental_syncs(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+
+    def entry_after(line):
+        with source.open('ab') as stream:
+            stream.write(line)
+        board.sync(dbpath, home)
+        return board.list_items(dbpath, home)[0]['entrypoint']
+
+    assert entry_after(record('user', 'go', entrypoint='cli')) == 'cli'
+    assert entry_after(MIRROR) == 'sdk-relay'
+    assert entry_after(shape('Bash')) == 'cli'
+    assert entry_after(MIRROR) == 'cli'
+
+
+def test_relayed_copy_moves_to_the_background_unless_named(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(record('user', 'go', entrypoint='cli', origin={'kind': 'human'}))
+    board.sync(dbpath, home)
+    assert not board.list_items(dbpath, home)[0]['agent']
+    with source.open('ab') as stream:
+        stream.write(MIRROR)                                   # written after the first sync
+    board.sync(dbpath, home)
+    item = board.list_items(dbpath, home)[0]
+    assert item['agent'] and item['entrypoint'] == 'sdk-relay' and not item['resume']
+    with sqlite3.connect(dbpath) as db:
+        db.execute("UPDATE items SET entrypoint=NULL")           # a relink re-reads the file
+    board.sync(dbpath, home)
+    assert board.list_items(dbpath, home)[0]['entrypoint'] == 'sdk-relay'
+    with source.open('ab') as stream:
+        stream.write(titled('mine'))
+    board.sync(dbpath, home)
+    item = board.list_items(dbpath, home)[0]
+    assert item['entrypoint'] == 'cli' and not item['agent']
+
+
+def test_large_relayed_copy_is_found_on_first_sync(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    filler = record('assistant', 'x' * 4000) * 100
+    source.write_bytes(record('user', 'go', entrypoint='cli') + filler + MIRROR + filler)
+    board.sync(dbpath, home)
+    assert board.list_items(dbpath, home)[0]['entrypoint'] == 'sdk-relay'
+
+
+def test_stored_relayed_copies_are_backfilled(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    cli = {'entrypoint': 'cli', 'origin': {'kind': 'human'}}
+    deleted, real = [source.with_name(f'{n}2222222-2222-4222-8222-222222222222.jsonl') for n in (1, 2)]
+    source.write_bytes(record('user', 'go', **cli) + record('assistant', 'ok'))
+    deleted.write_bytes(record('assistant', 'only a reply', **cli))
+    real.write_bytes(record('user', 'a real question', **cli))
+    board.sync(dbpath, home)
+    with source.open('ab') as stream:
+        stream.write(MIRROR)
+    board.sync(dbpath, home)
+    with sqlite3.connect(dbpath) as db:                          # as stored before mirrors were recognised
+        db.execute("UPDATE items SET entrypoint='cli'")
+        db.execute("DELETE FROM events WHERE item_id=?", (source.stem,))   # event-less copies count too
+        db.execute("DELETE FROM meta WHERE key='relay'")
+    deleted.unlink()
+    real.unlink()
+    board.sync(dbpath, home)
+    entry = {i['id']: i['entrypoint'] for i in board.list_items(dbpath, home)}
+    assert entry == {source.stem: 'sdk-relay', deleted.stem: 'sdk-relay', real.stem: 'cli'}

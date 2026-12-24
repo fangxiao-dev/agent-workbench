@@ -91,7 +91,7 @@ def open_db(path: Path) -> sqlite3.Connection:
         for table, columns in {
             'items': {'prefix_len': 'INTEGER NOT NULL DEFAULT 0', 'prefix_hash': "TEXT NOT NULL DEFAULT ''",
                       'aligning': 'INTEGER NOT NULL DEFAULT 0', 'entrypoint': 'TEXT', 'fork_of': 'TEXT',
-                      'human': 'INTEGER NOT NULL DEFAULT 0', 'fork_of': 'TEXT',
+                      'human': 'INTEGER NOT NULL DEFAULT 0', 'fork_of': 'TEXT', 'ai_title': "TEXT NOT NULL DEFAULT ''",
                       'attention_generation': 'INTEGER NOT NULL DEFAULT -1', 'attention_position': 'INTEGER NOT NULL DEFAULT -1'},
             'summaries': {'attempted_at': 'REAL NOT NULL DEFAULT 0'},
         }.items():
@@ -135,6 +135,8 @@ def sync_file(db: sqlite3.Connection, path: Path, now: float) -> None:
     warning = row['error'] if row and not reset and row['error'].startswith('部分') else ''
     title = row["title"] if row else ""
     cwd = row["cwd"] if row else ""
+    ai_title = row["ai_title"] if row else ""
+    shapes = set()
     with path.open("rb") as stream:
         stream.seek(start)
         if aligning:
@@ -152,7 +154,7 @@ def sync_file(db: sqlite3.Connection, path: Path, now: float) -> None:
                 warning = '部分过大记录正在跳过'
         cursor = start
         def pump(stop_at, track):
-            nonlocal cursor, title, cwd, limited, warning, event_count, aligning
+            nonlocal cursor, title, ai_title, cwd, limited, warning, event_count, aligning
             while not aligning:
                 position = stream.tell()
                 if stop_at is not None and position >= stop_at:
@@ -186,6 +188,10 @@ def sync_file(db: sqlite3.Connection, path: Path, now: float) -> None:
                     title = hinted_title[:200]
                 if hinted_cwd:
                     cwd = hinted_cwd[:1000]
+                shapes.add(HOST.runs_tools(record))
+                auto = HOST.auto_title(record)
+                if auto and (track or not ai_title):
+                    ai_title = auto[:200]
                 message = HOST.message(record)
                 if message:
                     role, text, stamp = message
@@ -200,6 +206,8 @@ def sync_file(db: sqlite3.Connection, path: Path, now: float) -> None:
             # tail window would leave the card empty, so read the head once without moving the cursor.
             stream.seek(0)
             pump(HEAD_BYTES, False)
+    if row is None and not ai_title and info.st_size > INITIAL_BYTES:
+        ai_title = HOST.find_auto_title(path)[:200]
     with db:
         db.execute('BEGIN IMMEDIATE')
         latest = db.execute('SELECT cursor,generation,identity FROM items WHERE id=?', (ident,)).fetchone()
@@ -209,13 +217,18 @@ def sync_file(db: sqlite3.Connection, path: Path, now: float) -> None:
             return
         # A newly discovered session starts read: only later activity counts as new.
         # state '自动' = the user has not triaged it; the board places it by runtime/recency.
-        db.execute("""INSERT INTO items(id,path,title,cwd,source_time,cursor,identity,generation,limited,prefix_len,prefix_hash,aligning,synced_at,error,read_generation,read_cursor,entrypoint,human,fork_of,state)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'自动') ON CONFLICT(id) DO UPDATE SET
+        db.execute("""INSERT INTO items(id,path,title,cwd,source_time,cursor,identity,generation,limited,prefix_len,prefix_hash,aligning,synced_at,error,read_generation,read_cursor,entrypoint,human,fork_of,ai_title,state)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'自动') ON CONFLICT(id) DO UPDATE SET
           path=excluded.path,title=excluded.title,cwd=excluded.cwd,source_time=excluded.source_time,
           cursor=excluded.cursor,identity=excluded.identity,generation=excluded.generation,
           limited=excluded.limited,prefix_len=excluded.prefix_len,prefix_hash=excluded.prefix_hash,
-          aligning=excluded.aligning,synced_at=excluded.synced_at,error=excluded.error""",
-          (ident, str(path), title, cwd, info.st_mtime, cursor, identity, generation, int(limited), prefix_len, prefix_hash, int(aligning), now, warning, generation, cursor, *(classify(path) if row is None else ('', 0, ''))))
+          aligning=excluded.aligning,synced_at=excluded.synced_at,error=excluded.error,ai_title=excluded.ai_title""",
+          (ident, str(path), title, cwd, info.st_mtime, cursor, identity, generation, int(limited), prefix_len, prefix_hash, int(aligning), now, warning, generation, cursor, *(classify(path) if row is None else ('', 0, '')), ai_title))
+        # A manual title means the user cares about this session: never push it to the background.
+        if title or True in shapes:
+            db.execute("UPDATE items SET entrypoint='cli' WHERE id=? AND entrypoint='sdk-relay'", (ident,))
+        elif False in shapes and HOST.find_mirror(path):   # an earlier line may already show working tools
+            db.execute("UPDATE items SET entrypoint='sdk-relay' WHERE id=?", (ident,))
         db.executemany("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?)", events)
         db.execute("""DELETE FROM events WHERE item_id=? AND rowid NOT IN
                       (SELECT rowid FROM events WHERE item_id=? ORDER BY generation DESC,position DESC LIMIT 40)""", (ident, ident))
@@ -262,7 +275,7 @@ def _sync(db_path: Path, home: Path) -> dict:
             if not entry and not parent:
                 continue  # the transcript has not written its metadata yet
             with db:
-                db.execute("UPDATE items SET entrypoint=?,human=?,fork_of=CASE WHEN ?<>'' THEN ? ELSE ifnull(fork_of,'') END WHERE id=?",
+                db.execute("UPDATE items SET entrypoint=CASE WHEN ?1='sdk-relay' AND title<>'' THEN 'cli' ELSE ?1 END,human=?,fork_of=CASE WHEN ?<>'' THEN ? ELSE ifnull(fork_of,'') END WHERE id=?",
                            (entry, human, parent, parent, old['id']))
 
     reclassify(db.execute("SELECT id,path FROM items WHERE entrypoint IS NULL").fetchall())
@@ -277,14 +290,27 @@ def _sync(db_path: Path, home: Path) -> dict:
         with db:
             db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('links','4')")
     try:
-        known = {row['id']: row for row in db.execute("SELECT id,source_time,cursor,error,identity FROM items")}
+        known = {row['id']: row for row in db.execute("SELECT id,path,source_time,cursor,error,identity FROM items")}
+        # One file per session: of two copies the newest wins (the recorded one on a tie), so they never take turns.
+        chosen = {}
         for path in HOST.transcripts(home):
             try:
                 if path.is_symlink() or path.parent.is_symlink():
                     continue
                 info = path.stat()
+            except OSError:
+                errors += 1
+                continue
+            rank = (info.st_mtime, path.stem in known and known[path.stem]['path'] == str(path))
+            if path.stem not in chosen or rank > chosen[path.stem][0]:
+                chosen[path.stem] = (rank, path, info)
+        for _, path, info in chosen.values():
+            try:
                 modified = info.st_mtime
                 previous = known.get(path.stem)
+                if previous and previous['path'] != str(path):   # moved: follow it, however old it is
+                    with db:
+                        db.execute("UPDATE items SET path=? WHERE id=?", (str(path), path.stem))
                 if modified >= now - WEEK:
                     identity = f'{info.st_dev}:{info.st_ino}'
                     if (not previous or previous['source_time'] != modified or previous['cursor'] != info.st_size
@@ -301,6 +327,37 @@ def _sync(db_path: Path, home: Path) -> dict:
     except OSError:
         db.close()
         return {"ok": False, "error": "扫描会话目录失败"}
+    # One-time: the incremental cursor of stored items is already past their host-generated titles.
+    if not db.execute("SELECT 1 FROM meta WHERE key='ai-title'").fetchone():
+        for row in db.execute("SELECT id, path FROM items WHERE ai_title=''").fetchall():
+            try:
+                path = Path(row["path"])
+                found = HOST.find_auto_title(path)[:200] if path.stat().st_mtime >= now - WEEK else ""
+            except OSError:
+                continue
+            if found:
+                with db:
+                    db.execute("UPDATE items SET ai_title=? WHERE id=?", (found, row["id"]))
+        with db:
+            db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('ai-title','1')")
+    # One-time: relayed copies stored before they were recognised. Deleted files only leave their cached text.
+    if not db.execute("SELECT 1 FROM meta WHERE key='relay'").fetchone():
+        # Event-less items count too: a host-generated title alone is enough to put one on the board.
+        for row in db.execute("SELECT id, path FROM items WHERE entrypoint='cli' AND title=''").fetchall():
+            try:
+                path = Path(row["path"])
+                if not path.exists():
+                    mirror = HOST.deleted_mirror([r[0] for r in db.execute(
+                        "SELECT text FROM events WHERE item_id=? AND kind='user'", (row["id"],))])
+                else:
+                    mirror = path.stat().st_mtime >= now - WEEK and HOST.find_mirror(path)
+            except OSError:
+                continue
+            if mirror:
+                with db:
+                    db.execute("UPDATE items SET entrypoint='sdk-relay' WHERE id=?", (row["id"],))
+        with db:
+            db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('relay','1')")
     # Sessions whose first scan only saw attachments kept an empty card; re-read them once so the
     # head fallback can pick the conversation up.
     for stale in db.execute("SELECT path FROM items WHERE title<>'' AND human=1 AND hidden=0"
@@ -455,12 +512,15 @@ def list_items(db_path: Path, home: Path) -> list[dict]:
         if row["id"] in superseded:
             continue  # continued by a newer rewind/fork file
         item = dict(row)
+        gone = item["gone"] = not os.path.exists(row["path"])   # derived, so a restored file comes back by itself
         # Background/sub sessions are the host's call: SDK workers, untitled sessions, temp-dir runs.
         item['agent'] = HOST.is_background(row['title'], row['entrypoint'] or '', row['human'], row['cwd'] or '')
         info = live.get(item["id"], {})
-        item["runtime"] = info.get("status", "未知")
-        item["link"] = info.get("link", "")
-        item["title"] = item["title"] or info.get("name") or ""
+        item["runtime"] = "未知" if gone else info.get("status", "未知")
+        item["link"] = "" if gone else info.get("link", "")
+        item["resume"] = (HOST.resume_command(row["id"], Path(row["path"]), row["cwd"] or "", info)
+                          if row["entrypoint"] == "cli" and not gone and not item["link"] else "")
+        item["title"] = item["title"] or item["ai_title"] or info.get("name") or ""
         item["events"] = [dict(event) for event in db.execute(
             "SELECT generation,position,kind,text,event_time FROM events WHERE item_id=? ORDER BY generation DESC,position DESC LIMIT 8", (item["id"],))]
         for event in item["events"]:
@@ -473,7 +533,9 @@ def list_items(db_path: Path, home: Path) -> list[dict]:
             first = next((e["text"] for e in reversed(item["events"]) if e["kind"] == "user"), "")
             item["title"] = " ".join(first.split())[:40] or "未命名会话"
             item["title_derived"] = True
-        item["unread"] = any(e["generation"] > item["read_generation"] or
+        if gone and not row["title"]:
+            item["title_derived"] = True   # without a manual title, a deleted card lasts only as long as its cached text
+        item["unread"] = not gone and any(e["generation"] > item["read_generation"] or
                              (e["generation"] == item["read_generation"] and e["position"] >= item["read_cursor"]) for e in item["events"])
         summary = db.execute("SELECT * FROM summaries WHERE item_id=?", (item['id'],)).fetchone()
         item['summary'] = dict(summary) if summary else None
@@ -481,7 +543,7 @@ def list_items(db_path: Path, home: Path) -> list[dict]:
             latest = item['events'][0]
             item['summary']['stale'] = (summary['generation'], summary['position']) < (latest['generation'], latest['position'])
         # 待处理 is the summary's "needs you" flag, acknowledged per summary version: a newer one raises it again.
-        item['pending'] = bool(item['summary'] and item['summary']['attention']
+        item['pending'] = bool(not gone and item['summary'] and item['summary']['attention']
                                and (summary['generation'], summary['position'])
                                > (row['attention_generation'], row['attention_position']))
         depth, walk, seen = 0, parents.get(item["id"]), set()
@@ -491,7 +553,7 @@ def list_items(db_path: Path, home: Path) -> list[dict]:
             walk = parents.get(walk)
         item["forks"] = depth
         item["tags"] = tags_of(db, item["id"])
-        for field in ("path", "identity", "prefix_hash", "prefix_len", "fork_of", "group_name"):
+        for field in ("path", "identity", "prefix_hash", "prefix_len", "fork_of", "group_name", "ai_title"):
             item.pop(field, None)
         items.append(item)
     db.close()
@@ -601,9 +663,11 @@ def summary_ids(db_path: Path, home: Path) -> set[str]:
     days = recent_days(db)
     wanted = set()
     try:
-        for row in db.execute("""SELECT id,title,entrypoint,human,state,source_time,cwd,
+        for row in db.execute("""SELECT id,path,title,entrypoint,human,state,source_time,cwd,
                               (SELECT MAX(event_time) FROM events WHERE item_id=items.id) AS last_event
                               FROM items WHERE hidden=0"""):
+            if not os.path.exists(row['path']):
+                continue
             if HOST.is_background(row['title'], row['entrypoint'] or '', row['human'], row['cwd'] or ''):
                 continue
             if (row['title'] or '').strip().lower().startswith('btw'):

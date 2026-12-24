@@ -71,9 +71,14 @@ def _rows(db_path: Path, home: Path) -> list[dict]:
     db = sqlite3.connect(db_path, timeout=20)
     db.row_factory = sqlite3.Row
     continued = {r[0] for r in db.execute("SELECT fork_of FROM items WHERE ifnull(fork_of,'')<>''")}
+    if "ai_title" not in {c[1] for c in db.execute("PRAGMA table_info(items)")}:
+        db.close()
+        sb.open_db(db_path).close()   # the CLI may run before the board has migrated this database
+        db = sqlite3.connect(db_path, timeout=20)
+        db.row_factory = sqlite3.Row
     out = []
     days = sb.recent_days(db)
-    for row in db.execute("""SELECT id,title,cwd,note,state,source_time,hidden,entrypoint,human,
+    for row in db.execute("""SELECT id,path,title,ai_title,cwd,note,state,source_time,hidden,entrypoint,human,
                                     attention_generation, attention_position,
                                     (SELECT MAX(event_time) FROM events WHERE item_id=items.id) AS last_event,
                                     (SELECT attention FROM summaries WHERE item_id=items.id) AS attention,
@@ -82,6 +87,8 @@ def _rows(db_path: Path, home: Path) -> list[dict]:
                              FROM items WHERE hidden=0 ORDER BY source_time DESC"""):
         if row["id"] in continued:
             continue  # continued by a newer rewind/fork file
+        if not os.path.exists(row["path"]):
+            continue  # the session file was deleted
         background = sb.HOST.is_background(row["title"], row["entrypoint"] or "", row["human"], row["cwd"] or "")
         if background:
             continue  # background/sub sessions stay out of scope
@@ -90,7 +97,7 @@ def _rows(db_path: Path, home: Path) -> list[dict]:
         lane = column_of(row["state"], runtime, activity, now, days)
         pending = bool(row["attention"] and (row["summary_generation"], row["summary_position"])
                        > (row["attention_generation"], row["attention_position"]))
-        out.append({"id": row["id"], "title": row["title"] or "", "lane": "最近" if lane == "待查看" else lane,
+        out.append({"id": row["id"], "title": row["title"] or row["ai_title"] or "", "lane": "最近" if lane == "待查看" else lane,
                     "pending": pending, "attention": row["attention"] or "",
                     "runtime": runtime, "days_since_activity": round((now - activity) / 86400, 1),
                     "tags": [tag["name"] for tag in sb.tags_of(db, row["id"])],
