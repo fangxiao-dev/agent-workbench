@@ -1039,3 +1039,7 @@ def test_summary_ids_skips_week_old_rows_without_touching_their_files(tmp_path, 
     monkeypatch.setattr(board.os.path, 'exists', lambda path: (_ for _ in ()).throw(AssertionError(path)))
     monkeypatch.setattr(board, 'live_sessions', lambda *a, **k: {})
     assert board.summary_ids(dbpath, home) == set()
+
+
+def test_board_opts_out_of_windows_power_throttling():
+    assert board.unthrottle() is (os.name == 'nt')

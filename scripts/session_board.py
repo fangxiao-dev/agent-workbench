@@ -861,6 +861,23 @@ def tailscale_origin(port: int) -> str | None:
     return f"https://{name}" if name else None
 
 
+def unthrottle() -> bool:
+    """Windows runs window-less background processes on slow cores (EcoQoS), several times slower; opt out."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class State(ctypes.Structure):   # PROCESS_POWER_THROTTLING_STATE
+        _fields_ = [("version", wintypes.ULONG), ("control", wintypes.ULONG), ("state", wintypes.ULONG)]
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    state = State(1, 1, 0)   # control execution speed, throttling off
+    return bool(kernel32.SetProcessInformation(kernel32.GetCurrentProcess(), 4, ctypes.byref(state), ctypes.sizeof(state)))
+
+
 def main():
     parser = argparse.ArgumentParser(description="本地 Claude session 看板")
     parser.add_argument("--port", type=int, default=43188)
@@ -893,6 +910,7 @@ def main():
         parser.error("摘要命令必须是 JSON 字符串数组")
     if command is not None and (not isinstance(command, list) or not command or any(not isinstance(s, str) or not s for s in command)):
         parser.error("摘要命令必须是非空 JSON 字符串数组")
+    unthrottle()
     token = secrets.token_urlsafe(32)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.db, args.claude_home, token, args.port, command, allow_origin))
     server.daemon_threads = True
