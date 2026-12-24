@@ -33,9 +33,12 @@ powershell -ExecutionPolicy Bypass -File skills\session-board\scripts\board.ps1 
 ```powershell
 # 一次性：把 443 反代到本机看板（配置存在 tailscaled 里，重启后仍然有效）
 tailscale serve --bg 43188
+# 443 已被别的服务占用时换端口，别覆盖；Windows 可能保留了某些端口段（8443 常在其中），
+# 先看 netsh int ipv4 show excludedportrange protocol=tcp
+tailscale serve --bg --https=9443 43188
 ```
 
-启动时看板会问本机 tailscale 自己叫什么（`tailscale status --json` 的 `Self.DNSName`），把 `https://<节点名>.ts.net` 加进允许来源，所以不用手填节点名，改名也不用改配置；启动日志会打印 `远程：https://...`。tailscale 没装、没登录或没在跑时跳过这一步（本机访问不受影响），用别的反代地址则显式传 `-AllowOrigin`。
+启动时看板读 `tailscale serve status --json`，把反代到本端口的地址（含非 443 端口）加进允许来源；没有映射时用节点名（`tailscale status --json` 的 `Self.DNSName`）。所以不用手填节点名，改名也不用改配置；启动日志会打印 `远程：https://...`。改了映射端口要重启看板。tailscale 没装、没登录或没在跑时跳过这一步（本机访问不受影响），用别的反代地址则显式传 `-AllowOrigin`。
 
 手机装 Tailscale、登录同一账号后访问同一个地址。`tailscale serve` 只对 tailnet 内设备开放。电脑睡眠 / 关机 / 退出登录时远程不可用。
 

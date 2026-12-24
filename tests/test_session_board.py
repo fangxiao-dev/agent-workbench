@@ -582,9 +582,14 @@ def test_tailscale_origin_reads_self_dnsname(monkeypatch):
         stdout = '{"Self": {"DNSName": "xiao.tail1b6e93.ts.net."}}'
 
     monkeypatch.setattr(board.subprocess, 'run', lambda *a, **k: Result())
-    assert board.tailscale_origin() == 'https://xiao.tail1b6e93.ts.net'
+    assert board.tailscale_origin(43188) == 'https://xiao.tail1b6e93.ts.net'
+    Result.stdout = json.dumps({'Web': {
+        'box.example.ts.net:443': {'Handlers': {'/': {'Proxy': 'http://127.0.0.1:8765'}}},
+        'box.example.ts.net:8443': {'Handlers': {'/': {'Proxy': 'http://127.0.0.1:43188'}}}}})
+    assert board.tailscale_origin(43188) == 'https://box.example.ts.net:8443'
+    assert board.tailscale_origin(8765) == 'https://box.example.ts.net'
     Result.stdout = 'not json'
-    assert board.tailscale_origin() is None
+    assert board.tailscale_origin(43188) is None
 
 
 def test_server_rejects_foreign_origin_and_host(tmp_path):

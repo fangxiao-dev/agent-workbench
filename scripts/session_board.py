@@ -785,19 +785,27 @@ def make_handler(db_path: Path, home: Path, token: str, port: int,
     return Handler
 
 
-def tailscale_origin() -> str | None:
-    """本机 tailscale 的 ts.net 名字，用来免手填 --allow-origin；没装或没登录就返回 None。"""
+def tailscale_origin(port: int) -> str | None:
+    """经 tailscale 访问看板的来源，用来免手填 --allow-origin；没装或没登录就返回 None。
+    tailscale serve 里反代到本端口的那一项优先（它可能不在 443），没有就用 ts.net 节点名。"""
     exe = shutil.which("tailscale")
     if not exe and os.name == "nt":
         local = Path(r"C:\Program Files\Tailscale\tailscale.exe")
         exe = str(local) if local.exists() else None
     if not exe:
         return None
-    try:
-        out = subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=5)
-        name = json.loads(out.stdout or "{}").get("Self", {}).get("DNSName", "").rstrip(".")
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
+    def query(*command):
+        try:
+            out = subprocess.run([exe, *command, "--json"], capture_output=True, text=True, timeout=5)
+            return json.loads(out.stdout or "{}")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {}
+
+    targets = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+    for site, served in (query("serve", "status").get("Web") or {}).items():
+        if any(handler.get("Proxy") in targets for handler in (served.get("Handlers") or {}).values()):
+            return "https://" + site.removesuffix(":443")
+    name = query("status").get("Self", {}).get("DNSName", "").rstrip(".")
     return f"https://{name}" if name else None
 
 
@@ -819,7 +827,7 @@ def main():
     HOST.worker_paths = tuple(args.worker_path)
     if not 1 <= args.port <= 65535:
         parser.error("端口必须在 1 到 65535 之间")
-    allow_origin = args.allow_origin.rstrip("/") if args.allow_origin else tailscale_origin()
+    allow_origin = args.allow_origin.rstrip("/") if args.allow_origin else tailscale_origin(args.port)
     if args.allow_origin:
         parts = urlsplit(allow_origin)
         if parts.scheme not in ("http", "https") or not parts.netloc or parts.path:
