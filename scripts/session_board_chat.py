@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -51,9 +52,13 @@ def api_key() -> str:
     return (Path.home() / ".claude" / "secrets" / "deepseek.key").read_text(encoding="utf-8").strip()
 
 
-def column_of(state: str, runtime: str, activity: float, now: float, recent_days: float = 1) -> str:
+def column_of(state: str, runtime: str, activity: float, now: float, recent_days: float = 1,
+              state_at: float = 0) -> str:
     """Same rule the board uses: user-set state wins, otherwise place by activity."""
-    if state and state != "自动":
+    # A hand-placed 进行中 lapses once nothing happened, and it was not re-placed, within the 最近 range.
+    lapsed = (state == "进行中" and runtime != "运行中"
+              and now - max(float(activity or 0), float(state_at or 0)) > recent_days * 86400)
+    if state and state != "自动" and not lapsed:
         return state
     age = now - float(activity or 0)
     # A busy session can sit quiet for a while (long tool run), so "running" alone counts.
@@ -67,18 +72,18 @@ def _rows(db_path: Path, home: Path) -> list[dict]:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from scripts import session_board as sb  # local import keeps the module standalone
     live = sb.live_sessions(home)
-    now = __import__("time").time()
+    now = time.time()
     db = sqlite3.connect(db_path, timeout=20)
     db.row_factory = sqlite3.Row
-    continued = {r[0] for r in db.execute("SELECT fork_of FROM items WHERE ifnull(fork_of,'')<>''")}
-    if "ai_title" not in {c[1] for c in db.execute("PRAGMA table_info(items)")}:
+    if "state_at" not in {c[1] for c in db.execute("PRAGMA table_info(items)")}:
         db.close()
         sb.open_db(db_path).close()   # the CLI may run before the board has migrated this database
         db = sqlite3.connect(db_path, timeout=20)
         db.row_factory = sqlite3.Row
+    continued = sb._dead_ids(db)
     out = []
     days = sb.recent_days(db)
-    for row in db.execute("""SELECT id,path,title,ai_title,cwd,note,state,source_time,hidden,entrypoint,human,
+    for row in db.execute("""SELECT id,path,title,ai_title,cwd,note,state,state_at,source_time,hidden,entrypoint,human,
                                     attention_generation, attention_position,
                                     (SELECT MAX(event_time) FROM events WHERE item_id=items.id) AS last_event,
                                     (SELECT attention FROM summaries WHERE item_id=items.id) AS attention,
@@ -94,7 +99,7 @@ def _rows(db_path: Path, home: Path) -> list[dict]:
             continue  # background/sub sessions stay out of scope
         runtime = live.get(row["id"], {}).get("status", "未知")
         activity = sb.parse_activity([{"event_time": row["last_event"]}]) or row["source_time"]
-        lane = column_of(row["state"], runtime, activity, now, days)
+        lane = column_of(row["state"], runtime, activity, now, days, row["state_at"])
         pending = bool(row["attention"] and (row["summary_generation"], row["summary_position"])
                        > (row["attention_generation"], row["attention_position"]))
         out.append({"id": row["id"], "title": row["title"] or row["ai_title"] or "", "lane": "最近" if lane == "待查看" else lane,
@@ -169,6 +174,9 @@ def update_items(db_path: Path, home: Path, args: dict) -> dict:
                 for key, value in changes.items():
                     sets.append(f"{key}=?")
                     values.append(int(value) if key == "hidden" else value)
+                if "state" in changes:
+                    sets.append("state_at=?")
+                    values.append(time.time())
                 if sets:
                     db.execute(f"UPDATE items SET {', '.join(sets)} WHERE id=?", (*values, row["id"]))
                 if tag_ids is not None:

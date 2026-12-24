@@ -951,3 +951,30 @@ def test_stored_relayed_copies_are_backfilled(tmp_path):
     board.sync(dbpath, home)
     entry = {i['id']: i['entrypoint'] for i in board.list_items(dbpath, home)}
     assert entry == {source.stem: 'sdk-relay', deleted.stem: 'sdk-relay', real.stem: 'cli'}
+
+
+def test_hand_placed_in_progress_lapses_and_can_be_placed_again():
+    day, now = 86400, 1_000_000.0
+    lane = session_board_chat.column_of
+    assert lane('进行中', '未知', now - 8 * day, now) == '暂不关注'
+    assert lane('进行中', '运行中', now - 8 * day, now) == '进行中'
+    assert lane('进行中', '未知', now - 8 * day, now, 1, now - 60) == '进行中'     # just dragged back
+    assert lane('已完成', '未知', now - 8 * day, now) == '已完成'
+
+
+def test_side_chat_neither_shows_nor_takes_over_its_session(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    child = source.with_name('12222222-2222-4222-8222-222222222222.jsonl')
+    branch = source.with_name('23333333-3333-4333-8333-333333333333.jsonl')
+    source.write_bytes(titled('main') + record('user', 'go'))
+    board.sync(dbpath, home)
+    board.update_item(dbpath, source.stem, {'state': '进行中'})
+    child.write_bytes(titled('Side chat') + record('user', 'aside', requestSessionId=source.stem))
+    board.sync(dbpath, home)
+    items = {i['id']: i for i in board.list_items(dbpath, home)}
+    assert not items[source.stem]['agent'] and items[child.stem]['agent']
+    assert items[child.stem]['state'] == '自动'
+    branch.write_bytes(titled('other work') + record('user', 'fork', requestSessionId=source.stem))
+    board.sync(dbpath, home)
+    items = {i['id']: i for i in board.list_items(dbpath, home)}
+    assert items[branch.stem]['state'] == '自动'

@@ -92,6 +92,7 @@ def open_db(path: Path) -> sqlite3.Connection:
             'items': {'prefix_len': 'INTEGER NOT NULL DEFAULT 0', 'prefix_hash': "TEXT NOT NULL DEFAULT ''",
                       'aligning': 'INTEGER NOT NULL DEFAULT 0', 'entrypoint': 'TEXT', 'fork_of': 'TEXT',
                       'human': 'INTEGER NOT NULL DEFAULT 0', 'fork_of': 'TEXT', 'ai_title': "TEXT NOT NULL DEFAULT ''",
+                      'state_at': 'REAL NOT NULL DEFAULT 0',
                       'attention_generation': 'INTEGER NOT NULL DEFAULT -1', 'attention_position': 'INTEGER NOT NULL DEFAULT -1'},
             'summaries': {'attempted_at': 'REAL NOT NULL DEFAULT 0'},
         }.items():
@@ -373,15 +374,18 @@ def _sync(db_path: Path, home: Path) -> dict:
             if previous:
                 db.execute("UPDATE items SET fork_of=? WHERE id=? AND ifnull(fork_of,'')=''", (previous, ident))
         # The newer transcript replaces the earlier card, so the user's triage has to follow it.
-        for link in db.execute("SELECT id, fork_of FROM items WHERE ifnull(fork_of,'')<>''").fetchall():
-            prior = db.execute("SELECT state, note, hidden, human, entrypoint FROM items WHERE id=?",
+        for link in db.execute("SELECT id, fork_of, title FROM items WHERE ifnull(fork_of,'')<>''").fetchall():
+            prior = db.execute("SELECT title, state, state_at, note, hidden, human, entrypoint FROM items WHERE id=?",
                                (link["fork_of"],)).fetchone()
             if not prior:
                 continue
-            moved = db.execute(
-                "UPDATE items SET state=?, note=?, hidden=? WHERE id=? AND state='自动' AND note='' AND hidden=0"
+            # A branch with a title of its own is another piece of work, so it does not take the triage over.
+            # shortcut: a fork still carrying its parent's title at first sync inherits; the lane lapses later.
+            same = (link["title"] or "").strip() in ("", (prior["title"] or "").strip())
+            moved = same and db.execute(
+                "UPDATE items SET state=?, state_at=?, note=?, hidden=? WHERE id=? AND state='自动' AND note='' AND hidden=0"
                 " AND NOT EXISTS(SELECT 1 FROM item_tags WHERE item_id=items.id)",
-                (prior["state"], prior["note"], prior["hidden"], link["id"])).rowcount
+                (prior["state"], prior["state_at"], prior["note"], prior["hidden"], link["id"])).rowcount
             if moved:
                 db.execute("INSERT OR IGNORE INTO item_tags(item_id,tag_id)"
                            " SELECT ?, tag_id FROM item_tags WHERE item_id=?", (link["id"], link["fork_of"]))
@@ -422,9 +426,11 @@ def superseded_ids(db_path: Path) -> set[str]:
 
 
 def _dead_ids(db) -> set[str]:
-    known = {row["id"] for row in db.execute("SELECT id FROM items")}
+    known = {row["id"]: row["title"] for row in db.execute("SELECT id, title FROM items")}
     rows = [row for row in db.execute(
-        "SELECT id, fork_of, title, source_time FROM items WHERE ifnull(fork_of,'')<>''") if row["fork_of"] in known]
+        "SELECT id, fork_of, title, source_time FROM items WHERE ifnull(fork_of,'')<>''")
+        if row["fork_of"] in known
+        and not (HOST.is_side_chat(row["title"]) and not HOST.is_side_chat(known[row["fork_of"]]))]
     dead = {row["fork_of"] for row in rows}
     # Rewinding from the same point leaves the parent with several continuations; only the one written
     # last is current. A branch the user renamed carries its own title and keeps its own card.
@@ -635,6 +641,8 @@ def update_item(db_path: Path, ident: str, data: dict) -> None:
             for key in ("state", "note", "hidden"):
                 if key in data:
                     db.execute(f"UPDATE items SET {key}=? WHERE id=?", (data[key], ident))
+            if "state" in data:
+                db.execute("UPDATE items SET state_at=? WHERE id=?", (time.time(), ident))
             if "tags" in data:
                 known = {r[0] for r in db.execute("SELECT id FROM tags")}
                 if set(data["tags"]) - known:
@@ -663,7 +671,7 @@ def summary_ids(db_path: Path, home: Path) -> set[str]:
     days = recent_days(db)
     wanted = set()
     try:
-        for row in db.execute("""SELECT id,path,title,entrypoint,human,state,source_time,cwd,
+        for row in db.execute("""SELECT id,path,title,entrypoint,human,state,state_at,source_time,cwd,
                               (SELECT MAX(event_time) FROM events WHERE item_id=items.id) AS last_event
                               FROM items WHERE hidden=0"""):
             if not os.path.exists(row['path']):
@@ -674,7 +682,7 @@ def summary_ids(db_path: Path, home: Path) -> set[str]:
                 continue
             activity = parse_activity([{'event_time': row['last_event']}]) or row['source_time']
             column = session_board_chat.column_of(row['state'], live.get(row['id'], {}).get('status', '未知'),
-                                                  activity, time.time(), days)
+                                                  activity, time.time(), days, row['state_at'])
             if column == '进行中':
                 wanted.add(row['id'])
     finally:

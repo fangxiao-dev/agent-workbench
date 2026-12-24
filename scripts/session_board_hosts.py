@@ -95,9 +95,13 @@ class HostAdapter:
         """Undo this host's storage wrappers before text is shown."""
         return text
 
+    def is_side_chat(self, title: str) -> bool:
+        """A side question next to a session: not a card of its own, and it does not continue that session."""
+        return False
+
     def is_background(self, title: str, entrypoint: str, human: int, cwd: str = "") -> bool:
         """Whether an item is a worker/sub session that should stay off the board."""
-        if (entrypoint or "").startswith("sdk") or (not title and not human):
+        if (entrypoint or "").startswith("sdk") or (not title and not human) or self.is_side_chat(title):
             return True
         roots = (tempfile.gettempdir(), *self.worker_paths) if self.uses_temp else self.worker_paths
         return any(under(cwd, root) for root in roots)
@@ -179,6 +183,9 @@ class ClaudeDesktopHost(HostAdapter):
 
     def deleted_mirror(self, user_texts: list[str]) -> bool:
         return not user_texts
+
+    def is_side_chat(self, title: str) -> bool:
+        return (title or "").strip() == "Side chat"   # Desktop's default name; a renamed one is a normal session
 
     def auto_title(self, record: dict) -> str:
         title = record.get("aiTitle") if record.get("type") == "ai-title" else None

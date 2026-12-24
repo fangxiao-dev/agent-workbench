@@ -311,7 +311,9 @@ let recentDays=1; // how far the 最近 lane reaches; the server keeps the choic
 const ACTIVE=30*60; // recent activity keeps a session in 进行中, but it is not proof the agent is working
 const act=i=>i.activity||i.source_time;  // last real message, not the file mtime the host keeps rewriting
 const ageOf=i=>Date.now()/1000-act(i);
-const colOf=i=>i.gone?'垃圾桶':i.state!=='自动'?i.state:(i.runtime==='运行中'||ageOf(i)<=ACTIVE)?'进行中':ageOf(i)<recentDays*86400?'待查看':'暂不关注';
+// a hand-placed 进行中 lapses once nothing happened, and it was not re-placed, within the 最近 range
+const lapsed=i=>i.state==='进行中'&&i.runtime!=='运行中'&&Date.now()/1000-Math.max(act(i),i.state_at||0)>recentDays*86400;
+const colOf=i=>i.gone?'垃圾桶':i.state!=='自动'&&!lapsed(i)?i.state:(i.runtime==='运行中'||ageOf(i)<=ACTIVE)?'进行中':ageOf(i)<recentDays*86400?'待查看':'暂不关注';
 const EXEC={exec:'执行中',done:'本轮结束',idle:'空闲',unk:'状态未知',active:'近期活跃',wait:'待输入',fail:'失败',ended:'已结束',stopped:'已停止'};
 const RUNTIME_ICON={'待输入':'wait','失败':'fail','已结束':'ended','已停止':'stopped'};
 // only claim what the host can prove: busy, finished its turn (idle with an unread result), idle, or unknown
@@ -382,7 +384,7 @@ async function refresh(sync=true){if(busy)return;busy=true;$('#refresh').disable
       const next=await api('/api/items');apply(next);st=next.summary||{}}
     $('#sync').textContent=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+' 同步'+(errors?' · '+errors+' 项失败':'');}
 }catch(e){$('#sync').textContent='同步失败';$('#syncdot').classList.add('bad');report('更新失败：'+e.message)}finally{busy=false;$('#refresh').disabled=false}}
-async function update(id,data){const item=items.find(i=>i.id===id),before=item&&{...item};if(item){const local={...data};if(local.tags)local.tags=local.tags.map(t=>boardTags.find(x=>x.id===t)).filter(Boolean);Object.assign(item,data.mark_read?{unread:false}:local);if(data.attention_generation!=null)item.pending=false;render()}
+async function update(id,data){const item=items.find(i=>i.id===id),before=item&&{...item};if(item){const local={...data};if(local.state)local.state_at=Date.now()/1000;if(local.tags)local.tags=local.tags.map(t=>boardTags.find(x=>x.id===t)).filter(Boolean);Object.assign(item,data.mark_read?{unread:false}:local);if(data.attention_generation!=null)item.pending=false;render()}
   try{await api('/api/items/'+encodeURIComponent(id),data);refresh(false);return true}catch(e){if(item){Object.assign(item,before);render()}report('保存失败：'+e.message);return false}}
 
 async function copyResume(i){
