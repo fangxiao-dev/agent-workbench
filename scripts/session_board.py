@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -23,7 +24,7 @@ except ModuleNotFoundError:
     import session_board_summary
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 HTML = Path(__file__).with_name("session_board.html")
 WEEK = 7 * 86400
@@ -251,7 +252,11 @@ def _live_sessions(home: Path) -> dict:
 
 
 def sync(db_path: Path, home: Path) -> dict:
+    asked = time.perf_counter()
     with SYNC_LOCK:
+        waited = time.perf_counter() - asked
+        if waited > 0.5:   # the background loop and the page share this lock
+            print(f"[timing] sync waited {waited:.1f}s for another sync", flush=True)
         return _sync(db_path, home)
 
 
@@ -508,7 +513,7 @@ def parse_activity(events: list[dict]) -> float:
     return 0.0
 
 
-def list_items(db_path: Path, home: Path) -> list[dict]:
+def list_items(db_path: Path, home: Path, since: float | None = None) -> list[dict]:
     db = open_db(db_path)
     live = live_sessions(home)
     superseded = _dead_ids(db)
@@ -517,11 +522,15 @@ def list_items(db_path: Path, home: Path) -> list[dict]:
     for row in db.execute("SELECT * FROM items ORDER BY source_time DESC"):
         if row["id"] in superseded:
             continue  # continued by a newer rewind/fork file
+        info = live.get(row["id"], {})
+        busy = info.get("status") in ("运行中", "待输入")
+        # Skipping old rows before touching their files and events is what keeps a windowed listing fast.
+        if since and not busy and max(row["source_time"], row["state_at"] or 0) < since:
+            continue
         item = dict(row)
         gone = item["gone"] = not os.path.exists(row["path"])   # derived, so a restored file comes back by itself
         # Background/sub sessions are the host's call: SDK workers, untitled sessions, temp-dir runs.
         item['agent'] = HOST.is_background(row['title'], row['entrypoint'] or '', row['human'], row['cwd'] or '')
-        info = live.get(item["id"], {})
         item["runtime"] = "未知" if gone else info.get("status", "未知")
         item["link"] = "" if gone else info.get("link", "")
         item["resume"] = (HOST.resume_command(row["id"], Path(row["path"]), row["cwd"] or "", info)
@@ -534,6 +543,8 @@ def list_items(db_path: Path, home: Path) -> list[dict]:
         # Activity means the last real message: the host also rewrites bookkeeping lines, which bump the file
         # mtime without anything happening in the conversation.
         item["activity"] = parse_activity(item["events"]) or item["source_time"]
+        if since and not busy and max(item["activity"], row["state_at"] or 0) < since:
+            continue
         if not item["title"]:
             # Untitled sessions still need a recognizable label; derive one from the first human message.
             first = next((e["text"] for e in reversed(item["events"]) if e["kind"] == "user"), "")
@@ -564,6 +575,22 @@ def list_items(db_path: Path, home: Path) -> list[dict]:
         items.append(item)
     db.close()
     return items
+
+
+def page_items(db_path: Path, home: Path, include: set[str]) -> tuple[list[dict], dict]:
+    """What the page loads: the last week only; background, deleted and removed cards only on request."""
+    counts = {"agents": 0, "gone": 0, "removed": 0}
+    shown = []
+    for item in list_items(db_path, home, since=time.time() - WEEK):
+        if not (item["events"] or (item["summary"] and item["summary"]["summary"])
+                or (not item["agent"] and item["title"] and not item.get("title_derived"))):
+            continue   # the page never renders these
+        kind = "removed" if item["hidden"] else "agents" if item["agent"] else "gone" if item["gone"] else ""
+        if kind:
+            counts[kind] += 1
+        if not kind or kind in include:
+            shown.append(item)
+    return shown, counts
 
 
 def tags_of(db, item_id: str) -> list[dict]:
@@ -711,12 +738,16 @@ def make_handler(db_path: Path, home: Path, token: str, port: int,
             content = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", content_type)
+            if len(content) > 1024 and "gzip" in self.headers.get("Accept-Encoding", ""):
+                content = gzip.compress(content, 5)
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(content)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(content)
+            return len(content)
 
         def do_GET(self):
             if not self.permitted():
@@ -728,6 +759,7 @@ def make_handler(db_path: Path, home: Path, token: str, port: int,
             if path == "/api/items":
                 if not secrets.compare_digest(self.headers.get('X-Board-Token', ''), token):
                     return self.reply(403, {'error': '请求未授权'})
+                started = time.perf_counter()
                 db = open_db(db_path)
                 try:
                     days = recent_days(db)
@@ -736,9 +768,15 @@ def make_handler(db_path: Path, home: Path, token: str, port: int,
                     tags = tags_index(db)
                 finally:
                     db.close()
-                return self.reply(200, {"items": list_items(db_path, home), "recent_days": days,
+                include = set(parse_qs(urlsplit(self.path).query).get("with", [""])[0].split(","))
+                items, counts = page_items(db_path, home, include)
+                listed = time.perf_counter()
+                size = self.reply(200, {"items": items, "counts": counts, "recent_days": days,
                                         "usage": usage, "refresh_seconds": cadence, "tags": tags,
                                         "summary": session_board_summary.progress()})
+                print(f"[timing] items: list {listed - started:.1f}s, send {time.perf_counter() - listed:.1f}s, "
+                      f"{len(items)} items, {size / 1e6:.1f}MB", flush=True)
+                return
             return self.reply(404, {"error": "未找到"})
 
         def do_POST(self):
@@ -751,9 +789,12 @@ def make_handler(db_path: Path, home: Path, token: str, port: int,
                 data = json.loads(self.rfile.read(length))
                 path = urlsplit(self.path).path
                 if path == "/api/sync":
+                    started = time.perf_counter()
                     result = sync(db_path, home)
+                    synced = time.perf_counter()
                     if result.get('ok') and summary_command:
                         session_board_summary.queue(db_path, summary_command, summary_ids(db_path, home))
+                    print(f"[timing] sync: {synced - started:.1f}s, pick summaries {time.perf_counter() - synced:.1f}s", flush=True)
                     return self.reply(200, result)
                 if path == "/api/chat":
                     if not isinstance(data, dict) or not isinstance(data.get("message"), str) or not data["message"].strip():

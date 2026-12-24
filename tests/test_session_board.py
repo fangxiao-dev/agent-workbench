@@ -1,3 +1,4 @@
+import gzip
 import io
 import json
 import os
@@ -594,7 +595,7 @@ def test_tailscale_origin_reads_self_dnsname(monkeypatch):
 
 def test_server_rejects_foreign_origin_and_host(tmp_path):
     home, source, dbpath = setup_source(tmp_path)
-    source.write_bytes(record('user', 'synthetic'))
+    source.write_bytes(titled() + record('user', 'synthetic'))   # untitled ones are background, not in the default view
     server = board.ThreadingHTTPServer(('127.0.0.1', 0), board.BaseHTTPRequestHandler)
     port = server.server_address[1]
     server.RequestHandlerClass = board.make_handler(dbpath, home, 'known-test-token', port)
@@ -978,3 +979,51 @@ def test_side_chat_neither_shows_nor_takes_over_its_session(tmp_path):
     board.sync(dbpath, home)
     items = {i['id']: i for i in board.list_items(dbpath, home)}
     assert items[branch.stem]['state'] == '自动'
+
+
+def test_page_loads_last_week_and_extra_views_on_request(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(titled('recent') + record('user', 'synthetic'))
+    old = source.with_name('22222222-2222-4222-8222-222222222222.jsonl')
+    old.write_bytes(titled('old') + record('user', 'another conversation'))
+    board.sync(dbpath, home)
+    stamp = time.time() - 8 * 86400
+    os.utime(old, (stamp, stamp))
+    board.sync(dbpath, home)
+    assert len(board.list_items(dbpath, home)) == 2
+    items, counts = board.page_items(dbpath, home, set())
+    assert [i['title'] for i in items] == ['recent']
+    source.unlink()
+    items, counts = board.page_items(dbpath, home, set())
+    assert (items, counts['gone']) == ([], 1)
+    assert [i['title'] for i in board.page_items(dbpath, home, {'gone'})[0]] == ['recent']
+
+
+def test_server_compresses_large_replies(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(titled() + record('user', 'synthetic ' * 400))
+    board.sync(dbpath, home)
+    server = board.ThreadingHTTPServer(('127.0.0.1', 0), board.BaseHTTPRequestHandler)
+    port = server.server_address[1]
+    server.RequestHandlerClass = board.make_handler(dbpath, home, 'known-test-token', port)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client = http.client.HTTPConnection('127.0.0.1', port)
+        client.request('GET', '/api/items?with=agents,gone', headers={'X-Board-Token': 'known-test-token', 'Accept-Encoding': 'gzip'})
+        response = client.getresponse()
+        assert response.getheader('Content-Encoding') == 'gzip'
+        assert json.loads(gzip.decompress(response.read()))['counts'] == {'agents': 0, 'gone': 0, 'removed': 0}
+        client.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_queue_leaves_a_running_round_progress_alone(tmp_path):
+    session_board_summary._STATUS.update(active=True, done=1, total=3)
+    with session_board_summary._LOCK:
+        session_board_summary.queue(tmp_path / 'board.db', ['unused'])
+    assert (session_board_summary.progress()['done'], session_board_summary.progress()['total']) == (1, 3)
+    session_board_summary._STATUS.update(active=False, done=0, total=0)

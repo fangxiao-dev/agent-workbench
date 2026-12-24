@@ -46,6 +46,8 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .hmen button{display:block;width:100%;padding:6px 9px;border-radius:6px;text-align:left;color:#c6d3dd;font-size:11.5px;white-space:nowrap}
 .hmen button:hover{background:rgba(255,255,255,.08);color:#fff}
 .hmen button[aria-checked=true]{color:#7fded0}
+#timing{padding:6px 9px 3px;color:#8fa3b3;font-size:11px;white-space:pre;border-top:1px solid rgba(255,255,255,.1)}
+#timing:empty{display:none}
 .syncdot{width:7px;height:7px;border-radius:50%;background:#12a18b}.syncdot.bad{background:var(--danger)}
 .ib{position:relative;display:grid;place-items:center;width:30px;height:30px;border:1px solid transparent;border-radius:var(--r2);color:#a9b8c4}
 .ib:hover{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12)}
@@ -323,7 +325,7 @@ const colFold=JSON.parse(localStorage.getItem('board.colfold')||'{}');
 const $=s=>document.querySelector(s);
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
 document.querySelectorAll('[data-i]').forEach(s=>s.replaceChildren(icon(s.dataset.i)));
-let items=[],boardTags=[],tagFilter=0,tagsExpanded=false,busy=false,dragging=false,openId=null,filter='focus',showRemoved=false,showAgents=false;const cap={};
+let items=[],boardTags=[],tagFilter=0,tagsExpanded=false,busy=false,dragging=false,openId=null,filter='focus',showRemoved=false,showAgents=false,totals={agents:0,gone:0,removed:0};const cap={};
 const coarse=matchMedia('(pointer:coarse)').matches,reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fold=JSON.parse(localStorage.getItem('board.fold')||'{}'); // lane|dir -> collapsed; the shelved lane starts collapsed
 const rootOf=i=>(i.cwd||'').replace(/[\\/]\.(claude[\\/])?worktrees[\\/].*$/i,'');
@@ -370,19 +372,30 @@ function paintUsage(){const box=$('#usage');if(!box)return;
   box.hidden=false}
 let toastTimer;function report(m){const t=$('#toast');t.textContent=m;t.classList.toggle('hidden',!m);clearTimeout(toastTimer);if(m)toastTimer=setTimeout(()=>t.classList.add('hidden'),5000)}
 function apply(res){items=res.items;if(res.tags)boardTags=res.tags;if(res.recent_days)recentDays=res.recent_days;
+  if(res.counts)totals=res.counts;
   if(res.refresh_seconds&&res.refresh_seconds!==refreshSeconds){refreshSeconds=res.refresh_seconds;armRefresh()}
   showUsage(res.usage);render()}
-async function refresh(sync=true){if(busy)return;busy=true;$('#refresh').disabled=true;try{
-  let errors=0;
-  if(sync){$('#sync').textContent='同步中';const s=await api('/api/sync',{});errors=s.errors||0;$('#syncdot').classList.remove('bad')}
-  const res=await api('/api/items');apply(res);
-  // 一次刷新 = 同步 + 本轮所有 AI 摘要；队列清空后才算刷新结束，才盖同步时间。
-  if(sync){let st=res.summary||{},deadline=Date.now()+300000;
-    while(st.active&&Date.now()<deadline){
-      $('#sync').textContent=st.total?'摘要 '+st.done+'/'+st.total:'摘要中';
-      await new Promise(r=>setTimeout(r,1500));
-      const next=await api('/api/items');apply(next);st=next.summary||{}}
-    $('#sync').textContent=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+' 同步'+(errors?' · '+errors+' 项失败':'');}
+// Only what is on screen is fetched: background, removed and deleted-file cards come when their view is open.
+const extra=()=>{const w=[showAgents&&'agents',showRemoved&&'removed',!colCollapsed('垃圾桶')&&'gone'].filter(Boolean);return w.length?'?with='+w.join(','):''};
+let loadSeq=0,syncStamp='',following=false;
+async function load(){const n=++loadSeq,res=await api('/api/items'+extra());if(n===loadSeq)apply(res);return res} // a slower, older reply never overwrites
+const sec=ms=>(ms/1000).toFixed(1)+'s';
+// AI summaries arrive after the refresh is done; cards update as each one lands.
+async function followSummaries(st){if(following||!st||!st.active)return;following=true;const t=performance.now(),deadline=Date.now()+300000;
+  try{while(st.active&&Date.now()<deadline){
+      if(!busy&&st.total)$('#sync').textContent=syncStamp+' · 摘要 '+st.done+'/'+st.total;
+      await new Promise(r=>setTimeout(r,1500));st=(await load()).summary||{}}
+    if(st.done)$('#timing').textContent+='\n后台摘要 '+sec(performance.now()-t)+'（'+st.done+' 条）'}
+  catch(e){report('摘要进度读取失败：'+e.message)}finally{following=false;if(!busy)$('#sync').textContent=syncStamp}}
+async function refresh(sync=true){
+  if(!sync)return load().catch(e=>report('更新失败：'+e.message));
+  if(busy)return;busy=true;$('#refresh').disabled=true;try{
+  const t0=performance.now();
+  $('#sync').textContent='同步中';const s=await api('/api/sync',{});$('#syncdot').classList.remove('bad');
+  const t1=performance.now(),res=await load(),t2=performance.now();
+  syncStamp=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})+' 同步 · '+sec(t2-t0)+(s.errors?' · '+s.errors+' 项失败':'');
+  $('#timing').textContent=['上次刷新耗时','同步 '+sec(t1-t0),'取列表并渲染 '+sec(t2-t1)].join('\n');
+  $('#sync').textContent=syncStamp;followSummaries(res.summary);
 }catch(e){$('#sync').textContent='同步失败';$('#syncdot').classList.add('bad');report('更新失败：'+e.message)}finally{busy=false;$('#refresh').disabled=false}}
 async function update(id,data){const item=items.find(i=>i.id===id),before=item&&{...item};if(item){const local={...data};if(local.state)local.state_at=Date.now()/1000;if(local.tags)local.tags=local.tags.map(t=>boardTags.find(x=>x.id===t)).filter(Boolean);Object.assign(item,data.mark_read?{unread:false}:local);if(data.attention_generation!=null)item.pending=false;render()}
   try{await api('/api/items/'+encodeURIComponent(id),data);refresh(false);return true}catch(e){if(item){Object.assign(item,before);render()}report('保存失败：'+e.message);return false}}
@@ -486,7 +499,10 @@ function render(){if(dragging)return;
   const lanes=filter==='focus'?LANES.filter(([n])=>n==='进行中'):LANES;
   for(const [name,tone,label] of lanes){
     const rows=vis.filter(i=>colOf(i)===name).sort((a,b)=>(b.runtime==='运行中')-(a.runtime==='运行中')||act(b)-act(a));
-    if(colCollapsed(name)&&filter!=='focus'){collapsed.push({name,label:label||name,count:rows.length,need:rows.some(pending)});continue}
+    if(colCollapsed(name)&&filter!=='focus'){
+      // deleted cards are not loaded while the lane is closed, so its button shows the server's count
+      const unloaded=name==='垃圾桶'&&!showRemoved&&!tagFilter&&filter!=='todo'&&!$('#search').value.trim()&&!rows.some(i=>!i.agent)?totals.gone:0;
+      collapsed.push({name,label:label||name,count:rows.length+unloaded,need:rows.some(pending)});continue}
     const col=el('section','col');col.dataset.tone=tone;
     const h=el('button','colhead');h.type='button';h.title='收起'+(label||name);h.setAttribute('aria-label',h.title);
     h.append(el('span','mark'),el('span','lb',label||name));
@@ -515,7 +531,7 @@ function render(){if(dragging)return;
       const b=el('button');b.type='button';b.title='展开'+c.label;
       const nm=el('b','',c.label);
       b.append(nm);if(c.need)b.append(el('span','dot'));b.append(el('span','n',c.count+' ›'));
-      b.onclick=()=>{colFold[c.name]=false;localStorage.setItem('board.colfold',JSON.stringify(colFold));render()};
+      b.onclick=()=>{colFold[c.name]=false;localStorage.setItem('board.colfold',JSON.stringify(colFold));render();if(c.name==='垃圾桶')refresh(false)};
       if(c.name!=='垃圾桶'){b.addEventListener('dragover',e=>{e.preventDefault();b.classList.add('over')});
       b.addEventListener('dragleave',()=>b.classList.remove('over'));
       b.addEventListener('drop',e=>{e.preventDefault();b.classList.remove('over');const id=e.dataTransfer.getData('text/plain'),it=items.find(x=>x.id===id);dragging=false;if(it&&colOf(it)!==c.name)update(id,{state:c.name});else render()})}
@@ -547,8 +563,8 @@ function render(){if(dragging)return;
     gs.append(more)}
   const add=el('button','gchip add');add.title='新建标签';add.setAttribute('aria-label','新建标签');add.append(icon('plus'));add.onclick=()=>newTagPop(add);gs.append(add);
   const tn=items.filter(i=>!i.hidden&&!i.agent&&pending(i)).length;const te=$('#todo-n');te.textContent=tn?String(tn):'';te.classList.toggle('hidden',!tn);
-  const an=items.filter(i=>i.agent&&!i.hidden).length;$('#agents-n').textContent=an;$('#agents-n').classList.toggle('hidden',!an);$('#agents').setAttribute('aria-pressed',String(showAgents));
-  const rn=items.filter(i=>i.hidden).length;$('#removed-n').textContent=rn;$('#removed-n').classList.toggle('hidden',!rn);
+  const an=totals.agents;$('#agents-n').textContent=an;$('#agents-n').classList.toggle('hidden',!an);$('#agents').setAttribute('aria-pressed',String(showAgents));
+  const rn=totals.removed;$('#removed-n').textContent=rn;$('#removed-n').classList.toggle('hidden',!rn);
   $('#removed').setAttribute('aria-pressed',String(showRemoved));$('#banner').classList.toggle('hidden',!showRemoved);
   const f=document.activeElement;if(openId&&!($('#drawer').contains(f)&&/^(INPUT|TEXTAREA)$/.test(f.tagName)))renderDrawer()}
 
@@ -607,7 +623,7 @@ function renderDrawer(){const i=items.find(x=>x.id===openId);if(!i)return;const 
 $('#scrim').onclick=closeDrawer;document.addEventListener('keydown',e=>{if(e.key==='Escape'){closePopovers();closeDrawer()}});
 document.addEventListener('click',e=>{if(!e.target.closest('.tmenu,.tnew,.tchip,.mchip'))closePopovers()},true);
 $('#refresh').onclick=()=>refresh();window.addEventListener('scroll',()=>{hideTip();closePopovers()},true);$('#search').addEventListener('input',render);
-$('#agents').onclick=()=>{showAgents=!showAgents;render()};
+$('#agents').onclick=()=>{showAgents=!showAgents;render();refresh(false)};
 const ask=()=>{$('#panel').classList.toggle('on');$('#ask').setAttribute('aria-pressed',String($('#panel').classList.contains('on')));if($('#panel').classList.contains('on'))$('#pinput').focus()};
 $('#ask').onclick=ask;$('#pclose').onclick=ask;
 function bubble(text,cls){const b=el('div','bub '+cls,text);$('#plog').append(b);$('#plog').scrollTop=1e9;return b}
@@ -618,7 +634,7 @@ $('#pform').onsubmit=async e=>{e.preventDefault();const input=$('#pinput'),text=
     if(r.actions&&r.actions.length)bubble(r.actions.join('；'),'sys');
     await refresh(false)}catch(err){waiting.remove();bubble('出错了：'+err.message,'sys')}
   finally{btn.disabled=false;input.focus()}};
-$('#removed').onclick=()=>{showRemoved=!showRemoved;render()};
+$('#removed').onclick=()=>{showRemoved=!showRemoved;render();refresh(false)};
 (function(){const box=$('#usage'),menu=$('#umenu');
   RANGES.forEach(([k,label])=>{const b=el('button');b.type='button';b.dataset.k=k;b.setAttribute('role','menuitemradio');b.textContent=label;
     b.onclick=()=>{usageRange=k;localStorage.setItem('board.usageRange',k);menu.querySelectorAll('button').forEach(x=>x.setAttribute('aria-checked',String(x.dataset.k===k)));box.classList.remove('menu');paintUsage()};menu.append(b)});
@@ -635,13 +651,15 @@ function armRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(async()
   REFRESH.forEach(([secs,label])=>{const b=el('button');b.type='button';b.dataset.s=String(secs);b.setAttribute('role','menuitemradio');b.textContent=label;
     b.onclick=async()=>{menu.querySelectorAll('button').forEach(x=>x.setAttribute('aria-checked',String(x.dataset.s===String(secs))));
       await setRefresh(secs);menu.classList.remove('on');btn.setAttribute('aria-expanded','false')};menu.append(b)});
+  const timing=el('div');timing.id='timing';menu.append(timing);
   btn.onclick=e=>{e.stopPropagation();const open=menu.classList.toggle('on');btn.setAttribute('aria-expanded',String(open));
     if(open)menu.querySelectorAll('button').forEach(x=>x.setAttribute('aria-checked',String(x.dataset.s===String(refreshSeconds))))};
   document.addEventListener('click',e=>{if(!menu.contains(e.target)&&e.target!==btn){menu.classList.remove('on');btn.setAttribute('aria-expanded','false')}});
 })();
 async function setRefresh(secs){refreshSeconds=secs;armRefresh();
   try{await api('/api/settings',{refresh_seconds:secs})}catch(e){report('刷新间隔保存失败：'+e.message)}}
-refresh().finally(armRefresh);
+// Show what is already stored first, then sync behind it.
+load().catch(()=>{}).then(()=>refresh()).finally(armRefresh);
 </script><script>
 /* Background: a jittered lattice of dots that leans away from the cursor.
    A fixed canvas, so the frosted lanes have something to show through. */

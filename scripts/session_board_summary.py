@@ -22,6 +22,8 @@ def progress() -> dict:
 
 def queue(db_path, command: list[str], wanted: set[str] | None = None, min_gap: int = 30) -> None:
     """Start a round in the background; it reads as active before the worker thread exists."""
+    if _LOCK.locked():
+        return   # the running round keeps its own progress; the next refresh picks up what it missed
     with _STATE_LOCK:
         _STATUS.update(active=True, done=0, total=0, finished_at=0.0)
     threading.Thread(target=update_summaries, args=(db_path, command, wanted),
@@ -99,6 +101,7 @@ def update_summaries(db_path, command: list[str], wanted: set[str] | None = None
         for ident, item, newest, events in jobs:
             payload = {"title": item['title'], "note": item['note'], "scope": "最近最多12条消息",
                        "events": [{"kind": e['kind'], "text": e['text'], "time": e['event_time']} for e in reversed(events)]}
+            started = time.perf_counter()
             try:
                 result = summarize(command, payload)
                 if result.get("usage"):
@@ -114,6 +117,7 @@ def update_summaries(db_path, command: list[str], wanted: set[str] | None = None
                     db.execute("""INSERT INTO summaries VALUES(?, -1, -1, '', '', 0, ?, ?)
                       ON CONFLICT(item_id) DO UPDATE SET error=excluded.error,attempted_at=excluded.attempted_at""",
                                (ident, '摘要生成失败：' + reason, time.time()))
+            print(f"[timing] summary call: {time.perf_counter() - started:.1f}s", flush=True)
             with _STATE_LOCK:
                 _STATUS["done"] += 1
         db.close()
