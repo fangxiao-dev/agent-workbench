@@ -131,6 +131,14 @@ python plugin-marketplace/plugins/impl-package/scripts/install_codex_agents.py -
 - `agents` → `~/.agents/skills`（跨宿主共享的 Agent Skills 约定目录，非单一宿主）
 - `claude` → `~/.claude/skills`
 - `codex` → `~/.codex/skills`
+- `hermes` → `$HERMES_HOME/skills/workbench`（`HERMES_HOME` 未设置或为空时 `~/.hermes/skills/workbench`）
+
+Hermes 宿主有两点与其它宿主不同，均由 `link_skill.py` 的 `HOST_HOME_ENV` / `HOST_SKILLS_SUBPATH` 表驱动：
+
+- **宿主根来自环境变量**：Hermes 的 home 由 `HERMES_HOME` 指定（Windows 上常见为 `D:\hermes`），它本身就是 home，不再拼 `.hermes`。`--home`（测试覆盖）优先级高于环境变量。
+- **链接落在 `skills/workbench/` 子目录**：Hermes 按目录给 skill 分类，workbench 来源的 skill 因此聚成独立的 `workbench` 分类，便于审计和整批卸载；Hermes 的 skill 名取自 frontmatter `name`，与目录层级无关。Hermes 的 skill 扫描使用 `os.walk(followlinks=True)` 并带环路保护，junction/symlink 可被正常发现。
+
+Hermes 另有原生的 `skills.external_dirs` 配置项，可直接挂载整个 `skills/` 目录；本仓库不走这条路，因为它会把全部 skill 一次性塞进每个会话的 skill 索引，失去按需安装的粒度。
 
 ## 调用方式
 
@@ -138,6 +146,7 @@ python plugin-marketplace/plugins/impl-package/scripts/install_codex_agents.py -
 # 单个 skill → 一个或多个宿主
 python3 /path/to/agent-workbench/scripts/link_skill.py git-commit --host claude
 python3 /path/to/agent-workbench/scripts/link_skill.py git-commit --host claude codex
+python3 /path/to/agent-workbench/scripts/link_skill.py git-commit --host hermes
 
 # 全部顶层 skills/*
 python3 /path/to/agent-workbench/scripts/link_skill.py --all --host claude
@@ -205,7 +214,7 @@ powershell -ExecutionPolicy Bypass -File D:\path\to\agent-workbench\scripts\inst
 
 新增宿主时同步更新：
 
-- `scripts/link_skill.py` 的 `HOST_NAMES` / `host_skills_dir`
+- `scripts/link_skill.py` 的 `HOST_NAMES` / `host_skills_dir`（宿主 home 由环境变量决定时加 `HOST_HOME_ENV`，链接需落在子目录时加 `HOST_SKILLS_SUBPATH`）
 - `tests/test_link_skill.py`
 - `README.md`
 - 本文件

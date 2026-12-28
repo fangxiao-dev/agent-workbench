@@ -265,6 +265,52 @@ def test_host_skills_dir_paths(workbench, tmp_path: Path) -> None:
         mod.host_skills_dir("unknown", home=home)
 
 
+def test_hermes_host_subpath_and_home_env(
+    workbench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mod, _wb, _skills = workbench
+    home = tmp_path / "home"
+
+    # Explicit --home override wins over the environment variable.
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "env-hermes"))
+    assert mod.host_skills_dir("hermes", home=home) == mod.abspath_nofollow(
+        home / ".hermes" / "skills" / "workbench"
+    )
+
+    # HERMES_HOME points at the Hermes home itself (not a parent of .hermes).
+    hermes_home = tmp_path / "env-hermes"
+    assert mod.host_skills_dir("hermes") == mod.abspath_nofollow(
+        hermes_home / "skills" / "workbench"
+    )
+
+    # Empty/unset falls back to ~/.hermes.
+    monkeypatch.setenv("HERMES_HOME", "   ")
+    assert mod.host_skills_dir("hermes") == mod.abspath_nofollow(
+        Path.home() / ".hermes" / "skills" / "workbench"
+    )
+    monkeypatch.delenv("HERMES_HOME")
+    assert mod.host_skills_dir("hermes") == mod.abspath_nofollow(
+        Path.home() / ".hermes" / "skills" / "workbench"
+    )
+
+
+def test_hermes_link_and_unlink_via_home(workbench, tmp_path: Path) -> None:
+    mod, _wb, skills = workbench
+    home = tmp_path / "home"
+    assert mod.main(["demo-skill", "--host", "hermes", "--home", str(home), "--json"]) == 0
+    dest = home / ".hermes" / "skills" / "workbench" / "demo-skill"
+    assert dest.is_dir()
+    assert (dest / "SKILL.md").is_file()
+    assert_is_platform_link(mod, dest)
+
+    assert (
+        mod.main(["demo-skill", "--host", "hermes", "--home", str(home), "--unlink", "--json"])
+        == 0
+    )
+    assert not dest.exists()
+    assert (skills / "demo-skill" / "SKILL.md").is_file()
+
+
 def test_unlink_removes_host_link_keeps_source(workbench, tmp_path: Path) -> None:
     mod, _wb, skills = workbench
     host_skills = tmp_path / "skills-out"
