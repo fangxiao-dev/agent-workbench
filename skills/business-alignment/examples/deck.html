@@ -12,7 +12,7 @@
 <script>
 const CONFIG = {
   title: "示例：门店请假怎么处理",
-  intent: "探索",                 // 探索 / 拍板 / 汇报，写给下一个接手改版的 session 看
+  intent: "探索",                 // 探索 / 拍板 / 汇报 / 原型差异，写给下一个接手改版的 session 看
   storeKey: "example-deck-leave",  // 每份材料唯一；题号整体重编时才换，换前提醒对方先导出
 };
 </script>
@@ -23,7 +23,7 @@ const CONFIG = {
   * { box-sizing:border-box; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--ink);
     font-family:"Segoe UI","PingFang SC","Microsoft YaHei",Arial,sans-serif; }
-  .deck { height:100%; display:grid; grid-template-columns:250px 1fr; }
+  .deck { height:100%; display:grid; grid-template-columns:250px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
   .toc { border-right:1px solid var(--line); background:#fff; padding:22px 12px; overflow:auto; }
   .toc .t { font-size:13px; color:var(--muted); padding:0 10px 10px; }
   .toc a { display:flex; gap:8px; padding:8px 10px; border-radius:8px; color:var(--ink); text-decoration:none; font-size:14px; line-height:1.4; cursor:pointer; }
@@ -33,8 +33,9 @@ const CONFIG = {
   .toc a.on { background:var(--accent-soft); color:var(--accent); font-weight:600; }
   .tools { margin:14px 10px 0; display:grid; gap:6px; }
   .tools small { color:var(--muted); font-size:12px; line-height:1.5; }
-  .main { display:flex; flex-direction:column; min-width:0; height:100%; }
-  .page { display:none; flex:1; padding:36px 56px 16px; gap:36px; overflow:auto; }
+  .main { display:flex; flex-direction:column; min-width:0; min-height:0; height:100%; }
+  #pages { flex:1; min-height:0; display:flex; flex-direction:column; }
+  .page { display:none; flex:1; min-height:0; padding:36px 56px 16px; gap:36px; overflow:auto; }
   .page.on { display:grid; grid-template-columns:1.35fr 1fr; }
   .page.wide.on { grid-template-columns:1fr; }
   .visual { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:26px; display:flex; flex-direction:column; justify-content:center; gap:14px; }
@@ -70,22 +71,39 @@ const CONFIG = {
   .confirm .law { font-size:12px; color:var(--warn); background:var(--warn-soft); border-radius:5px; padding:0 6px; margin-left:6px; }
   .confirm .decide { grid-column:2; grid-row:1 / span 2; display:flex; gap:6px; align-items:start; }
   .confirm .decide button { border:1px solid #cfd6df; background:#fff; padding:3px 10px; border-radius:8px; font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; }
-  .confirm .decide .yes.on { background:var(--ok); border-color:var(--ok); color:#fff; }
-  .confirm .decide .no.on { background:var(--bad); border-color:var(--bad); color:#fff; }
   .confirm textarea { grid-column:1 / -1; display:none; margin-top:8px; }
   /* 积木：上次已确认 */
   .settled { background:var(--settled-soft); border-radius:10px; padding:10px 14px; font-size:14px; line-height:1.6; }
   .settled b { color:var(--settled); font-size:12px; }
   .settled p { margin:4px 0 0; }
-  /* 积木：本页意见 */
-  .comment { margin:0 56px; display:grid; gap:6px; }
-  .comment label { font-size:13px; color:var(--muted); display:flex; justify-content:space-between; }
+  /* 积木：双流程对比。.o 老板 / 客户，.t 对方专业角色，.s 系统，.star 核心动作，.q 没写清 */
+  .stack { max-width:1000px; width:100%; margin:auto; display:grid; gap:22px; }
+  .lane { display:grid; grid-template-columns:64px 1fr; gap:12px; align-items:center; } .lane > b { font-size:14px; color:var(--muted); }
+  .steps { display:flex; align-items:stretch; gap:8px; } .steps i { font-style:normal; color:#8a91a3; align-self:center; }
+  .n { flex:1; border:1px solid var(--line); border-radius:10px; padding:12px; font-size:14px; line-height:1.5; background:#fff; } .n b { display:block; }
+  .n.o { background:#eaf1ff; border-color:#c5d7fb; } .n.t { background:var(--settled-soft); border-color:#b5ded8; } .n.s { background:#f0f1f5; }
+  .n.star { background:var(--accent); border-color:var(--accent); color:#fff; } .n.q { background:none; border:2px dashed var(--accent); color:var(--accent); }
+  /* 积木：差异表、核心变化 */
+  .diff { font-size:15px; background:#fff; border:1px solid var(--line); border-radius:12px; border-collapse:separate; border-spacing:0; overflow:hidden; }
+  .diff td, .diff th { padding:12px 16px; } .diff tr:last-child td { border-bottom:0; } .diff td:first-child { color:var(--muted); width:25%; }
+  .diff td:last-child { background:#f7f6ff; } .diff td b { color:var(--accent); }
+  .core { display:grid; grid-template-columns:1fr 1fr; gap:12px; } .core > div { background:#fff; border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+  .core h3 { margin:0 0 4px; font-size:16px; } .core p { margin:0; font-size:14px; line-height:1.65; color:var(--muted); }
   textarea { width:100%; min-height:60px; resize:vertical; border:1px solid var(--line); border-radius:10px; padding:9px 12px; font:inherit; font-size:14px; background:#fff; }
   textarea:focus { outline:2px solid #c9c6ff; border-color:var(--accent); }
   .footer { display:flex; align-items:center; justify-content:space-between; padding:10px 56px 18px; color:var(--muted); font-size:13px; }
   pre.out { white-space:pre-wrap; background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; font-size:13px; max-height:50vh; overflow:auto; margin:0; }
-  @media (max-width:900px) { .deck { grid-template-columns:1fr; } .toc { display:none; } .page.on { grid-template-columns:1fr; padding:24px; } .comment, .footer { margin:0; padding-left:24px; padding-right:24px; } }
-  @media print { .toc, .comment, .footer { display:none; } .deck { display:block; } .page { display:grid !important; page-break-after:always; min-height:100vh; } }
+  @media (max-width:900px) { .deck { grid-template-columns:1fr; } .toc { display:none; } .page.on { grid-template-columns:1fr; padding:24px; } .footer { padding-left:24px; padding-right:24px; } .core, .lane { grid-template-columns:1fr; } .steps { flex-direction:column; } .steps i { transform:rotate(90deg); } }
+  @media print { .toc, .footer { display:none; } .deck { display:block; } .page { display:grid !important; page-break-after:always; min-height:100vh; } }
+</style>
+<!-- 只给单机版的外壳：对齐站生成器跳过带 data-shell 的样式 -->
+<style data-shell>
+  .comment { display:none; position:fixed; right:24px; bottom:64px; width:min(400px,calc(100vw - 48px)); padding:14px; background:#fff; border:1px solid var(--line); border-radius:12px; box-shadow:0 12px 32px rgba(20,30,60,.18); z-index:5; }
+  .comment.open { display:grid; gap:6px; }
+  .comment label { font-size:13px; color:var(--muted); display:flex; justify-content:space-between; }
+  .confirm .decide { grid-column:1; grid-row:auto; flex-wrap:wrap; margin-top:8px; }
+  .confirm .decide button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  @media print { .comment { display:none; } }
 </style>
 </head>
 <body>
@@ -99,7 +117,7 @@ const CONFIG = {
   <div class="talk" style="max-width:900px;margin:auto">
     <div class="kicker">示例公司 · 门店请假 · 总览</div>
     <h1>门店员工请假：谁批、怎么交接、出了例外怎么办</h1>
-    <p class="note">每页左边是画面或流程，右边是解说。有想法直接写在页面底部的「本页意见」；最后点左侧「导出全部意见」发回给我们。</p>
+    <p class="note">每页左边是画面或流程，右边是解说。有想法直接写在意见里。</p>
     <div class="row">
       <div class="card"><h3>这次想弄清</h3><p>请假由谁批、临时缺人谁顶班。</p></div>
       <div class="card"><h3>已经确认</h3><p>请假只在本店内审批，不跨店。</p></div>
@@ -156,14 +174,29 @@ const CONFIG = {
   </div>
 </section>
 
+<!-- 原型差异页：单栏，双流程 + 差异表 + 该题自己的选项；总览页可用 .core 放 3–5 个核心变化 -->
+<section class="page wide" data-id="handover" data-title="差异：交接由谁确认">
+  <div class="stack">
+    <h2>请假后的交接，由谁确认？</h2>
+    <div class="lane"><b>现状</b><div class="steps"><span class="n o"><b>员工</b>提交请假</span><i>→</i><span class="n star"><b>店长确认交接</b>安排谁接手</span><i>→</i><span class="n s"><b>系统</b>更新排班</span></div></div>
+    <div class="lane"><b>原型</b><div class="steps"><span class="n star"><b>员工自己找人接手</b>填写接手人</span><i>→</i><span class="n q"><b>接手人要不要同意？</b>原型没有写</span><i>→</i><span class="n t"><b>店长</b>最后确认</span></div></div>
+    <table class="diff"><tr><th></th><th>现状</th><th>原型</th></tr>
+      <tr><td>谁找接手人</td><td>店长</td><td><b>员工自己</b></td></tr></table>
+    <div class="confirm" data-id="L3" data-choices="按原型，员工找|沿用现状，店长找">
+      <span class="id">请确认 L3 · 和现状不同</span>
+      <p>接手的人由谁来找？</p>
+    </div>
+  </div>
+</section>
+
 </main>
-<div class="comment">
+<div class="comment" id="cpanel">
   <label for="cbox"><span id="clabel">本页意见</span><span id="csaved"></span></label>
   <textarea id="cbox" placeholder="对这一页有什么意见、疑问或要改的地方，直接写在这里。会自动保存在本机浏览器里。"></textarea>
 </div>
 <div class="footer">
   <div><button class="btn plain" id="prev">← 上一页</button> <button class="btn plain" id="next">下一页 →</button></div>
-  <div id="count"></div>
+  <div><span id="count"></span>　<button class="btn plain" id="cbtn" type="button" aria-expanded="false" aria-controls="cpanel">意见</button></div>
 </div>
 </div>
 </div>
@@ -173,6 +206,7 @@ const CONFIG = {
 const $ = (id) => document.getElementById(id);
 const pages = [...document.querySelectorAll(".page")];
 const load = (k) => { try { return JSON.parse(localStorage.getItem(k) || "{}") || {}; } catch (e) { return {}; } };
+const OTHER = "其他想法";
 const comments = load(CONFIG.storeKey), decisions = load(CONFIG.storeKey + "-decisions");
 const save = () => { try { localStorage.setItem(CONFIG.storeKey, JSON.stringify(comments)); localStorage.setItem(CONFIG.storeKey + "-decisions", JSON.stringify(decisions)); } catch (e) {} };
 const filled = (p) => (comments[p.dataset.id] || "").trim() || [...p.querySelectorAll(".confirm")].some((c) => decisions[c.dataset.id]);
@@ -193,23 +227,22 @@ tools.className = "tools";
 tools.innerHTML = '<button class="btn" id="exp" type="button">导出全部意见</button><button class="btn plain" id="reset" type="button">清空重来</button><small>标 ● 的页面已有意见或选择。只保存在这台电脑的这个浏览器里，换设备前请先导出。</small>';
 toc.appendChild(tools);
 
-// 确认项：同意 / 不同意，不同意时填说明；再点一次取消
+// 确认项：data-choices="甲|乙|丙" 为该题选项，默认 同意|不同意；另有「其他想法」。选中后可补充，再点一次取消
 document.querySelectorAll(".confirm").forEach((box) => {
   const id = box.dataset.id;
   if (box.dataset.law) box.querySelector(".id").insertAdjacentHTML("beforeend", `<span class="law">${box.dataset.law}</span>`);
   const d = document.createElement("div"); d.className = "decide";
-  d.innerHTML = '<button class="yes" type="button">同意</button><button class="no" type="button">不同意</button>';
-  const ta = document.createElement("textarea"); ta.placeholder = "为什么不同意？你希望怎么做？";
+  const choices = [...(box.dataset.choices || "同意|不同意").split("|"), OTHER];
+  const buttons = choices.map((c) => { const b = document.createElement("button"); b.type = "button"; b.textContent = c; b.onclick = () => pick(c); d.append(b); return b; });
+  const ta = document.createElement("textarea"); ta.setAttribute("aria-label", `${id} 补充说明`);
   box.append(d, ta);
   const paint = () => {
     const v = decisions[id] || {};
-    d.querySelector(".yes").classList.toggle("on", v.v === "yes");
-    d.querySelector(".no").classList.toggle("on", v.v === "no");
-    ta.style.display = v.v === "no" ? "block" : "none"; ta.value = v.note || "";
+    buttons.forEach((b, k) => { b.classList.toggle("on", v.v === choices[k]); b.setAttribute("aria-pressed", v.v === choices[k]); });
+    ta.placeholder = v.v === OTHER ? "请写下您的想法" : "补充说明（可以不填）";
+    ta.style.display = v.v ? "block" : "none"; ta.value = v.note || "";
   };
-  const pick = (v) => { if ((decisions[id] || {}).v === v) delete decisions[id]; else decisions[id] = { v, note: (decisions[id] || {}).note || "" }; save(); paint(); mark(); if (v === "no" && decisions[id]) ta.focus(); };
-  d.querySelector(".yes").onclick = () => pick("yes");
-  d.querySelector(".no").onclick = () => pick("no");
+  const pick = (v) => { if ((decisions[id] || {}).v === v) delete decisions[id]; else decisions[id] = { v, note: (decisions[id] || {}).note || "" }; save(); paint(); mark(); if (v === OTHER && decisions[id]) ta.focus(); };
   ta.oninput = () => { if (decisions[id]) { decisions[id].note = ta.value; save(); } };
   ta.onkeydown = (e) => e.stopPropagation();
   paint();
@@ -225,6 +258,7 @@ const seen = new Set();
 document.querySelectorAll("[data-case]").forEach((b) => { b.onclick = () => setCase(b.dataset.case); const g = b.dataset.case.split(":")[0]; if (!seen.has(g)) { seen.add(g); setCase(b.dataset.case); } });
 
 // 本页意见：按页 data-id 存
+$("cbtn").onclick = () => { const o = $("cpanel").classList.toggle("open"); $("cbtn").setAttribute("aria-expanded", o); if (o) $("cbox").focus(); };
 const box = $("cbox");
 box.oninput = () => { const id = pages[i].dataset.id; if (box.value.trim()) comments[id] = box.value; else delete comments[id]; save(); $("csaved").textContent = "已保存"; mark(); };
 box.onkeydown = (e) => e.stopPropagation();
@@ -234,7 +268,7 @@ function exportText() {
   pages.forEach((p, n) => {
     const items = [...p.querySelectorAll(".confirm")].map((c) => {
       const v = decisions[c.dataset.id];
-      return `- ${c.dataset.id}：${!v ? "（未选）" : v.v === "yes" ? "同意" : "不同意。说明：" + ((v.note || "").trim() || "（未填写）")}`;
+      return `- ${c.dataset.id}：${!v ? "（未选）" : v.v + ((v.note || "").trim() ? "。说明：" + v.note.trim() : v.v === OTHER ? "（未填写）" : "")}`;
     });
     const c = (comments[p.dataset.id] || "").trim();
     if (!items.length && !c) return;

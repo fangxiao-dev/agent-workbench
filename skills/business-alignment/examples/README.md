@@ -12,6 +12,7 @@
 
 ## 来源
 
+- 原型差异意图、每题自定选项、双流程 / 差异表 / 核心变化积木、`<style data-shell>`：2026-12-28 KaiSpan 财务助手新流程对齐（连续多轮返工后收敛的口径见 `../references/prototype-diff.md`）。
 - `questionnaire.html`：原 to-questionnaire 决策问卷（2026-11 前）。
 - 模拟意图、总表 + 抽屉、上一轮选择 + 当前结论：2026-12-04 KaiSpan 财务包二对齐（业务意见逐项拍板三轮、实现前静态原型改六轮）。
 - 部署到对齐站：2026-12-05 起不再由 session 手工把独立 HTML 改写成 kaispan-align 格式（结构不稳：漏评论入口、导出视角不对），改为对齐站 `scripts/build-doc.mjs` 机械转换；SKILL.md 加「部署到 kaispan-align 对齐站」，`blocks.md` 写明生成器依赖的结构。范式文件本身未改。
