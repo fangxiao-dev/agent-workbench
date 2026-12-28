@@ -59,7 +59,7 @@ Session 看板把本机的 Claude / Desktop 会话收进一个四栏看板（进
 ## 维护这个仓库
 
 - **添加 Skill**：独立能力放 `skills/<name>/`，多 skill 套件放 `plugin-marketplace/plugins/<plugin>/`；格式见 [Skills 规范](docs/workbench-design/02-skills-spec.md)。
-- **暴露给宿主**：`python scripts/link_skill.py <skill> --host claude codex`，只建链接，冲突时跳过并报告。
+- **暴露给宿主**：`python scripts/link_skill.py <skill> --host claude codex hermes`，只建链接，冲突时跳过并报告。Hermes 的链接落在 `$HERMES_HOME/skills/workbench/`（未设置时 `~/.hermes/skills/workbench/`）。
 - **插件**：`plugin-marketplace/` 是独立发布根，用宿主原生 marketplace / plugin 命令安装；`link_skill.py` 不处理它。刷新、重装和审计按 [安装规范](docs/workbench-design/04-install-spec.md#plugin-生命周期agent-直接执行) 由 agent 直接执行原生 CLI。
 - **检查安装态**：`python scripts/codex_setup.py pull-diff` 查看仓库增量，`audit` 生成报告，`apply --expect-report <sha>` 在状态未变时同步。
 - **第三方资产**：[skills 清单](registry/third-party-skills.md) 与 [plugins / MCP 清单](registry/plugins.md) 只记录来源和重装方式，不记录本机状态。

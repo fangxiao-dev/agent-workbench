@@ -2,7 +2,10 @@
 """Thin per-skill linker for agent hosts.
 
 Creates a directory junction (Windows) or symlink (Unix/macOS) from
-workbench skills/<name> into ~/.{host}/skills/<name>.
+workbench skills/<name> into the host's skills directory, by default
+~/.{host}/skills/<name>. A host may override its home with an environment
+variable and may nest links in a subdirectory (see HOST_HOME_ENV /
+HOST_SKILLS_SUBPATH).
 
 Never overwrites a conflicting destination. If the host skills root is a
 whole-tree reparse/symlink to this workbench's skills/, remove that link
@@ -23,7 +26,16 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 WORKBENCH_ROOT = Path(__file__).resolve().parents[1]
 SKILLS_ROOT = WORKBENCH_ROOT / "skills"
 
-HOST_NAMES = ("agents", "claude", "codex")
+HOST_NAMES = ("agents", "claude", "codex", "hermes")
+
+# Hosts whose home directory is set by an environment variable instead of
+# ~/.{host}. Falls back to ~/.{host} when the variable is unset or empty.
+HOST_HOME_ENV = {"hermes": "HERMES_HOME"}
+
+# Extra path segments under <host home>/skills for a host's links. Hermes
+# groups skills by directory in its index, so workbench links land in their
+# own "workbench" category and can be audited or swept in one pass.
+HOST_SKILLS_SUBPATH = {"hermes": ("workbench",)}
 
 EXIT_OK = 0
 EXIT_USAGE = 1
@@ -58,11 +70,22 @@ def same_path(a: Path, b: Path) -> bool:
 
 
 def host_skills_dir(host: str, *, home: Optional[Path] = None) -> Path:
+    """Resolve a host's skills directory.
+
+    Precedence for the host home: explicit *home* (test override) >
+    HOST_HOME_ENV variable > ~/.{host}. HOST_SKILLS_SUBPATH is appended
+    under the host's ``skills`` directory.
+    """
     host = host.lower()
     if host not in HOST_NAMES:
         raise ValueError(f"unknown host: {host}")
-    base = home if home is not None else Path.home()
-    return abspath_nofollow(base / f".{host}" / "skills")
+    if home is not None:
+        base = home / f".{host}"
+    else:
+        env_name = HOST_HOME_ENV.get(host)
+        env_value = (os.environ.get(env_name) or "").strip() if env_name else ""
+        base = Path(env_value) if env_value else Path.home() / f".{host}"
+    return abspath_nofollow(base.joinpath("skills", *HOST_SKILLS_SUBPATH.get(host, ())))
 
 
 def is_link(path: Path) -> bool:
