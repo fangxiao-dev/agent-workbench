@@ -72,3 +72,20 @@ Only offer to create an ADR when all three are true:
 3. **The result of a real trade-off** — there were genuine alternatives and you picked one for specific reasons
 
 If any of the three is missing, skip the ADR. Use the format in [ADR-FORMAT.md](./ADR-FORMAT.md).
+
+**A stated product stance is not surprising — it fails test 2.** When the user articulates a
+position ("the board is for me to look at, so it must keep deliberate friction"), record the
+stance itself as a principle in `CONTEXT.md` and drop the ADR. ADRs exist to explain choices
+that look wrong without context; a written-down stance already supplies the context.
+
+**Do not build an engineering justification for a decision the user justified on product
+grounds.** If they say "I want friction because I want to participate," that IS the rationale —
+reframing it as risk-of-error analysis makes the rule look like a safety measure that a future
+reader will relax once the perceived risk drops. Use their framing; it usually generalises
+better and explains neighbouring decisions you had been treating as separate rules.
+
+**Verify any mechanism claim before it becomes an ADR's load-bearing reason.** A decision
+justified by "the platform can't do X" is only as good as that claim; dispatch the fact-finding
+first. If the claim turns out wrong but the decision still holds for a narrower reason, rewrite
+the reasoning in place and say so — an ADR carrying a refuted rationale gets the decision
+reversed by the first reader who checks it.
