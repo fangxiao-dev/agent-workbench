@@ -1,5 +1,5 @@
 ---
-name: handoff
+name: handoff-chat
 description: 在用户要求交接、上下文快照或 owning workflow 需要续接材料时，生成下一位 agent 可独立使用的交接内容；按当前任务是否由 Impl-Package harness 管理选择恢复入口。
 ---
 

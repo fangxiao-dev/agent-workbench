@@ -30,7 +30,7 @@ TRACK_HINTS = {
     "code": "代码质量：运行行为、错误处理、安全、性能、测试风险（impl-package:review-code）",
     "spec": "对照合同：实现是否忠实于 Decision/Spec/Plan/Ticket，有无遗漏或越界（impl-package:review-code-by-spec）",
     "safety": "安全与数据完整性：权限、并发、幂等、外部副作用、迁移（impl-package:safety-review）",
-    "architecture": "架构：接口深度、locality、跨模块 seam（impl-package:architecture）",
+    "architecture": "架构：接口深度、locality、跨模块 seam（impl-package:review-architecture）",
     "journey": "Journey 走查：按 acceptance.yaml 的步骤逐步走通并留证据",
     "semantic": "业务语义复审：改动是否满足业务承诺与 Owner 的业务意图",
 }
@@ -40,7 +40,7 @@ TRACK_SKILLS = {
     "code": ("impl-package:review-code", "impl-package:review-track-code"),
     "spec": ("impl-package:review-code-by-spec", "impl-package:review-track-spec"),
     "safety": ("impl-package:safety-review", "impl-package:review-track-safety"),
-    "architecture": ("impl-package:architecture", "impl-package:review-track-architecture"),
+    "architecture": ("impl-package:review-architecture", "impl-package:review-track-architecture"),
 }
 
 

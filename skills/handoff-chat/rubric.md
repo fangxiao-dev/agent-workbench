@@ -1,5 +1,5 @@
 ---
-target: skills/handoff
+target: skills/handoff-chat
 updated: 2026-10-28
 ---
 ## 原则

@@ -95,7 +95,7 @@ def test_acceptance_routes_recovery_and_evidence_to_role_entry_points() -> None:
 
 def test_global_entry_and_handoff_route_to_dispatcher() -> None:
     global_instructions = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
-    handoff = (ROOT / "skills" / "handoff" / "references" / "impl-package.md").read_text(
+    handoff = (ROOT / "skills" / "handoff-chat" / "references" / "impl-package.md").read_text(
         encoding="utf-8"
     )
 

@@ -1,6 +1,6 @@
 ---
 name: req-discover
-description: 在正式需求对齐前理解调研材料、澄清探索目标、识别冲突与关键未知，并形成可供方向决策的依据。用户要求先研究想法、梳理 investigations，或 req-align、Decision 缺乏起草依据时使用；单个明确事实问题使用 research。
+description: 在正式需求对齐前理解调研材料、澄清探索目标、识别冲突与关键未知，并形成可供方向决策的依据。用户要求先研究想法、梳理 investigations，或 req-align、Decision 缺乏起草依据时使用；单个明确事实问题使用 cited-research。
 ---
 
 # 需求探索
@@ -25,7 +25,7 @@ description: 在正式需求对齐前理解调研材料、澄清探索目标、�
 
 | 当前需要 | 采用的方法 |
 | --- | --- |
-| 查清有边界的事实 | 读取 [research](../research/SKILL.md)，按一手来源调查并综合结果 |
+| 查清有边界的事实 | 读取 [cited-research](../cited-research/SKILL.md)，按一手来源调查并综合结果 |
 | 在有实际差异的方向间取舍 | 读取 [grilling](../grilling/SKILL.md)，把本次探索目标作为质询范围，给出依据与推荐，等待用户选择 |
 | 通过具体行为或形状帮助判断 | 在已有授权范围内读取 [prototype](../prototype/SKILL.md)，用可回收原型回答指定问题 |
 | 工作适合委派或并行 | 读取 [Dispatcher](../dispatcher/SKILL.md)，由其处理委派、资源与返回；规模小的调查直接完成 |

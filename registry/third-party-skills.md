@@ -3,7 +3,7 @@
 | Skill | 来源 | 获取方式 | 备注 |
 |-------|------|----------|------|
 | security-audit | `cloudflare/security-audit-skill` | `npx skills add cloudflare/security-audit-skill@security-audit -g -y` | 已放入 `skills/security-audit/` |
-| research | `mattpocock/skills` | `npx skills add mattpocock/skills@research -g -y` | 已放入 `skills/research/` |
+| research | `mattpocock/skills` | `npx skills add mattpocock/skills@research -g -y` | 已放入 `skills/cited-research/`（本仓库改名，上游名仍是 research） |
 | cso (retired) | `garrytan/gstack` | `npx skills add garrytan/gstack --skill cso --full-depth -y --copy` | 2026-12-14 从仓库删除 |
 | office-hours (retired) | `garrytan/gstack` | `npx skills add garrytan/gstack --skill office-hours --full-depth -y --copy` | 2026-12-14 从仓库删除 |
 | plan-ceo-review (retired) | `garrytan/gstack` | `npx skills add garrytan/gstack --skill plan-ceo-review --full-depth -y --copy` | 2026-12-14 从仓库删除 |
@@ -30,7 +30,7 @@
 | module-review (deprecated) | `mattpocock/skills` | 历史本地归档 | 原双轴 reviewer 已移至 `skills-deprecated/module-review/`，不在 active registry、preflight 或默认 topology 中 |
 | improve-codebase-architecture | `mattpocock/skills` | `npx skills add mattpocock/skills@improve-codebase-architecture -g -y` | 已放入 `skills/improve-codebase-architecture/`；已同步上游（YAGNI 范围 + harness-neutral subagent） |
 | grilling | `mattpocock/skills` | `npx skills add mattpocock/skills@grilling -g -y` | 已放入 `skills/grilling/`；上游 frontier-rounds 基线 + 本地成熟度自适应聚焦、穷尽式分批、Decision 内容深度与延后 writeback；曾作为普通 Skill 被 `grill-me-smartly` 复用（该 skill 已于 2026-12-14 删除），历史 `grilling-waves` 已完全吸收，不保留 active entry |
-| handoff | `mattpocock/skills` | `npx skills add mattpocock/skills@handoff -g -y` | 已放入 `skills/handoff/` |
+| handoff | `mattpocock/skills` | `npx skills add mattpocock/skills@handoff -g -y` | 已放入 `skills/handoff-chat/`（本仓库改名，避开 Hermes 自带 handoff；上游名仍是 handoff） |
 | lets-study | `mattpocock/skills` 的 `teach` | 迁移已有本地副本 | 已重命名为 `skills/lets-study/`；沿用课程和学习记录，保留显式调用 |
 | in-your-own-words、sharpen | [Cursor pstack](https://github.com/cursor/plugins/tree/67f6abcbeaa4b549c30f7fd7074424b3f747dcab/pstack) | 固定版本源码引入 | `skills/in-your-own-words/`、`skills/sharpen/` 保留 MIT LICENSE，补充 Codex 显式调用元数据；`sharpen` 改写提示时保留原任务授权 |
 | reframe、how、why-this | Cursor pstack 的 `reframe`、`how`、`teach` / `why` | 本地改编 | 位于 `skills/` 下的同名目录；使用工作台已有的只读调查能力 |

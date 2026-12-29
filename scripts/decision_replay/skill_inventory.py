@@ -20,7 +20,7 @@ def inventory():
     mixed = {f"skills/{name}/SKILL.md" for name in (
         "brainstorming", "executing-plans", "validation-harness", "ui-ux-pro-max")}
     mixed.update(f"plugin-marketplace/plugins/impl-package/skills/{name}/SKILL.md"
-                 for name in ("architecture", "review-code", "review-code-by-spec"))
+                 for name in ("review-architecture", "review-code", "review-code-by-spec"))
     for folder in ("skills", "plugin-marketplace/plugins"):
         for path in sorted((ROOT / folder).rglob("SKILL.md")):
             rel = path.relative_to(ROOT)

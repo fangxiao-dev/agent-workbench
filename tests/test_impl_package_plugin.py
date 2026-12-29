@@ -19,7 +19,7 @@ EXPECTED_SKILLS = {
     "review-code",
     "review-code-by-spec",
     "safety-review",
-    "architecture",
+    "review-architecture",
     "req-align",
     "decision",
     "spec",
@@ -67,7 +67,7 @@ def test_host_manifests_and_marketplaces_share_plugin_identity() -> None:
     claude_marketplace = load_json(MARKETPLACE / ".claude-plugin" / "marketplace.json")
 
     assert codex["name"] == claude["name"] == "impl-package"
-    assert codex["version"] == claude["version"] == "0.4.5"
+    assert codex["version"] == claude["version"] == "0.4.6"
     assert codex["skills"] == claude["skills"] == "./skills/"
     assert codex["hooks"] == "./hooks/codex-hooks.json"
     assert claude["hooks"] == "./hooks/claude-hooks.json"
@@ -249,7 +249,7 @@ def test_active_callers_reference_dispatcher() -> None:
         ROOT / "AGENTS.md",
         PLUGIN / "skills" / "impl-package" / "SKILL.md",
         PLUGIN / "skills" / "dev-with-track" / "SKILL.md",
-        ROOT / "skills" / "handoff" / "references" / "impl-package.md",
+        ROOT / "skills" / "handoff-chat" / "references" / "impl-package.md",
     )
     for caller in callers:
         text = caller.read_text(encoding="utf-8")
@@ -264,7 +264,7 @@ def test_active_workflow_tree_has_no_legacy_entry_reference() -> None:
     roots = (
         ROOT / "AGENTS.md",
         PLUGIN / "skills",
-        ROOT / "skills" / "handoff",
+        ROOT / "skills" / "handoff-chat",
     )
     legacy = (
         "impl-package:subagent-driven-development",

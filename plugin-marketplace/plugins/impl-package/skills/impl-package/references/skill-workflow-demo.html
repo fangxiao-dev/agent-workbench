@@ -232,7 +232,7 @@ const N=[
   what:'查遗漏需求、scope creep、状态机与跨模块 seam 是否与合同一致。',when:'每个全范围轮的默认轨。',out:'verdict + findings 索引。'},
  {id:'safety-review',z:'review',kind:'agent',role:'Safety · 数据完整性、权限、并发、外部副作用',
   what:'条件触发的附加轨，不是默认第四轨。',when:'diff 触及安全信号时由主控追加。',out:'verdict + findings 索引。'},
- {id:'architecture',z:'review',kind:'agent',role:'架构设计；review mode 提供终审条件 Track B（触发比 Safety 更敏感）',
+ {id:'review-architecture',z:'review',kind:'agent',role:'架构设计；review mode 提供终审条件 Track B（触发比 Safety 更敏感）',
   what:'design mode 提出对象、职责、状态和接口的形状；review mode 按证据评估设计或实现，终审 checkpoint 只答 Q1–Q3。',when:'需要架构方案或独立审查；终审时外层（页面、接口、编排）有改动。',out:'方案与取舍；或 verdict + findings 索引。'},
  // 验证
  {id:'run-acceptance',z:'verify',main:1,role:'协调独立验收者走查 Journey',
@@ -253,7 +253,7 @@ const N=[
   what:'定义执行范围与 brief，按 write ownership 选择执行者，核实返回并安排 delta review。',when:'任何使用子代理的工作。',out:'派发与返回的闭环。'},
  {id:'business-alignment',z:'cross',role:'和不在对话里的人对齐',
   what:'向业务方问事实、请对方拍板、汇报演示，或给另一个 agent 写对齐文。',when:'业务假设未确认、需要拍板。',out:'问卷、确认材料、汇报页。'},
- {id:'handoff',z:'cross',role:'交接快照与续接 prompt',
+ {id:'handoff-chat',z:'cross',role:'交接快照与续接 prompt',
   what:'生成下一位 agent 可独立使用的交接内容，包内任务以 state 为恢复入口。',when:'换会话、换执行者。',out:'交接文件 + 启动 prompt。'},
 ];
 const E=[
@@ -265,7 +265,7 @@ const E=[
  ['do-review','run-acceptance','main','终审收敛'],['run-acceptance','knowledge-manager','main','Gate pass'],['knowledge-manager','backfill-stable-docs'],['knowledge-manager','learn-lessons'],
  ['engineering-probe','req-align'],['prototype','req-align'],
  ['codebase-design','impl-planning'],
- ['do-review','review-code'],['do-review','review-code-by-spec'],['do-review','safety-review'],['do-review','architecture'],['architecture','req-align'],
+ ['do-review','review-code'],['do-review','review-code-by-spec'],['do-review','safety-review'],['do-review','review-architecture'],['review-architecture','req-align'],
  ['validation-harness','run-acceptance'],
  ['principal-engineer','req-align'],
  ['business-alignment','req-discover'],

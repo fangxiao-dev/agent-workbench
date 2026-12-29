@@ -50,9 +50,9 @@ def repo(tmp_path):
     root = tmp_path / "repo"
     (root / "skills" / "alpha").mkdir(parents=True)
     (root / "skills" / "alpha" / "SKILL.md").write_text("---\nname: alpha\n---\n", encoding="utf-8")
-    arch = root / "plugin-marketplace" / "plugins" / "impl-package" / "skills" / "architecture"
+    arch = root / "plugin-marketplace" / "plugins" / "impl-package" / "skills" / "review-architecture"
     arch.mkdir(parents=True)
-    (arch / "SKILL.md").write_text("---\nname: architecture\n---\n", encoding="utf-8")
+    (arch / "SKILL.md").write_text("---\nname: review-architecture\n---\n", encoding="utf-8")
     return root
 
 
@@ -77,14 +77,14 @@ def test_counts_drop_unavailable_names_and_apply_aliases(tmp_path, repo):
 
     assert result["skill_table"]["alpha"]["n"] == 2
     assert result["skill_table"]["alpha"]["sub"] == 1
-    renamed = result["skill_table"]["impl-package:architecture"]
+    renamed = result["skill_table"]["impl-package:review-architecture"]
     assert renamed["n"] == 1 and renamed["arch"] == {"s1"}
     assert "gone-skill" not in result["skill_table"]
     assert result["dropped_skill_table"]["gone-skill"]["n"] == 1
     assert result["slash_table"]["/usage"]["hist"] == 1  # built-in commands are never dropped
-    assert "/impl-package:architecture" in result["slash_table"]
+    assert "/impl-package:review-architecture" in result["slash_table"]
     assert "/gone" in result["dropped_slash_table"]
-    assert result["renamed"][("architecture-review", "impl-package:architecture", "skill")] == 1
+    assert result["renamed"][("architecture-review", "impl-package:review-architecture", "skill")] == 1
 
 
 def test_inventory_file_adds_host_names(tmp_path, repo):

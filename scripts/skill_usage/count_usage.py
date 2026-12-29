@@ -22,8 +22,9 @@ HISTORY_ONLY = "history-only"
 
 # Old name -> current name. Usage under the old name is counted under the new name.
 ALIASES = {
-    "architecture-review": "impl-package:architecture",  # folded into the unified architecture skill
-    "impl-package:architecture-review": "impl-package:architecture",
+    "architecture-review": "impl-package:review-architecture",  # folded into the unified architecture skill, later renamed
+    "impl-package:architecture-review": "impl-package:review-architecture",
+    "impl-package:architecture": "impl-package:review-architecture",  # renamed in impl-package 0.4.6
     "plan-review": "impl-package:plan-review",
     "do-review": "impl-package:do-review",
     "pony tail:ponytail": "ponytail:ponytail",
