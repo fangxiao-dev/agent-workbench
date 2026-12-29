@@ -1,6 +1,6 @@
 # 安装器规范
 
-独立 skill 的主安装入口是 **`scripts/link_skill.py`**：把 workbench 里**单个（或全部顶层）skill 目录** link 到宿主的 `skills/<name>`。`plugin-marketplace/` 下的多-skill 套件使用宿主原生 marketplace/plugin 流程，不进入该脚本。
+独立 skill 的主安装入口是 **`scripts/link_skill.py`**：把 workbench 里**单个（或全部顶层）skill 目录** link 到宿主的 `skills/<name>`。`plugin-marketplace/` 下的多-skill 套件默认使用宿主原生 marketplace/plugin 流程，不进入该脚本；唯一的特例是 `--from DIR`（见下文「从任意目录安装」）。
 
 ## Plugin 安装
 
