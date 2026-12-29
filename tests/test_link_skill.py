@@ -359,3 +359,75 @@ def test_unlink_refuses_foreign_link(workbench, tmp_path: Path) -> None:
     root, items = mod.unlink_skills_from_root([skills / "demo-skill"], host_skills)
     assert items[0]["action"] == "conflict"
     assert mod.is_link(dest)
+
+
+@pytest.fixture()
+def plugin_skills(tmp_path: Path) -> Path:
+    """A plugin-style skills dir outside the workbench: a skill with sibling files and a nested sub-skill."""
+    root = tmp_path / "plugin" / "skills"
+    arch = root / "architecture"
+    (arch / "sub-skills" / "disciplines").mkdir(parents=True)
+    (arch / "SKILL.md").write_text("# architecture", encoding="utf-8")
+    (arch / "sub-skills" / "disciplines" / "SKILL.md").write_text("# disciplines", encoding="utf-8")
+    (root / "spec").mkdir()
+    (root / "spec" / "SKILL.md").write_text("# spec", encoding="utf-8")
+    (root / "no-skill-here").mkdir()
+    return root
+
+
+def test_from_links_skill_out_of_arbitrary_root(workbench, plugin_skills: Path, tmp_path: Path) -> None:
+    mod, _wb, skills = workbench
+    host_skills = tmp_path / "skills-out"
+    assert mod.main(["architecture", "--from", str(plugin_skills), "--to", str(host_skills), "--json"]) == 0
+    dest = host_skills / "architecture"
+    assert_is_platform_link(mod, dest)
+    assert mod.same_path(mod.link_target(dest), plugin_skills / "architecture")
+    assert (dest / "sub-skills" / "disciplines" / "SKILL.md").is_file()
+    # the workbench skills/ tree is not involved
+    assert not (host_skills / "demo-skill").exists()
+
+
+def test_from_all_and_summary_root(workbench, plugin_skills: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    mod, _wb, _skills = workbench
+    host_skills = tmp_path / "skills-out"
+    assert mod.main(["--all", "--from", str(plugin_skills), "--to", str(host_skills), "--json"]) == 0
+    assert {p.name for p in host_skills.iterdir()} == {"architecture", "spec"}
+    summary = parse_summary(capsys.readouterr().out)
+    assert mod.same_path(Path(summary["skills_root"]), plugin_skills)
+
+
+def test_from_still_rejects_escape_and_non_skill(workbench, plugin_skills: Path, tmp_path: Path) -> None:
+    mod, _wb, _skills = workbench
+    host_skills = tmp_path / "skills-out"
+    base = ["--from", str(plugin_skills), "--to", str(host_skills), "--json"]
+    assert mod.main(["../outside", *base]) == 1
+    assert mod.main(["no-skill-here", *base]) == 1  # no SKILL.md anywhere under it
+    assert mod.main(["demo-skill", *base]) == 1  # exists in workbench skills/, not under --from
+    assert not host_skills.exists() or not any(host_skills.iterdir())
+
+
+def test_from_missing_dir_and_migrate_only_are_usage_errors(workbench, plugin_skills: Path, tmp_path: Path) -> None:
+    mod, _wb, _skills = workbench
+    host_skills = tmp_path / "skills-out"
+    assert mod.main(["architecture", "--from", str(tmp_path / "nope"), "--to", str(host_skills), "--json"]) == 1
+    assert mod.main(["--migrate-only", "--from", str(plugin_skills), "--to", str(host_skills), "--json"]) == 1
+
+
+def test_from_unlink_keeps_plugin_source(workbench, plugin_skills: Path, tmp_path: Path) -> None:
+    mod, _wb, _skills = workbench
+    host_skills = tmp_path / "skills-out"
+    args = ["architecture", "--from", str(plugin_skills), "--to", str(host_skills), "--json"]
+    assert mod.main(args) == 0
+    assert mod.main([*args, "--unlink"]) == 0
+    assert not (host_skills / "architecture").exists()
+    assert (plugin_skills / "architecture" / "SKILL.md").is_file()
+
+
+def test_from_conflict_with_workbench_link_is_reported_not_overwritten(workbench, plugin_skills: Path, tmp_path: Path) -> None:
+    mod, _wb, skills = workbench
+    host_skills = tmp_path / "skills-out"
+    (skills / "spec").mkdir()
+    (skills / "spec" / "SKILL.md").write_text("# workbench spec", encoding="utf-8")
+    assert mod.main(["spec", "--to", str(host_skills), "--json"]) == 0
+    assert mod.main(["spec", "--from", str(plugin_skills), "--to", str(host_skills), "--json"]) == 2
+    assert mod.same_path(mod.link_target(host_skills / "spec"), skills / "spec")

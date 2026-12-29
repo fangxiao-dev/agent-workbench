@@ -3,7 +3,10 @@
 
 Creates a directory junction (Windows) or symlink (Unix/macOS) from
 workbench skills/<name> into the host's skills directory, by default
-~/.{host}/skills/<name>. A host may override its home with an environment
+~/.{host}/skills/<name>. With --from DIR the source root is any directory
+(e.g. a plugin's skills/ folder) instead of skills/; only the link is created,
+the skill's own dependencies are neither checked nor installed. A host may
+override its home with an environment
 variable and may nest links in a subdirectory (see HOST_HOME_ENV /
 HOST_SKILLS_SUBPATH).
 
@@ -197,11 +200,16 @@ def has_skill_md(directory: Path) -> bool:
     return False
 
 
-def resolve_skill_source(skill: str) -> Path:
+def resolve_skill_source(skill: str, root: Optional[Path] = None) -> Path:
+    """Resolve *skill* under *root* (default: workbench skills/).
+
+    *root* may be any directory (e.g. a plugin's skills/ folder). Only the link
+    is created later; nothing about the skill's own dependencies is checked.
+    """
     raw = skill.strip().replace("\\", "/").lstrip("/")
     if not raw or ".." in Path(raw).parts:
         raise ValueError(f"invalid skill path: {skill}")
-    root = SKILLS_ROOT.resolve()
+    root = (root or SKILLS_ROOT).resolve()
     source = (root / raw).resolve()
     try:
         source.relative_to(root)
@@ -216,16 +224,17 @@ def resolve_skill_source(skill: str) -> Path:
     return source
 
 
-def list_all_skill_sources() -> List[Path]:
-    """Top-level entries under skills/ that are valid link targets.
+def list_all_skill_sources(root: Optional[Path] = None) -> List[Path]:
+    """Top-level entries under *root* (default skills/) that are valid link targets.
 
     A directory is valid when some ``SKILL.md`` exists under it recursively
     (bundle roots with only nested skills qualify).
     """
-    if not SKILLS_ROOT.is_dir():
+    root = root or SKILLS_ROOT
+    if not root.is_dir():
         return []
     entries: List[Path] = []
-    for p in SKILLS_ROOT.iterdir():
+    for p in root.iterdir():
         if p.name.startswith("."):
             continue
         # Follow into real dirs; skip if entry itself is a stray file.
@@ -453,9 +462,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Explicit host skills directory (instead of --host)",
     )
     p.add_argument(
+        "--from",
+        dest="source_root",
+        metavar="DIR",
+        help=(
+            "Take skills from DIR instead of workbench skills/ (e.g. a plugin's "
+            "skills/ folder). SKILL and --all are resolved under DIR. Only the "
+            "link is created: DIR is not checked for dependencies, hooks, or "
+            "sibling references, and a plugin's own install flow is bypassed."
+        ),
+    )
+    p.add_argument(
         "--all",
         action="store_true",
-        help="Link/unlink every top-level directory under workbench skills/",
+        help="Link/unlink every top-level directory under skills/ (or --from DIR)",
     )
     p.add_argument(
         "--unlink",
@@ -508,6 +528,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         eprint("error: --unlink requires SKILL or --all")
         return EXIT_USAGE
 
+    source_root = SKILLS_ROOT
+    if args.source_root:
+        if args.migrate_only:
+            eprint("error: --from has no effect with --migrate-only")
+            return EXIT_USAGE
+        source_root = abspath_nofollow(Path(args.source_root))
+        if not source_root.is_dir():
+            eprint(f"error: --from directory not found: {source_root}")
+            return EXIT_USAGE
+
     targets: List[Tuple[str, Path]] = []
     if args.to:
         targets.append(("custom", abspath_nofollow(Path(args.to))))
@@ -522,13 +552,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     sources: List[Path] = []
     if not args.migrate_only:
         if args.all:
-            sources = list_all_skill_sources()
+            sources = list_all_skill_sources(source_root)
             if not sources:
-                eprint(f"error: no skill directories under {SKILLS_ROOT}")
+                eprint(f"error: no skill directories under {source_root}")
                 return EXIT_USAGE
         else:
             try:
-                sources = [resolve_skill_source(args.skill)]
+                sources = [resolve_skill_source(args.skill, source_root)]
             except (ValueError, FileNotFoundError) as exc:
                 eprint(f"error: {exc}")
                 return EXIT_USAGE
@@ -539,7 +569,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "platform": "windows" if IS_WINDOWS else "unix",
         "link_kind": "junction" if IS_WINDOWS else "symlink",
         "workbench": str(WORKBENCH_ROOT),
-        "skills_root": str(SKILLS_ROOT),
+        "skills_root": str(source_root),
         "hosts": [],
     }
     had_conflict = False

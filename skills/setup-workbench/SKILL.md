@@ -33,6 +33,13 @@ repository root: `scripts/codex_setup.py` for the Codex audit/apply flow and
   `claude plugin` commands for plugin drift and
   `python scripts/link_skill.py <skill> --host claude` for skill-link drift,
   then act only on explicit Owner approval.
+- When the Owner wants a skill that lives outside `skills/` (typically one
+  inside a plugin's `skills/` folder) installed as a plain skill, use
+  `python scripts/link_skill.py <skill> --from <dir> --host <host>`. It only
+  creates the link; do not check or install the skill's dependencies, hooks, or
+  sibling skills, and do not route it through the plugin lifecycle. Default
+  `<dir>` is the repository `skills/`. This changes user-level host state, so
+  run it only on explicit Owner request.
 
 ## Boundaries
 
