@@ -431,3 +431,91 @@ def test_from_conflict_with_workbench_link_is_reported_not_overwritten(workbench
     assert mod.main(["spec", "--to", str(host_skills), "--json"]) == 0
     assert mod.main(["spec", "--from", str(plugin_skills), "--to", str(host_skills), "--json"]) == 2
     assert mod.same_path(mod.link_target(host_skills / "spec"), skills / "spec")
+
+# --- release source (the branch-switching guard) ---------------------------
+
+
+def test_release_root_from_env(workbench, tmp_path: Path, monkeypatch) -> None:
+    """Env var wins and must point at a tree that actually has skills/."""
+    mod, _wb, _skills = workbench
+    rel = tmp_path / "release"
+    (rel / "skills").mkdir(parents=True)
+    monkeypatch.setenv(mod.RELEASE_ROOT_ENV, str(rel))
+    assert mod.resolve_release_root() == mod.abspath_nofollow(rel)
+
+    # A path without skills/ is not a usable release root.
+    monkeypatch.setenv(mod.RELEASE_ROOT_ENV, str(tmp_path / "nothing-here"))
+    assert mod.resolve_release_root() is None
+
+    monkeypatch.setenv(mod.RELEASE_ROOT_ENV, "   ")
+    # Blank falls through to worktree discovery, which finds nothing in tmp.
+    assert mod.resolve_release_root(workbench[1]) is None
+
+
+def test_release_source_used_by_default(workbench, tmp_path: Path, monkeypatch, capsys) -> None:
+    """Default install links from the release tree, not the working tree."""
+    mod, _wb, skills = workbench
+    rel = tmp_path / "release"
+    rel_skills = rel / "skills" / "demo-skill"
+    rel_skills.mkdir(parents=True)
+    (rel_skills / "SKILL.md").write_text("# demo-skill (release)\n", encoding="utf-8")
+    monkeypatch.setenv(mod.RELEASE_ROOT_ENV, str(rel))
+    monkeypatch.setattr(mod, "sync_release", lambda root: {"synced": True, "message": None})
+
+    host = tmp_path / "host-skills"
+    assert mod.main(["demo-skill", "--to", str(host), "--json"]) == 0
+    out = parse_summary(capsys.readouterr().out)
+    assert out["source_kind"] == "release"
+    assert mod.same_path(Path(out["skills_root"]), rel / "skills")
+    assert mod.same_path(mod.link_target(host / "demo-skill"), rel / "skills" / "demo-skill")
+    # The working tree copy must NOT be the link target.
+    assert not mod.same_path(mod.link_target(host / "demo-skill"), skills / "demo-skill")
+
+
+def test_dev_flag_uses_working_tree(workbench, tmp_path: Path, monkeypatch, capsys) -> None:
+    """--dev is the explicit opt-in to the unstable source, and says so."""
+    mod, _wb, skills = workbench
+    rel = tmp_path / "release"
+    (rel / "skills").mkdir(parents=True)
+    monkeypatch.setenv(mod.RELEASE_ROOT_ENV, str(rel))
+
+    host = tmp_path / "host-skills"
+    assert mod.main(["demo-skill", "--dev", "--to", str(host)]) == 0
+    captured = capsys.readouterr()
+    out = parse_summary(captured.out)
+    assert out["source_kind"] == "working-tree (--dev)"
+    assert mod.same_path(mod.link_target(host / "demo-skill"), skills / "demo-skill")
+    assert "link breaks" in captured.err
+
+
+def test_fallback_to_working_tree_is_loud(workbench, tmp_path: Path, monkeypatch, capsys) -> None:
+    """No release tree: still installs, but never silently."""
+    mod, wb, skills = workbench
+    monkeypatch.delenv(mod.RELEASE_ROOT_ENV, raising=False)
+    monkeypatch.setattr(mod, "resolve_release_root", lambda workbench=None: None)
+
+    host = tmp_path / "host-skills"
+    assert mod.main(["demo-skill", "--to", str(host)]) == 0
+    captured = capsys.readouterr()
+    out = parse_summary(captured.out)
+    assert out["source_kind"] == "working-tree (no release checkout)"
+    assert "no release checkout found" in captured.err
+    assert mod.same_path(mod.link_target(host / "demo-skill"), skills / "demo-skill")
+
+
+def test_from_dir_bypasses_release(workbench, tmp_path: Path, monkeypatch, capsys) -> None:
+    """--from stays authoritative (plugin skills live outside skills/)."""
+    mod, _wb, _skills = workbench
+    rel = tmp_path / "release"
+    (rel / "skills").mkdir(parents=True)
+    monkeypatch.setenv(mod.RELEASE_ROOT_ENV, str(rel))
+
+    plugin = tmp_path / "plugin" / "skills" / "spec"
+    plugin.mkdir(parents=True)
+    (plugin / "SKILL.md").write_text("# spec\n", encoding="utf-8")
+
+    host = tmp_path / "host-skills"
+    assert mod.main(["spec", "--from", str(plugin.parent), "--to", str(host), "--json"]) == 0
+    out = parse_summary(capsys.readouterr().out)
+    assert out["source_kind"] == "explicit"
+    assert mod.same_path(mod.link_target(host / "spec"), plugin)

@@ -3,12 +3,22 @@
 
 Creates a directory junction (Windows) or symlink (Unix/macOS) from
 workbench skills/<name> into the host's skills directory, by default
-~/.{host}/skills/<name>. With --from DIR the source root is any directory
-(e.g. a plugin's skills/ folder) instead of skills/; only the link is created,
-the skill's own dependencies are neither checked nor installed. A host may
-override its home with an environment
-variable and may nest links in a subdirectory (see HOST_HOME_ENV /
-HOST_SKILLS_SUBPATH).
+~/.{host}/skills/<name>.
+
+**Source precedence**: ``--from DIR`` > ``--dev`` (this working tree) >
+the release checkout (default). The default exists because a junction into a
+branch-switching working tree vanishes from every host the moment that tree
+checks out a branch lacking the skill — the host then reports "skill not
+found" while the content is intact on another branch. The release checkout
+pins ``release``, which git refuses to check out anywhere else meanwhile.
+When no release checkout is found the linker falls back to this tree but says
+so on stderr and in ``source_kind``; it never falls back silently.
+
+With --from DIR the source root is any directory (e.g. a plugin's skills/
+folder) instead of skills/; only the link is created, the skill's own
+dependencies are neither checked nor installed. A host may override its home
+with an environment variable and may nest links in a subdirectory (see
+HOST_HOME_ENV / HOST_SKILLS_SUBPATH).
 
 Never overwrites a conflicting destination. If the host skills root is a
 whole-tree reparse/symlink to this workbench's skills/, remove that link
@@ -28,6 +38,14 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 WORKBENCH_ROOT = Path(__file__).resolve().parents[1]
 SKILLS_ROOT = WORKBENCH_ROOT / "skills"
+
+# Hosts must install from a dedicated release checkout, never from a working
+# tree that switches branches: a junction into a branch-switching worktree
+# silently disappears from every host the moment someone checks out a branch
+# that lacks the skill. The release worktree pins RELEASE_BRANCH, and git
+# refuses to check that branch out anywhere else while it is pinned.
+RELEASE_BRANCH = "release"
+RELEASE_ROOT_ENV = "WORKBENCH_RELEASE_ROOT"
 
 HOST_NAMES = ("agents", "claude", "codex", "hermes")
 
@@ -70,6 +88,73 @@ def normalize_path_key(path: Path) -> str:
 
 def same_path(a: Path, b: Path) -> bool:
     return normalize_path_key(a) == normalize_path_key(b)
+
+
+def resolve_release_root(workbench: Optional[Path] = None) -> Optional[Path]:
+    """Locate the dedicated release checkout, or None when absent.
+
+    Order: ``WORKBENCH_RELEASE_ROOT`` env var > the worktree that has
+    ``RELEASE_BRANCH`` checked out. Returns the worktree root (not skills/).
+    """
+    env_value = (os.environ.get(RELEASE_ROOT_ENV) or "").strip()
+    if env_value:
+        candidate = abspath_nofollow(Path(env_value))
+        return candidate if (candidate / "skills").is_dir() else None
+
+    repo = workbench or WORKBENCH_ROOT
+    try:
+        result = subprocess.run(
+            ["git", "worktree", "list", "--porcelain"],
+            cwd=str(repo),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+
+    current: Optional[Path] = None
+    for line in result.stdout.splitlines():
+        if line.startswith("worktree "):
+            current = abspath_nofollow(Path(line[len("worktree "):].strip()))
+        elif line.startswith("branch ") and current is not None:
+            branch = line[len("branch "):].strip()
+            if branch == f"refs/heads/{RELEASE_BRANCH}":
+                return current if (current / "skills").is_dir() else None
+    return None
+
+
+def sync_release(release_root: Path) -> Dict[str, Any]:
+    """Fast-forward the release checkout to its upstream. Never rewrites work.
+
+    A failure here is reported but does not block linking — an offline install
+    from a slightly stale release tree beats no install at all.
+    """
+    info: Dict[str, Any] = {"synced": False, "message": None}
+    try:
+        fetch = subprocess.run(
+            ["git", "fetch", "origin", RELEASE_BRANCH, "--quiet"],
+            cwd=str(release_root), capture_output=True, text=True, timeout=120,
+        )
+        if fetch.returncode != 0:
+            info["message"] = f"fetch failed: {(fetch.stderr or '').strip()[:160]}"
+            return info
+        # --ff-only: a diverged release tree is a problem to look at, not to
+        # paper over with a merge commit nobody asked for.
+        merge = subprocess.run(
+            ["git", "merge", "--ff-only", f"origin/{RELEASE_BRANCH}"],
+            cwd=str(release_root), capture_output=True, text=True, timeout=60,
+        )
+        if merge.returncode != 0:
+            info["message"] = f"not fast-forwardable: {(merge.stderr or merge.stdout or '').strip()[:160]}"
+            return info
+    except (OSError, subprocess.SubprocessError) as exc:
+        info["message"] = f"sync skipped: {exc}"
+        return info
+    info["synced"] = True
+    return info
 
 
 def host_skills_dir(host: str, *, home: Optional[Path] = None) -> Path:
@@ -473,6 +558,20 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
+        "--dev",
+        action="store_true",
+        help=(
+            "Install from THIS working tree instead of the release checkout. "
+            "For trying a skill you are still editing — the link breaks as soon "
+            "as this tree switches to a branch without that skill."
+        ),
+    )
+    p.add_argument(
+        "--no-sync",
+        action="store_true",
+        help="Do not fast-forward the release checkout before linking",
+    )
+    p.add_argument(
         "--all",
         action="store_true",
         help="Link/unlink every top-level directory under skills/ (or --from DIR)",
@@ -529,14 +628,45 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return EXIT_USAGE
 
     source_root = SKILLS_ROOT
+    source_kind = "working-tree"
+    release_info: Dict[str, Any] = {"root": None, "synced": False, "message": None}
+
     if args.source_root:
         if args.migrate_only:
             eprint("error: --from has no effect with --migrate-only")
             return EXIT_USAGE
         source_root = abspath_nofollow(Path(args.source_root))
+        source_kind = "explicit"
         if not source_root.is_dir():
             eprint(f"error: --from directory not found: {source_root}")
             return EXIT_USAGE
+    elif args.dev:
+        # Explicitly opted into the unstable source; say so rather than pretend.
+        source_kind = "working-tree (--dev)"
+        if not args.json:
+            eprint(
+                "warning: --dev links into this working tree; the link breaks "
+                "when it checks out a branch without that skill"
+            )
+    elif not args.migrate_only:
+        release_root = resolve_release_root()
+        if release_root is not None:
+            if not args.no_sync and not args.unlink:
+                release_info.update(sync_release(release_root))
+                if release_info["message"] and not args.json:
+                    eprint(f"warning: release sync: {release_info['message']}")
+            release_info["root"] = str(release_root)
+            source_root = release_root / "skills"
+            source_kind = "release"
+        elif not args.json:
+            # Falling back is allowed, but never silently: a junction into a
+            # branch-switching tree is exactly the failure this flag prevents.
+            eprint(
+                f"warning: no release checkout found (set {RELEASE_ROOT_ENV} or run: "
+                f"git worktree add ../agent-workbench-release {RELEASE_BRANCH}); "
+                "linking from this working tree instead"
+            )
+            source_kind = "working-tree (no release checkout)"
 
     targets: List[Tuple[str, Path]] = []
     if args.to:
@@ -570,6 +700,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "link_kind": "junction" if IS_WINDOWS else "symlink",
         "workbench": str(WORKBENCH_ROOT),
         "skills_root": str(source_root),
+        "source_kind": source_kind,
+        "release": release_info,
         "hosts": [],
     }
     had_conflict = False
