@@ -23,7 +23,7 @@ description: 需要根据已确认方向起草、审查或修订 implementation 
 
 ## Spec Design Preflight
 
-先按客户目标列出相关业务对象、身份及其可见操作和结果，再做 Preflight。若同一对象随场景改变允许的动作或结果，读 [隐藏状态](../architecture/sub-skills/architecture-disciplines/SUB-SKILL.md#hidden-state) 区分状态、外部条件和展示标签；同一件事散在多入口或多套规则时读 [阅读负担](../architecture/sub-skills/architecture-disciplines/SUB-SKILL.md#reader-load) 检查可否收口。把适用结论写进既有行为合同，不另设状态设计产物或 Gate。
+先按客户目标列出相关业务对象、身份及其可见操作和结果，再做 Preflight。若同一对象随场景改变允许的动作或结果，读 [隐藏状态](../review-architecture/sub-skills/architecture-disciplines/SUB-SKILL.md#hidden-state) 区分状态、外部条件和展示标签；同一件事散在多入口或多套规则时读 [阅读负担](../review-architecture/sub-skills/architecture-disciplines/SUB-SKILL.md#reader-load) 检查可否收口。把适用结论写进既有行为合同，不另设状态设计产物或 Gate。
 
 在创建或更新 formal artifact 前完成以下判断：
 

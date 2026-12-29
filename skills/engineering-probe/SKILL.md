@@ -19,7 +19,7 @@ description: 为一个待决策的工程取舍，用最低合理成本获取技�
 
 ## 分界
 
-- 查资料、官方事实 → `research`
+- 查资料、官方事实 → `cited-research`
 - 已经坏了或变慢了，要诊断 → `diagnosing-bugs`
 - 可重放的验收环境、种子数据 → `validation-harness`
 - UI 或状态模型的一次性原型 → `prototype`；面向业务方的演示 → `business-alignment`

@@ -1,5 +1,5 @@
 ---
-name: research
+name: cited-research
 description: Investigate a bounded question against high-trust primary sources and return source-backed findings for synthesis. Use when the user wants a topic researched, official facts gathered, or a dispatcher routes a research lane; persist a Markdown note only when durable capture is requested.
 ---
 

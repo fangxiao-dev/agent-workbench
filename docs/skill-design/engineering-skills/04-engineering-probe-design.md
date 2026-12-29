@@ -96,7 +96,7 @@
 ## 与其他 Skill 的关系
 
 - **Principal Engineer**：提出需要证据的技术取舍，消费结果并作最终范围判断。
-- **分界**：查资料、官方事实归 `research`；已经坏了或变慢了的诊断归 `diagnosing-bugs`；可重放的验收环境与种子数据归 `validation-harness`；UI 或状态模型的一次性原型归 `prototype`。Probe 只做「为了一个待决策取舍而获取技术证据」的实验。
+- **分界**：查资料、官方事实归 `cited-research`；已经坏了或变慢了的诊断归 `diagnosing-bugs`；可重放的验收环境与种子数据归 `validation-harness`；UI 或状态模型的一次性原型归 `prototype`。Probe 只做「为了一个待决策取舍而获取技术证据」的实验。
 - **Business Alignment**：确认负载目标、时间容忍度、业务后果等实验前提；它不负责技术实验。
 - **PE 项目记忆**（对象项目的 `docs/principal/`）：由 PE 决定是否把对长期决策有价值的实验结论与证据引用写入；Probe 自己不写记忆，临时脚本也不进入记忆。开始实验前先查记忆中是否已有可用的证据。
 
