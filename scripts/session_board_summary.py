@@ -54,7 +54,9 @@ def summarize(command: list[str], payload: dict, timeout: int = 60) -> dict:
     if not isinstance(response, dict) or not isinstance(response.get("summary"), str) or not isinstance(response.get("attention", ""), str):
         raise ValueError("摘要结果需要 summary 和 attention 文本")
     usage = response.get("usage")
+    kind = response.get("kind", "")
     return {"summary": response["summary"][:2000], "attention": response.get("attention", "")[:1000],
+            "kind": kind[:20] if isinstance(kind, str) else "",
             "usage": usage if isinstance(usage, dict) else None}
 
 
@@ -69,7 +71,8 @@ def update_summaries(db_path, command: list[str], wanted: set[str] | None = None
         db.execute("""CREATE TABLE IF NOT EXISTS summaries (
           item_id TEXT PRIMARY KEY, generation INTEGER NOT NULL, position INTEGER NOT NULL,
           summary TEXT NOT NULL, attention TEXT NOT NULL, created_at REAL NOT NULL,
-          error TEXT NOT NULL DEFAULT '', attempted_at REAL NOT NULL DEFAULT 0)""")
+          error TEXT NOT NULL DEFAULT '', attempted_at REAL NOT NULL DEFAULT 0,
+          kind TEXT NOT NULL DEFAULT '')""")
         db.commit()
         # Finished or muted items are not worth model calls.
         # Background/sub sessions are hidden on the board by default: skip them so calls are not spent on content the user never sees.
@@ -107,14 +110,18 @@ def update_summaries(db_path, command: list[str], wanted: set[str] | None = None
                 if result.get("usage"):
                     _record_usage(db_path, result["usage"])
                 with db:
-                    db.execute("""INSERT INTO summaries VALUES(?,?,?,?,?,?, '', ?) ON CONFLICT(item_id) DO UPDATE SET
+                    db.execute("""INSERT INTO summaries(item_id,generation,position,summary,attention,kind,created_at,error,attempted_at)
+                      VALUES(?,?,?,?,?,?,?, '', ?) ON CONFLICT(item_id) DO UPDATE SET
                       generation=excluded.generation,position=excluded.position,summary=excluded.summary,
-                      attention=excluded.attention,created_at=excluded.created_at,error='',attempted_at=excluded.attempted_at""",
-                      (ident, newest['generation'], newest['position'], result['summary'], result['attention'], time.time(), time.time()))
+                      attention=excluded.attention,kind=excluded.kind,created_at=excluded.created_at,
+                      error='',attempted_at=excluded.attempted_at""",
+                      (ident, newest['generation'], newest['position'], result['summary'], result['attention'],
+                       result['kind'], time.time(), time.time()))
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, UnicodeError) as exc:
                 reason = ('超时' if isinstance(exc, subprocess.TimeoutExpired) else str(exc) or type(exc).__name__)[:80]
                 with db:
-                    db.execute("""INSERT INTO summaries VALUES(?, -1, -1, '', '', 0, ?, ?)
+                    db.execute("""INSERT INTO summaries(item_id,generation,position,summary,attention,created_at,error,attempted_at)
+                      VALUES(?, -1, -1, '', '', 0, ?, ?)
                       ON CONFLICT(item_id) DO UPDATE SET error=excluded.error,attempted_at=excluded.attempted_at""",
                                (ident, '摘要生成失败：' + reason, time.time()))
             print(f"[timing] summary call: {time.perf_counter() - started:.1f}s", flush=True)

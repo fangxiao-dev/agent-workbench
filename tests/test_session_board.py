@@ -250,7 +250,7 @@ def test_legacy_schema_columns_are_added(tmp_path):
         items = {row['name'] for row in db.execute('PRAGMA table_info(items)')}
         summaries = {row['name'] for row in db.execute('PRAGMA table_info(summaries)')}
         assert {'prefix_len', 'prefix_hash', 'aligning'} <= items
-        assert 'attempted_at' in summaries
+        assert {'attempted_at', 'kind'} <= summaries
     finally:
         db.close()
 
@@ -699,8 +699,9 @@ def test_attention_flag_clears_once_acknowledged(tmp_path):
     ident = board.list_items(dbpath, home)[0]['id']
     db = board.open_db(dbpath)
     with db:
-        db.execute("INSERT INTO summaries VALUES(?,?,0,'做到一半','需要拍板',?, '', 0)",
-                   (ident, 2, time.time()))
+        db.execute("""INSERT INTO summaries(item_id,generation,position,summary,attention,kind,created_at,error,attempted_at)
+                      VALUES(?,2,0,'做到一半','需要拍板','decision',?,'',0)""",
+                   (ident, time.time()))
     db.close()
     item = board.list_items(dbpath, home)[0]
     assert item['pending'] is True
@@ -712,6 +713,75 @@ def test_attention_flag_clears_once_acknowledged(tmp_path):
         db.execute("UPDATE summaries SET generation=3 WHERE item_id=?", (ident,))
     db.close()
     assert board.list_items(dbpath, home)[0]['pending'] is True   # a newer summary raises it again
+
+
+def test_routine_summary_is_not_pending(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(titled('待办') + record('user', 'go'))
+    board.sync(dbpath, home)
+    ident = board.list_items(dbpath, home)[0]['id']
+    db = board.open_db(dbpath)
+    with db:
+        db.execute("""INSERT INTO summaries(item_id,generation,position,summary,attention,kind,created_at,error,attempted_at)
+                      VALUES(?,2,0,'PR 已开','请合并','routine',?,'',0)""", (ident, time.time()))
+    db.close()
+    item = board.list_items(dbpath, home)[0]
+    assert item['pending'] is False
+    assert item['routine'] is True
+
+
+def test_user_reply_after_summary_clears_pending(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(titled('待办') + record('user', 'go') + record('assistant', '选 A 还是 B？'))
+    board.sync(dbpath, home)
+    item = board.list_items(dbpath, home)[0]
+    ident = item['id']
+    db = board.open_db(dbpath)
+    with db:
+        db.execute("""INSERT INTO summaries(item_id,generation,position,summary,attention,kind,created_at,error,attempted_at)
+                      VALUES(?,?,?,'等你选','选方案','decision',?,'',0)""",
+                   (ident, item['events'][0]['generation'], item['events'][0]['position'], time.time()))
+    db.close()
+    assert board.list_items(dbpath, home)[0]['pending'] is True
+    with source.open('ab') as stream:
+        stream.write(record('user', '选 A'))
+    board.sync(dbpath, home)
+    item = board.list_items(dbpath, home)[0]
+    assert item['pending'] is False
+    assert item['routine'] is False
+
+
+def test_pending_expires_after_a_day(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(titled('待办') + record('user', 'go'))
+    board.sync(dbpath, home)
+    ident = board.list_items(dbpath, home)[0]['id']
+    db = board.open_db(dbpath)
+    with db:
+        db.execute("""INSERT INTO summaries(item_id,generation,position,summary,attention,kind,created_at,error,attempted_at)
+                      VALUES(?,2,0,'撞上权限','需要登录','blocked',?,'',0)""", (ident, time.time()))
+    db.close()
+    assert board.list_items(dbpath, home)[0]['pending'] is True
+    with sqlite3.connect(dbpath) as db:
+        db.execute("UPDATE events SET event_time='2020-01-01T00:00:00Z'")
+    assert board.list_items(dbpath, home)[0]['pending'] is False
+
+
+def test_risk_stays_pending_after_a_day_but_decision_does_not(tmp_path):
+    for kind, expected in (('risk', True), ('decision', False)):
+        home, source, dbpath = setup_source(tmp_path / kind)
+        source.write_bytes(titled('待办') + record('user', 'go'))
+        board.sync(dbpath, home)
+        ident = board.list_items(dbpath, home)[0]['id']
+        db = board.open_db(dbpath)
+        with db:
+            db.execute("""INSERT INTO summaries(item_id,generation,position,summary,attention,kind,created_at,error,attempted_at)
+                          VALUES(?,2,0,'风险或待定','需要处理',?,?,'',0)""", (ident, kind, time.time()))
+        db.close()
+        old = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 48 * 3600))
+        with sqlite3.connect(dbpath) as db:
+            db.execute("UPDATE events SET event_time=?", (old,))
+        assert board.list_items(dbpath, home)[0]['pending'] is expected
 
 
 def test_summary_waits_for_the_refresh_gap(tmp_path):

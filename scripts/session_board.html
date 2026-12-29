@@ -168,6 +168,7 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .att{display:flex;align-items:center;gap:7px;margin:6px 0 0;color:#8a5a17;font-size:12px;font-weight:550;line-height:1.45}
 .att svg{width:14px;height:14px;flex:none;margin-top:0}
 .att span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.att.calm{color:#5f6b78;font-weight:400}
 .meta{display:flex;align-items:center;gap:7px;margin:7px 0 0;padding-right:52px;color:#66727f;font-size:11px}
 .chip{display:inline-flex;align-items:center;gap:5px;max-width:190px;padding:2px 7px;border-radius:var(--r1);background:#e8eef4;color:#4d5b67;font-size:11px;white-space:nowrap}
 .chip span{overflow:hidden;text-overflow:ellipsis}
@@ -238,6 +239,7 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .saved{margin-left:auto;color:#5fd0bd;font-size:11.5px}
 .sum{padding:0 0 0 12px;border-left:2px solid #2f9e8f;line-height:1.7;color:#c6d3dd}
 .sum .att{margin:8px 0 0 0}
+.sum .att.calm{color:#7f8f9c}
 .sum small{display:block;margin-top:6px;color:#7f8f9c;font-size:11px}
 .msgs{display:flex;flex-direction:column;gap:10px}
 .msg{position:relative;padding:9px 12px;border-radius:var(--r2);font-size:13px;line-height:1.65;overflow-wrap:anywhere;color:#c6d3dd}
@@ -333,11 +335,12 @@ const dirName=r=>r.split(/[\\/]/).filter(Boolean).pop()||'未知目录';
 
 const ago=v=>{const s=Date.now()/1000-(typeof v==='number'?v:Date.parse(v)/1000);if(!(s>=0))return '';if(s<90)return '刚刚';if(s<3600)return Math.round(s/60)+' 分钟前';if(s<86400)return Math.round(s/3600)+' 小时前';return Math.round(s/86400)+' 天前'};
 const clean=t=>String(t||'').replace(/[`*#>_]/g,'').replace(/\s+/g,' ').trim().slice(0,240);
-// a pending decision stays pending until handled, even if newer messages arrived
+// pending is resolved server-side: only recent blocked/decision/risk summaries the user has not answered or acknowledged
 const attention=i=>i.summary&&i.summary.attention||'';
 const preview=i=>{const s=i.summary;if(s&&s.summary)return{text:s.summary,ai:true,stale:s.stale};const e=i.events.find(x=>x.kind==='assistant')||i.events[0];return{text:e?clean(e.text):'',ai:false}};
 const expanded=new Set();const noteOpen=new Set();const previewOpen=new Set();
-const pending=i=>Boolean(i.pending);   // server-side: the summary flagged something, not yet acknowledged
+const pending=i=>Boolean(i.pending);   // server-side: blocked/decision/risk, unanswered and fresh
+const routine=i=>Boolean(i.routine);   // server-side: routine follow-up, shown neutrally
 function md(text){const root=el('div','md');let para=[],list=null,code=null;
   const inline=(to,t)=>{const re=/(\*\*[^*]+\*\*|`[^`]+`)/g;let last=0,m;while((m=re.exec(t))){if(m.index>last)to.append(t.slice(last,m.index));to.append(m[0][0]==='`'?el('code','',m[0].slice(1,-1)):el('strong','',m[0].slice(2,-2)));last=m.index+m[0].length}if(last<t.length)to.append(t.slice(last))};
   const flush=()=>{if(para.length){const p=el('p');para.forEach((l,k)=>{if(k)p.append(document.createElement('br'));inline(p,l)});root.append(p);para=[]}};
@@ -404,14 +407,16 @@ async function copyResume(i){
   try{await navigator.clipboard.writeText(i.resume)}catch(e){return report('复制失败，请手动复制：'+i.resume)}
   report('已复制命令，粘贴到终端运行');update(i.id,{mark_read:true,read_generation:i.generation,read_cursor:i.cursor})}
 function card(i,dupes){
-  const c=el('article','card'+(i.runtime==='运行中'?' run':'')+(attention(i)?' warn':'')+(i.id===openId?' sel':'')+(i.gone?' gone':'')+(i.resume?' has-copy':''));c.tabIndex=0;c.draggable=!i.gone;c.dataset.id=i.id;
+  const c=el('article','card'+(i.runtime==='运行中'?' run':'')+(pending(i)?' warn':'')+(i.id===openId?' sel':'')+(i.gone?' gone':'')+(i.resume?' has-copy':''));c.tabIndex=0;c.draggable=!i.gone;c.dataset.id=i.id;
   const r=el('div','row');const ek=execOf(i),d=el('span','st '+ek);d.title=EXEC[ek]+(ek==='active'?'（最近 30 分钟有活动）':'');
   const h3=el('h3','title',clean(i.title).slice(0,120));if(dupes&&dupes>1){const tag=el('span','dupe','·'+i.id.slice(0,4));tag.title='同名会话，用 ID 前缀区分';h3.append(tag)}
   r.append(d,h3,el('time','t',ago(act(i))));if(i.unread){const n=el('span','new');n.title='有新内容';r.append(n)}c.append(r);
   const p=preview(i);if(p.text){const pv=el('p','pv'+(p.ai?' ai':'')+(p.stale?' stale':''));if(p.ai){const mk=el('span','mk');mk.append(icon('spark'));pv.append(mk)}pv.append(p.text);if(previewOpen.has(i.id))pv.classList.add('open');
     pv.addEventListener('mouseenter',()=>{if(pv.dataset.clip)showTip(pv,p.text)});
     pv.addEventListener('mouseleave',hideTip);c.append(pv)}
-  const a=attention(i);if(a&&i.pending){const w=el('div','att');w.append(icon('chat'),el('span','',a));c.append(w)}
+  const a=attention(i);
+  if(a&&pending(i)){const w=el('div','att');w.append(icon('chat'),el('span','',a));c.append(w)}
+  else if(a&&routine(i)){const w=el('div','att calm');w.append(icon('chat'),el('span','',a));c.append(w)}
   const m=el('div','meta');
   if(i.agent){const g=el('span','chip agent');g.append(el('span','','后台'));m.append(g)}
   if(i.entrypoint==='cli'){const g=el('span','chip agent');g.append(el('span','','CLI'));m.append(g)}
@@ -605,7 +610,7 @@ function renderDrawer(){const i=items.find(x=>x.id===openId);if(!i)return;const 
   fields.append(nb);paint();d.append(fields,n);
   const s=i.summary;
   if(s&&s.summary){const lab=el('div','lab');lab.append(icon('spark'),'摘要');const box=el('div','sum',s.summary);
-    const a=attention(i);if(a){const w=el('div','att');w.append(icon('alert'),el('span','',a));box.append(w)}
+    const a=attention(i);if(a){const w=el('div','att'+(pending(i)?'':' calm'));w.append(icon(pending(i)?'alert':'chat'),el('span','',a));box.append(w)}
     box.append(el('small','','AI 生成 · '+ago(s.created_at)+(s.stale?' · 之后又有新消息':'')));d.append(lab,box)}
   const evs=i.events.slice(0,6);
   if(evs.length){d.append(el('div','lab','最近消息'));const m=el('div','msgs');

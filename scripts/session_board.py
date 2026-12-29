@@ -40,6 +40,8 @@ LIVE_CACHE = {}
 TAG_COLORS = ("#7BAEE8", "#6489DB", "#59B8CA", "#55B8A5", "#83C9A1", "#A7B974",
               "#DFC174", "#E5A36E", "#DF8585", "#D58DB3", "#AC9BDF", "#97A6BA")
 MAX_TAGS = 3   # per session, as shown on the card
+ATTENTION_TTL = 24 * 3600   # a summary's "needs you" flag expires after a day without messages
+PENDING_KINDS = ("blocked", "decision", "risk")   # routine actions stay visible but are not pending
 
 
 def open_db(path: Path) -> sqlite3.Connection:
@@ -68,7 +70,8 @@ def open_db(path: Path) -> sqlite3.Connection:
     CREATE TABLE IF NOT EXISTS summaries (
       item_id TEXT PRIMARY KEY, generation INTEGER NOT NULL, position INTEGER NOT NULL,
       summary TEXT NOT NULL, attention TEXT NOT NULL, created_at REAL NOT NULL,
-      error TEXT NOT NULL DEFAULT '', attempted_at REAL NOT NULL DEFAULT 0
+      error TEXT NOT NULL DEFAULT '', attempted_at REAL NOT NULL DEFAULT 0,
+      kind TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS tags (
       id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, color TEXT NOT NULL
@@ -95,7 +98,7 @@ def open_db(path: Path) -> sqlite3.Connection:
                       'human': 'INTEGER NOT NULL DEFAULT 0', 'fork_of': 'TEXT', 'ai_title': "TEXT NOT NULL DEFAULT ''",
                       'state_at': 'REAL NOT NULL DEFAULT 0',
                       'attention_generation': 'INTEGER NOT NULL DEFAULT -1', 'attention_position': 'INTEGER NOT NULL DEFAULT -1'},
-            'summaries': {'attempted_at': 'REAL NOT NULL DEFAULT 0'},
+            'summaries': {'attempted_at': 'REAL NOT NULL DEFAULT 0', 'kind': "TEXT NOT NULL DEFAULT ''"},
         }.items():
             existing = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
             for name, definition in columns.items():
@@ -562,10 +565,18 @@ def list_items(db_path: Path, home: Path, since: float | None = None) -> list[di
         if item['summary'] and item['events']:
             latest = item['events'][0]
             item['summary']['stale'] = (summary['generation'], summary['position']) < (latest['generation'], latest['position'])
-        # 待处理 is the summary's "needs you" flag, acknowledged per summary version: a newer one raises it again.
-        item['pending'] = bool(not gone and item['summary'] and item['summary']['attention']
-                               and (summary['generation'], summary['position'])
-                               > (row['attention_generation'], row['attention_position']))
+        # 待处理 is the summary's "needs you" flag: only blocked/decision/risk count, acknowledged per summary
+        # version, withdrawn once the user replies, and stale after a day unless kind is risk.
+        kind = summary['kind'] if summary else ''
+        answered = bool(summary and any(e['kind'] == 'user' and (e['generation'], e['position'])
+                                        > (summary['generation'], summary['position']) for e in item['events']))
+        fresh = bool(item['activity'] and time.time() - item['activity'] <= ATTENTION_TTL)
+        active = bool(not gone and summary and summary['attention'] and not answered
+                      and (kind == 'risk' or fresh)
+                      and (summary['generation'], summary['position'])
+                      > (row['attention_generation'], row['attention_position']))
+        item['pending'] = active and kind in PENDING_KINDS
+        item['routine'] = active and kind == 'routine'
         depth, walk, seen = 0, parents.get(item["id"]), set()
         while walk and walk in parents and walk not in seen:
             seen.add(walk)

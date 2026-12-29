@@ -19,7 +19,7 @@
 5. **首次扫描只读尾部 128KB**：大文件不整读。若尾部一条消息都没读到，再回读文件头部（不移动增量游标）；已存在的无消息卡片在同步时补一次重读。
 6. **摘要轮次**：先排期（本轮最多 8 条、跳过没有新消息和还在 min_gap 内的），再逐条调模型；`active / done / total` 通过 `/api/items` 暴露。一次刷新 = 同步 + 队列清空，页面在队列跑完前显示“摘要 d/t”，清空后才盖同步时间。
 7. **标签**：`tags` + `item_tags` 多对多，12 个预设色只用来区分身份，不参与运行中 / 需关注这些状态语义；每个会话最多 3 个；删标签只解关联；旧的自由文本 `group_name` 在首次打开库时迁移成标签。
-8. **需关注**：摘要的 `attention` 字段 + 按摘要版本确认（`attention_generation/position`），打开抽屉即确认，之后同一对话的新摘要若仍要拍板会再次出现。
+8. **需关注**：只有摘要的 `kind` 为 blocked / decision / risk、摘要生成后用户未再发言、最后一条真实消息在 24 小时内且未被确认（`attention_generation/position`，打开抽屉即确认）时才算 pending；`routine` 只显示中性标记，不计数也不进「需关注」筛选。
 9. **用量**：每次模型调用入库（`usage` 表，kind 分 summary / chat），按近 1 小时 / 今天 / 近 7 天汇总。
 10. **Desktop 深链**用 `hostSessionId` 拼 `claude://…`：它是对话最早那段 transcript 的 id，分叉后不变也仍然有效，不要改成当前 sessionId。
 12. **垃圾桶是派生栏**：`list_items` 按记录的 `path` 是否存在给出 `gone`，不写库、不改 `state`。同步时每个 session id 只认一个文件（mtime 最新者，并列取已记录的），路径变了就更新 `path`。
