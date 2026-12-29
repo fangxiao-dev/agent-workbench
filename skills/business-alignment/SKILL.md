@@ -24,7 +24,7 @@ description: "向会话外的人问事实、请拍板、汇报收意见、做交
 | **原型差异**：对方给了新原型或需求，要确认和现状不同处 | 业务方逐处确认 | HTML `deck.html`；先读 [原型差异对齐](references/prototype-diff.md) | 每处写明现状、原型、为什么问；每题自己的选项加自由填写 | 猜测、内部技术、质疑动机、沿用现状就行的事 | 逐题写回规则来源，再进设计 |
 | **技术对齐** | 技术人员或 agent | Markdown `tech-brief.md` | 已定 / 待你确认 / 请你查、稳定题号 | 界面示意、保存导出 | 直接回填文档或交还调用方 |
 
-一份材料以主意图定骨架，可借其他意图的积木（例如探索讲解里插几个确认项）。范式、积木和公共约定见 [examples/](examples/README.md)、[blocks.md](examples/blocks.md)。
+一份材料以主意图定骨架，可借其他意图的积木（例如探索讲解里插几个确认项）。范式、积木和公共约定见 [examples/](examples/README.md)、[blocks.md](examples/blocks.md)。材料是调研报告、架构讲解这类长文档、要让对方自己决定在哪提意见时，用 [annotatable-html](../annotatable-html/SKILL.md) 给 HTML 加自由批注。
 
 ## 3. 只问用户发送本身
 
