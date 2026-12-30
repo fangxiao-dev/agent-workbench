@@ -47,7 +47,8 @@ description: "开发开工、改完要审、/dev-loop 或“按 loop 来”时�
 5. 首轮终审可提前，完成须全部 Ticket 收口。收口时终审与 Journey 并行，先出结果先处理。
    集成套件和完整 Journey 在终审或 Gate 版本跑一次，版本变化按 Verify and Gate 判断补验或重审。
    测试代跑（含交给小模型的）一律在固定于被测完整 SHA 的独立快照 worktree 里，不与写代码的 worker 共用工作区，否则他人未提交的改动会让测试门禁 BLOCKED，结果也对不上被测提交。
-6. 终审收敛后做最终验证，验收和证据齐备才进 Gate。Gate 通过且无冲突才收尾。
+6. 终审首次收敛就先收口能收口的票，再跑 `gate preflight`。对外说“只差什么”只照它的缺口清单写，仍有 `unknown` 就不下这个结论。
+   终审收敛后做最终验证，验收和证据齐备才进 Gate。Gate 通过且无冲突才收尾。
 
 同一脚本按需运行 `diagram` 查看[流程图](references/pipeline.md)，或 `view --package <pkg>`（也可用 `--json <status.json>`，可加 `--out <file.html>`）生成离线看板，实时判断用 `status`。
 
