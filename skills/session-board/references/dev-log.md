@@ -19,7 +19,7 @@
 5. **首次扫描只读尾部 128KB**：大文件不整读。若尾部一条消息都没读到，再回读文件头部（不移动增量游标）；已存在的无消息卡片在同步时补一次重读。
 6. **摘要轮次**：先排期（本轮最多 8 条、跳过没有新消息和还在 min_gap 内的），再逐条调模型；`active / done / total` 通过 `/api/items` 暴露。一次刷新 = 同步 + 队列清空，页面在队列跑完前显示“摘要 d/t”，清空后才盖同步时间。
 7. **标签**：`tags` + `item_tags` 多对多，12 个预设色只用来区分身份，不参与运行中 / 需关注这些状态语义；每个会话最多 3 个；删标签只解关联；旧的自由文本 `group_name` 在首次打开库时迁移成标签。
-8. **需关注**：只有摘要的 `kind` 为 blocked / decision / risk、摘要生成后用户未再发言、最后一条真实消息在 24 小时内且未被确认（`attention_generation/position`，打开抽屉即确认）时才算 pending；`routine` 只显示中性标记，不计数也不进「需关注」筛选。
+8. **需关注**：判据是「用户完全不回复，这个 agent 还能不能自己继续推进」，不是「文本里有没有留给用户的事项」——后者会把完工报告的遗留项、后续建议、PR 等合入这类例行流程全部算成待拍板。摘要除 `attention` 外还给一个 `kind`（`blocked` / `decision` / `risk` / `routine`），只有前三种进黄字和「需关注」计数，`routine` 在卡片上是中性标记。能在代码里判的门不要指望 prompt 遵守，都落在 `list_items`：摘要版本确认（`attention_generation/position`，打开抽屉即确认）、摘要之后用户回过话即撤销、`ATTENTION_TTL` 之后不再催（`risk` 不受这条限制，误删数据和硬期限不随时间变轻）、卡片已 `gone` 不催。判据本身怎么调见 [`summary-tuning.md`](summary-tuning.md)。
 9. **用量**：每次模型调用入库（`usage` 表，kind 分 summary / chat），按近 1 小时 / 今天 / 近 7 天汇总。
 10. **Desktop 深链**用 `hostSessionId` 拼 `claude://…`：它是对话最早那段 transcript 的 id，分叉后不变也仍然有效，不要改成当前 sessionId。
 12. **垃圾桶是派生栏**：`list_items` 按记录的 `path` 是否存在给出 `gone`，不写库、不改 `state`。同步时每个 session id 只认一个文件（mtime 最新者，并列取已记录的），路径变了就更新 `path`。
@@ -42,8 +42,14 @@
 
 ## 验证
 
-```powershell
-python -m pytest tests/test_session_board.py tests/test_session_board_chat.py -q
+```bash
+python3 -m pytest tests/test_session_board.py tests/test_session_board_chat.py -q
 ```
 
 页面改动在 127.0.0.1:43188 刷新即可；`.py` 改动需要 `board.ps1 -Action restart`。
+
+**改摘要或判定规则时要在副本库上实跑，不要碰 43188 和真库**：把 `board.sqlite3` 连同 `-wal`、`-shm` 三个文件一起复制到 scratch，用 `--db <副本> --port 43999` 另起一份。三条坑：
+
+- **路径一律写原生 `D:/...`**。MSYS 的 `$TMPDIR`（`/tmp/...`）传给原生 python 会落到另一个位置，而 `sqlite3.connect` 对不存在的文件是**静默新建一个空库**——于是迁移明明跑过，查出来却是 `no such column`。看到这个报错先怀疑路径指错了文件，别去改迁移代码。
+- `/` 不需要凭证，`/api/*` 要带 `X-Board-Token`（页面里由 `__BOARD_TOKEN__` 占位符注入），少了返回 `{"error":"请求未授权"}`。要看判定结果不如绕开 HTTP：`sys.path` 插进仓库根，直接调 `session_board.list_items(db_path, home)`，那是渲染之前的最后一层，`pending` 这类字段都在里面算好了。
+- 验完把副本删掉、测试实例停掉。
