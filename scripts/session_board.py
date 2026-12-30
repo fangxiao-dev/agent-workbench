@@ -783,6 +783,7 @@ def make_handler(db_path: Path, home: Path, token: str, port: int,
                     usage = usage_ranges(db)
                     cadence = refresh_seconds(db)
                     tags = tags_index(db)
+                    ai_on = session_board_summary.enabled(db)
                 finally:
                     db.close()
                 include = set(parse_qs(urlsplit(self.path).query).get("with", [""])[0].split(","))
@@ -790,6 +791,7 @@ def make_handler(db_path: Path, home: Path, token: str, port: int,
                 listed = time.perf_counter()
                 size = self.reply(200, {"items": items, "counts": counts, "recent_days": days,
                                         "usage": usage, "refresh_seconds": cadence, "tags": tags,
+                                        "ai_summary": ai_on and bool(summary_command),
                                         "summary": session_board_summary.progress()})
                 print(f"[timing] items: list {listed - started:.1f}s, send {time.perf_counter() - listed:.1f}s, "
                       f"{len(items)} items, {size / 1e6:.1f}MB", flush=True)
@@ -823,10 +825,13 @@ def make_handler(db_path: Path, home: Path, token: str, port: int,
                 if path == "/api/settings":
                     days = data.get("recent_days") if isinstance(data, dict) else None
                     cadence = data.get("refresh_seconds") if isinstance(data, dict) else None
-                    if days not in (1, 3, 7) and cadence not in (30, 60, 300):
+                    ai = data.get("ai_summary") if isinstance(data, dict) else None
+                    if days not in (1, 3, 7) and cadence not in (30, 60, 300) and not isinstance(ai, bool):
                         raise ValueError("设置无效")
                     db = open_db(db_path)
                     with db:
+                        if isinstance(ai, bool):
+                            db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('ai_summary',?)", ('1' if ai else '0',))
                         if days in (1, 3, 7):
                             db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('recent_days',?)", (str(days),))
                         if cadence in (30, 60, 300):

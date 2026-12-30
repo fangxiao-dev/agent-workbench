@@ -330,6 +330,23 @@ def test_summary_updates_only_for_new_events(tmp_path):
     assert first[0] == 'synthetic'
 
 
+def test_summary_switch_off_blocks_generation(tmp_path):
+    home, source, dbpath = setup_source(tmp_path)
+    source.write_bytes(titled() + record('assistant', 'synthetic'))
+    board.sync(dbpath, home)
+    command = [sys.executable, '-c', 'import json,sys; d=json.load(sys.stdin); print(json.dumps({"summary":"x"}))']
+    with sqlite3.connect(dbpath) as db:
+        db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('ai_summary','0')")
+    session_board_summary.update_summaries(dbpath, command)
+    with sqlite3.connect(dbpath) as db:
+        assert db.execute('SELECT count(*) FROM summaries').fetchone()[0] == 0
+        db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES('ai_summary','1')")
+    session_board_summary.update_summaries(dbpath, command)
+    with sqlite3.connect(dbpath) as db:
+        assert db.execute('SELECT count(*) FROM summaries').fetchone()[0] == 1
+    assert session_board_summary.progress()['active'] is False
+
+
 def test_summary_round_is_finished_only_when_its_queue_drains(tmp_path):
     home, source, dbpath = setup_source(tmp_path)
     source.write_bytes(titled() + record('assistant', 'synthetic'))

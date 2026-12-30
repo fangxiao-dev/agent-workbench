@@ -38,6 +38,11 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .seg button[aria-pressed=true]{background:rgba(255,255,255,.12);color:#fff;font-weight:650}
 #filters em{display:inline-block;margin-left:4px;padding:1px 6px;border-radius:var(--r1);background:rgba(255,255,255,.14);color:#dbe6ee;font:500 11px/1.5 var(--f);font-style:normal;font-variant-numeric:tabular-nums}
 .right{margin-left:auto;display:flex;align-items:center;gap:10px;color:#8fa0ad;font-size:12px;font-variant-numeric:tabular-nums;position:relative}
+.aibtn{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:var(--r2);color:#6f808d;font-size:12px;font-weight:600}
+.aibtn:hover{background:rgba(255,255,255,.08)}
+.aibtn[aria-pressed=true]{color:#7fded0}
+.aibtn[hidden]{display:none}
+.aibtn svg{width:14px;height:14px}
 .syncbtn{display:inline-flex;align-items:center;gap:7px;padding:4px 8px;border-radius:var(--r2);color:#8fa0ad;font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .syncbtn:hover{background:rgba(255,255,255,.08);color:#eaf1f6}
 .syncbtn i{font-style:normal;font-size:9px;opacity:.7}
@@ -280,7 +285,7 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stro
   <div class="brand"><span class="logo"><i></i><i></i><i></i></span>Session <span class="z">看板</span></div>
   <label class="search"><span data-i="search"></span><input id="search" type="search" placeholder="搜索会话" aria-label="搜索会话"></label>
   <div class="seg" id="filters" role="group" aria-label="筛选"><button data-f="all" aria-pressed="false">全部</button><button data-f="focus" aria-pressed="true" title="只看进行中的会话">专注</button><button data-f="todo" aria-pressed="false" title="AI 判定需要你拍板，或出现阻塞">需关注<em id="todo-n"></em></button></div>
-  <div class="right"><button class="syncbtn" id="syncbtn" type="button" aria-haspopup="menu" aria-expanded="false" title="刷新间隔"><span class="syncdot" id="syncdot"></span><span id="sync">同步中</span><i>▾</i></button><div class="hmen" id="hmen" role="menu"></div>
+  <div class="right"><button class="aibtn" id="aibtn" type="button" aria-pressed="true" title="AI 摘要：关闭后不再生成新摘要"><span data-i="spark"></span>AI</button><button class="syncbtn" id="syncbtn" type="button" aria-haspopup="menu" aria-expanded="false" title="刷新间隔"><span class="syncdot" id="syncdot"></span><span id="sync">同步中</span><i>▾</i></button><div class="hmen" id="hmen" role="menu"></div>
     <button class="ib" id="refresh" title="立即同步" aria-label="立即同步"><span data-i="refresh"></span></button>
     <button class="ib" id="agents" title="显示后台 / 子会话" aria-label="显示后台 / 子会话" aria-pressed="false"><span data-i="bot"></span><span class="n hidden" id="agents-n"></span></button>
     <button class="ib" id="ask" title="让助手整理看板" aria-label="让助手整理看板" aria-pressed="false"><span data-i="chat"></span></button>
@@ -374,7 +379,7 @@ function paintUsage(){const box=$('#usage');if(!box)return;
   [['自动整理',s],['我的指令',c]].forEach(([label,n])=>{const line=el('div');line.append(label+' ');line.append(el('b','',unit(n)));tip.append(line)});
   box.hidden=false}
 let toastTimer;function report(m){const t=$('#toast');t.textContent=m;t.classList.toggle('hidden',!m);clearTimeout(toastTimer);if(m)toastTimer=setTimeout(()=>t.classList.add('hidden'),5000)}
-function apply(res){items=res.items;if(res.tags)boardTags=res.tags;if(res.recent_days)recentDays=res.recent_days;
+function apply(res){items=res.items;if(typeof res.ai_summary==='boolean'){const b=$('#aibtn');b.setAttribute('aria-pressed',String(res.ai_summary))}if(res.tags)boardTags=res.tags;if(res.recent_days)recentDays=res.recent_days;
   if(res.counts)totals=res.counts;
   if(res.refresh_seconds&&res.refresh_seconds!==refreshSeconds){refreshSeconds=res.refresh_seconds;armRefresh()}
   showUsage(res.usage);render()}
@@ -661,6 +666,8 @@ function armRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(async()
     if(open)menu.querySelectorAll('button').forEach(x=>x.setAttribute('aria-checked',String(x.dataset.s===String(refreshSeconds))))};
   document.addEventListener('click',e=>{if(!menu.contains(e.target)&&e.target!==btn){menu.classList.remove('on');btn.setAttribute('aria-expanded','false')}});
 })();
+$('#aibtn').onclick=async()=>{const b=$('#aibtn'),on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',String(on));
+  try{await api('/api/settings',{ai_summary:on})}catch(e){b.setAttribute('aria-pressed',String(!on));report('AI 开关保存失败：'+e.message)}};
 async function setRefresh(secs){refreshSeconds=secs;armRefresh();
   try{await api('/api/settings',{refresh_seconds:secs})}catch(e){report('刷新间隔保存失败：'+e.message)}}
 // Show what is already stored first, then sync behind it.
