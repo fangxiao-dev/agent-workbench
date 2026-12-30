@@ -10,7 +10,7 @@ the release checkout (default). The default exists because a junction into a
 branch-switching working tree vanishes from every host the moment that tree
 checks out a branch lacking the skill — the host then reports "skill not
 found" while the content is intact on another branch. The release checkout
-pins ``release``, which git refuses to check out anywhere else meanwhile.
+pins ``main``, which git refuses to check out anywhere else meanwhile.
 When no release checkout is found the linker falls back to this tree but says
 so on stderr and in ``source_kind``; it never falls back silently.
 
@@ -42,9 +42,10 @@ SKILLS_ROOT = WORKBENCH_ROOT / "skills"
 # Hosts must install from a dedicated release checkout, never from a working
 # tree that switches branches: a junction into a branch-switching worktree
 # silently disappears from every host the moment someone checks out a branch
-# that lacks the skill. The release worktree pins RELEASE_BRANCH, and git
+# that lacks the skill. The release worktree (the live directory hosts link
+# into, also where skills get edited in place) pins RELEASE_BRANCH, and git
 # refuses to check that branch out anywhere else while it is pinned.
-RELEASE_BRANCH = "release"
+RELEASE_BRANCH = "main"
 RELEASE_ROOT_ENV = "WORKBENCH_RELEASE_ROOT"
 
 HOST_NAMES = ("agents", "claude", "codex", "hermes")
