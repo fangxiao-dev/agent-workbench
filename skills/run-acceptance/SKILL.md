@@ -1,6 +1,6 @@
 ---
 name: run-acceptance
-description: 从主控会话启动或继续验收，协调独立验收者走查 Journey、并行修复，直到完成验收收口。
+description: 从主控会话启动或继续验收，协调独立验收者走查 Journey、并行修复，直到完成验收收口。派 Journey / 浏览器走查、semantic verify（业务复审、语义复审）、复验路由、走查记录与证据登记前先读。
 ---
 
 # Run Acceptance
