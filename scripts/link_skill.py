@@ -42,8 +42,8 @@ SKILLS_ROOT = WORKBENCH_ROOT / "skills"
 # Hosts must install from a dedicated release checkout, never from a working
 # tree that switches branches: a junction into a branch-switching worktree
 # silently disappears from every host the moment someone checks out a branch
-# that lacks the skill. The release worktree (the live directory hosts link
-# into, also where skills get edited in place) pins RELEASE_BRANCH, and git
+# that lacks the skill. The release checkout is the main working tree
+# (hosts link into it and skills get edited in place); it pins RELEASE_BRANCH, and git
 # refuses to check that branch out anywhere else while it is pinned.
 RELEASE_BRANCH = "main"
 RELEASE_ROOT_ENV = "WORKBENCH_RELEASE_ROOT"
@@ -664,7 +664,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             # branch-switching tree is exactly the failure this flag prevents.
             eprint(
                 f"warning: no release checkout found (set {RELEASE_ROOT_ENV} or run: "
-                f"git worktree add ../agent-workbench-release {RELEASE_BRANCH}); "
+                f"git checkout {RELEASE_BRANCH} in the main working tree); "
                 "linking from this working tree instead"
             )
             source_kind = "working-tree (no release checkout)"
