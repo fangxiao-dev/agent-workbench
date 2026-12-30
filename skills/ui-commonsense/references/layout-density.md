@@ -45,7 +45,7 @@ A card that leads into a module holds its title, the main entry, and the status 
 
 - The title names the card; add no small category tag that repeats it.
 - With no content, the card shows only what can be used: no reserved empty area, no disabled button.
-- Cards in one row share height and align their content to the top.
+- Cards in one row share height and align their content to the top. Elements with the same role (title, secondary row, tabs, input area, main button) line up across the cards: same top, same height, same left inset. A longer title, a wrapped label or a missing optional control in one card must not shift the others.
 - Fix leftover whitespace by changing the layout, not by adding placeholders.
 - When permissions leave only one or two cards, keep the normal card width, aligned left, instead of stretching across the page.
 
@@ -57,4 +57,5 @@ A card that leads into a module holds its title, the main entry, and the status 
 - Does the layout still look intentional when only one row/item exists?
 - Is any large blank region caused by flex/grid stretching rather than real content?
 - Is alignment achieved by real control geometry rather than invisible spacers or arbitrary minimum heights?
+- For sibling cards, do same-role elements match in top and height? Measure with `getBoundingClientRect` in every shipped language and at a narrow and a wide desktop width; a glance misses offsets of a few pixels.
 - If horizontal scroll exists, is it owned by the specific table/list that needs it rather than a shared shell ancestor?
