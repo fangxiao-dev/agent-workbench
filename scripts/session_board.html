@@ -168,6 +168,7 @@ svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stro
 .new{flex:none;width:6px;height:6px;border-radius:50%;background:#079c90}
 .pv{margin:7px 0 0;font-size:13px;line-height:1.55;color:#3f4b57;max-height:calc(1.55em * 2 + .6px);overflow:hidden;overflow-wrap:anywhere}
 .pv.open{max-height:none}
+.pv.raw{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.pv.raw.open{display:block}
 .pv .mk{display:inline-flex;vertical-align:-1px;margin-right:5px;color:#d9a72c}.pv .mk svg{width:13px;height:13px}
 .pv.stale{opacity:.62}
 .att{display:flex;align-items:center;gap:7px;margin:6px 0 0;color:#8a5a17;font-size:12px;font-weight:550;line-height:1.45}
@@ -342,7 +343,8 @@ const ago=v=>{const s=Date.now()/1000-(typeof v==='number'?v:Date.parse(v)/1000)
 const clean=t=>String(t||'').replace(/[`*#>_]/g,'').replace(/\s+/g,' ').trim().slice(0,240);
 // pending is resolved server-side: only recent blocked/decision/risk summaries the user has not answered or acknowledged
 const attention=i=>i.summary&&i.summary.attention||'';
-const preview=i=>{const s=i.summary;if(s&&s.summary)return{text:s.summary,ai:true,stale:s.stale};const e=i.events.find(x=>x.kind==='assistant')||i.events[0];return{text:e?clean(e.text):'',ai:false}};
+let aiOn=true; // the header switch; off means cards show the newest raw message instead of a summary
+const preview=i=>{const s=i.summary;if(!aiOn)return{text:i.events[0]?clean(i.events[0].text):'',ai:false,raw:true};if(s&&s.summary)return{text:s.summary,ai:true,stale:s.stale};const e=i.events.find(x=>x.kind==='assistant')||i.events[0];return{text:e?clean(e.text):'',ai:false}};
 const expanded=new Set();const noteOpen=new Set();const previewOpen=new Set();
 const pending=i=>Boolean(i.pending);   // server-side: blocked/decision/risk, unanswered and fresh
 const routine=i=>Boolean(i.routine);   // server-side: routine follow-up, shown neutrally
@@ -379,7 +381,7 @@ function paintUsage(){const box=$('#usage');if(!box)return;
   [['自动整理',s],['我的指令',c]].forEach(([label,n])=>{const line=el('div');line.append(label+' ');line.append(el('b','',unit(n)));tip.append(line)});
   box.hidden=false}
 let toastTimer;function report(m){const t=$('#toast');t.textContent=m;t.classList.toggle('hidden',!m);clearTimeout(toastTimer);if(m)toastTimer=setTimeout(()=>t.classList.add('hidden'),5000)}
-function apply(res){items=res.items;if(typeof res.ai_summary==='boolean'){const b=$('#aibtn');b.setAttribute('aria-pressed',String(res.ai_summary))}if(res.tags)boardTags=res.tags;if(res.recent_days)recentDays=res.recent_days;
+function apply(res){items=res.items;if(typeof res.ai_summary==='boolean'){aiOn=res.ai_summary;const b=$('#aibtn');b.setAttribute('aria-pressed',String(aiOn))}if(res.tags)boardTags=res.tags;if(res.recent_days)recentDays=res.recent_days;
   if(res.counts)totals=res.counts;
   if(res.refresh_seconds&&res.refresh_seconds!==refreshSeconds){refreshSeconds=res.refresh_seconds;armRefresh()}
   showUsage(res.usage);render()}
@@ -416,7 +418,7 @@ function card(i,dupes){
   const r=el('div','row');const ek=execOf(i),d=el('span','st '+ek);d.title=EXEC[ek]+(ek==='active'?'（最近 30 分钟有活动）':'');
   const h3=el('h3','title',clean(i.title).slice(0,120));if(dupes&&dupes>1){const tag=el('span','dupe','·'+i.id.slice(0,4));tag.title='同名会话，用 ID 前缀区分';h3.append(tag)}
   r.append(d,h3,el('time','t',ago(act(i))));if(i.unread){const n=el('span','new');n.title='有新内容';r.append(n)}c.append(r);
-  const p=preview(i);if(p.text){const pv=el('p','pv'+(p.ai?' ai':'')+(p.stale?' stale':''));if(p.ai){const mk=el('span','mk');mk.append(icon('spark'));pv.append(mk)}pv.append(p.text);if(previewOpen.has(i.id))pv.classList.add('open');
+  const p=preview(i);if(p.text){const pv=el('p','pv'+(p.ai?' ai':'')+(p.raw?' raw':'')+(p.stale?' stale':''));if(p.ai){const mk=el('span','mk');mk.append(icon('spark'));pv.append(mk)}pv.append(p.text);if(previewOpen.has(i.id))pv.classList.add('open');
     pv.addEventListener('mouseenter',()=>{if(pv.dataset.clip)showTip(pv,p.text)});
     pv.addEventListener('mouseleave',hideTip);c.append(pv)}
   const a=attention(i);
@@ -614,7 +616,7 @@ function renderDrawer(){const i=items.find(x=>x.id===openId);if(!i)return;const 
   nb.onclick=()=>{noteOpen.has(i.id)?noteOpen.delete(i.id):noteOpen.add(i.id);paint()};
   fields.append(nb);paint();d.append(fields,n);
   const s=i.summary;
-  if(s&&s.summary){const lab=el('div','lab');lab.append(icon('spark'),'摘要');const box=el('div','sum',s.summary);
+  if(aiOn&&s&&s.summary){const lab=el('div','lab');lab.append(icon('spark'),'摘要');const box=el('div','sum',s.summary);
     const a=attention(i);if(a){const w=el('div','att'+(pending(i)?'':' calm'));w.append(icon(pending(i)?'alert':'chat'),el('span','',a));box.append(w)}
     box.append(el('small','','AI 生成 · '+ago(s.created_at)+(s.stale?' · 之后又有新消息':'')));d.append(lab,box)}
   const evs=i.events.slice(0,6);
@@ -666,8 +668,8 @@ function armRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(async()
     if(open)menu.querySelectorAll('button').forEach(x=>x.setAttribute('aria-checked',String(x.dataset.s===String(refreshSeconds))))};
   document.addEventListener('click',e=>{if(!menu.contains(e.target)&&e.target!==btn){menu.classList.remove('on');btn.setAttribute('aria-expanded','false')}});
 })();
-$('#aibtn').onclick=async()=>{const b=$('#aibtn'),on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',String(on));
-  try{await api('/api/settings',{ai_summary:on})}catch(e){b.setAttribute('aria-pressed',String(!on));report('AI 开关保存失败：'+e.message)}};
+$('#aibtn').onclick=async()=>{const b=$('#aibtn'),on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',String(on));aiOn=on;render();
+  try{await api('/api/settings',{ai_summary:on})}catch(e){aiOn=!on;render();b.setAttribute('aria-pressed',String(!on));report('AI 开关保存失败：'+e.message)}};
 async function setRefresh(secs){refreshSeconds=secs;armRefresh();
   try{await api('/api/settings',{refresh_seconds:secs})}catch(e){report('刷新间隔保存失败：'+e.message)}}
 // Show what is already stored first, then sync behind it.
