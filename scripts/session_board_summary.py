@@ -20,6 +20,12 @@ def progress() -> dict:
         return dict(_STATUS)
 
 
+def enabled(db) -> bool:
+    """The page's AI switch; on unless explicitly stored as 0. Every generation path asks here."""
+    row = db.execute("SELECT value FROM meta WHERE key='ai_summary'").fetchone()
+    return not row or row[0] != '0'
+
+
 def queue(db_path, command: list[str], wanted: set[str] | None = None, min_gap: int = 30) -> None:
     """Start a round in the background; it reads as active before the worker thread exists."""
     if _LOCK.locked():
@@ -68,6 +74,9 @@ def update_summaries(db_path, command: list[str], wanted: set[str] | None = None
     try:
         db = sqlite3.connect(db_path, timeout=20)
         db.row_factory = sqlite3.Row
+        if not enabled(db):
+            db.close()
+            return
         db.execute("""CREATE TABLE IF NOT EXISTS summaries (
           item_id TEXT PRIMARY KEY, generation INTEGER NOT NULL, position INTEGER NOT NULL,
           summary TEXT NOT NULL, attention TEXT NOT NULL, created_at REAL NOT NULL,
@@ -102,6 +111,8 @@ def update_summaries(db_path, command: list[str], wanted: set[str] | None = None
         with _STATE_LOCK:
             _STATUS["total"] = len(jobs)
         for ident, item, newest, events in jobs:
+            if not enabled(db):   # switched off mid-round: stop before the next model call
+                break
             payload = {"title": item['title'], "note": item['note'], "scope": "最近最多12条消息",
                        "events": [{"kind": e['kind'], "text": e['text'], "time": e['event_time']} for e in reversed(events)]}
             started = time.perf_counter()
