@@ -43,12 +43,17 @@ description: "开发开工、改完要审、/dev-loop 或“按 loop 来”时�
 3. 方案或合同变化先用 `impl_package_state.py package amendment add` 登记，方案审过再派依赖实现。
    报告模式的包（所有 Ticket 写了 `requiredReview.tracks`）按 [report-mode](../../plugin-marketplace/plugins/impl-package/skills/do-review/references/report-mode.md) 用 `review_brief.py review` 一次派齐该票各轨，不手写简报。其他包有重大风险时走正式审阅，普通 reviewer 回复不能替代轮次记录。
 4. 逐条判断审阅意见，说明业务后果、人工兜底和拒绝理由。报告模式写进报告的 `## Triage` 段，再用 `review_brief.py fix` 生成修复简报；自修的问题也先分诊。其他包的接受项用 `review_rounds.py triage add` 登记再派修复复验，全拒用 `triage done --reason`。
-   每波只跑相关单测和类型检查。看就绪信号或新提交，20 分钟无进展查日志或询问执行者。
+   同一处连续两轮审阅冒新问题，停下来列全组合、收窄规则再改。
+   每波跑相关单测和类型检查；点名集成测试在该票写完时就跑，不攒到终审。看就绪信号或新提交，20 分钟无进展查日志或询问执行者。
 5. 首轮终审可提前，完成须全部 Ticket 收口。收口时终审与 Journey 并行，先出结果先处理。
-   集成套件和完整 Journey 在终审或 Gate 版本跑一次，版本变化按 Verify and Gate 判断补验或重审。
+   业务语义复审随走查进行，每走完一条旅程就审，与走查问题合批修，只重编译一次。
+   完整 Journey 在终审或 Gate 版本走一次，最终版本的集成测试只补跑受后来改动影响的；版本变化按 Verify and Gate 判断补验或重审。
    测试代跑（含交给小模型的）一律在固定于被测完整 SHA 的独立快照 worktree 里，不与写代码的 worker 共用工作区，否则他人未提交的改动会让测试门禁 BLOCKED，结果也对不上被测提交。
 6. 终审首次收敛就先收口能收口的票，再跑 `gate preflight`。对外说“只差什么”只照它的缺口清单写，仍有 `unknown` 就不下这个结论。
-   终审收敛后做最终验证，验收和证据齐备才进 Gate。Gate 通过且无冲突才收尾。
+   终审收敛后做最终验证，开始时就写收口材料。
+   合入与 Gate 分开：审阅收敛、走查通过，且最终提交的类型检查、架构检查、相关单测通过，有对应授权即可合入；早于 Gate 的合入按 `dev-with-track` 记录授权。
+   普通集成测试后台跑，不挡合入，失败另开修复；决定数据写不写、归给谁、删不删的集成测试须先过。
+   Gate 仍要求验收和证据齐备，Gate 通过且无冲突才收尾。
 
 同一脚本按需运行 `diagram` 查看[流程图](references/pipeline.md)，或 `view --package <pkg>`（也可用 `--json <status.json>`，可加 `--out <file.html>`）生成离线看板，实时判断用 `status`。
 
