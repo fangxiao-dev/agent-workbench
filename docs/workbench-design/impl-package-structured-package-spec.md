@@ -648,7 +648,7 @@ harness:
 globalExecutionBoundary:
   rollout: 无数据库迁移、无新增 env、无外部写入；接口变更在功能分支本地生成，合入 develop 后由集成分支重新生成并提交
   targetBranch: 从最新 origin/develop 新建功能分支，PR base 为 develop
-  integrationOrder: gate-before-merge
+  integrationOrder: owner-approved-pre-gate-integration
   preGateIntegrationAuthorization: null
   fileSizePolicy: action-items-workspace.tsx 拆到 800 行以下后从 tooling/file-size-baseline.json 删除；名单只减不增
 plannedVerification:

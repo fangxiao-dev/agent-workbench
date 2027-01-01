@@ -51,8 +51,7 @@ description: "开发开工、改完要审、/dev-loop 或“按 loop 来”时�
    测试代跑（含交给小模型的）一律在固定于被测完整 SHA 的独立快照 worktree 里，不与写代码的 worker 共用工作区，否则他人未提交的改动会让测试门禁 BLOCKED，结果也对不上被测提交。
 6. 终审首次收敛就先收口能收口的票，再跑 `gate preflight`。对外说“只差什么”只照它的缺口清单写，仍有 `unknown` 就不下这个结论。
    终审收敛后做最终验证，开始时就写收口材料。
-   合入与 Gate 分开：审阅收敛、走查通过，且最终提交的类型检查、架构检查、相关单测通过，有对应授权即可合入；早于 Gate 的合入按 `dev-with-track` 记录授权。
-   普通集成测试后台跑，不挡合入，失败另开修复；决定数据写不写、归给谁、删不删的集成测试须先过。
+   合入与 Gate 分开，能否合入按[合入条件](../../plugin-marketplace/plugins/impl-package/references/impl-package-composition-contract.md#合入条件)判断。
    Gate 仍要求验收和证据齐备，Gate 通过且无冲突才收尾。
 
 同一脚本按需运行 `diagram` 查看[流程图](references/pipeline.md)，或 `view --package <pkg>`（也可用 `--json <status.json>`，可加 `--out <file.html>`）生成离线看板，实时判断用 `status`。

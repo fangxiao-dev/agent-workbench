@@ -66,7 +66,7 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
    波及夹具、迁移、权限、时钟等前置或全局行为时整条重走。仅修复改变边界、合同、数据模型或范围很广时，主控判断升级整包终审或从第 1 步重走。
 3. 终审后每次修复由 `finding-closure` 或独立 reviewer 审 diff，向 `review.terminal_summary.deltaReviews` 追加 `from`、`to`、`artifact`、`verdict`、`reason`、`judgedBy`。
    terminal pass 要求阻断 findings 已闭合，`review.terminal_summary` 证明 terminal-final 覆盖完整，从终审 HEAD 到当前 HEAD 有连续 PASS 链。unknown 拒绝。
-4. 全量门禁最后在最终 HEAD 上跑一次。只查 current Attempt，按 Journey 与 Required Suites 两层核对，检查 `journeyVariants[]`、Ticket/依赖、终审、Amendment、发布顺序及既有终态条件。
+4. 全量门禁最后在最终 HEAD 上跑一次，不作为合入前提；此前通过且不受后续改动影响的集成证据按第 2 条沿用。只查 current Attempt，按 Journey 与 Required Suites 两层核对，检查 `journeyVariants[]`、Ticket/依赖、终审、Amendment、发布顺序及既有终态条件。
    缺必需事实或 unknown 时拒绝通过。先 `gate preflight`，退出码 0 再 `gate pass`。`gate blocked` 保持 active，记录缺口与 next action，继续独立工作。`fail|defer` 如实终结，后续实现进 patch Attempt。
 5. terminal Gate 完成 Stage 7。将 verdict、comparison commit、evidence、Durable Delta 与 truth pointer（或 `noDurableDeltaReason`）写入 `attemptHistory[].gate`，随后冻结 state、checkpoint 与 Execution Record。
 
@@ -76,7 +76,7 @@ description: 当批准 implementation plan 正式开始或恢复执行、确定�
 - 不可跳过 terminal Gate comparison commit 等于 HEAD、Attempt 冻结保护、trail 完好且未冻结、state 有效、artifact 存在性/sha256/trace、evidence revision 祖先、在途去重、lease 冲突与 kickoff `owner_confirmed`。
 
 **完成声明不能宽于 evidence**。只实现部分 Spec AC 就只报该子切片。证据缺失或 stale 报 `implemented, not verified` 或具体 pending gate。
-- 合入未 Gate 报 `Integrated, gate open`。默认 `gate-before-merge` 下 finalized `pass` 才 merge-ready。提前集成缺事前 Owner 授权记录须报 process violation。
+- 能否合入按[合入条件](../../references/impl-package-composition-contract.md#合入条件)判断，`gate-before-merge` 的包照其要求。合入未 Gate 报 `Integrated, gate open`。合入缺事前 Owner 授权记录须报 process violation。
 - 复用 subagent、Execution Record 或 CI 证据先对照实际 diff，不能只信成功标签。lint≠build，unit≠integration，mock 不是真实 browser/provider/E2E。
 - terminal metadata commit、merge 或环境变化后，声明前重审 delta。行为代码、合同或影响行为的配置变化使旧 Gate 失效，进入 patch Attempt 重验受影响范围。仅 runtime metadata 变化可复用来源完整的行为证据。
 - 汇报先说产品结果，依据权威事实给出 Ticket 总数、剩余数、blocker、是否 closed 和待 Owner 决定项。按需用 `package render --view gate` 查看 Journey、套件、待确认 Amendment、发布顺序与最终版本。

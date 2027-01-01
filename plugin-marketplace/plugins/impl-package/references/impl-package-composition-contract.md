@@ -47,10 +47,21 @@
 4. `package init` 发布当前 Attempt 的 Ticket（`publicationStatus: approved`）、初始化 state 与 `acceptance.contractBaseline`，进入执行。
 5. 执行与恢复都从 `dev-loop status` 开始：它读取 package model、state、trail 与审阅事实，列出可行动作；主控选择后到对应工具执行，dev-with-track 负责业务判断，通过 CAS 更新状态并写 checkpoint/judgment。
 6. dev-with-track 的 Verify and Gate 审计 completion claim。
-7. Gate 记录写入 state `attemptHistory[].gate`；`pass` 才支持默认的 merge-ready 结论。terminal verdict 冻结整个 Attempt，后续实现进入 patch Attempt，不改写旧记录。
+7. Gate 记录写入 state `attemptHistory[].gate`；`pass` 表示本 Attempt 证据齐备，能否合入见下方[合入条件](#合入条件)。terminal verdict 冻结整个 Attempt，后续实现进入 patch Attempt，不改写旧记录。
 8. durable delta 按需回刷稳定文档。
 
 owner approval 绑定当时明确展示的 bundle；跨 session 恢复时用批准所在的 Git commit 加当前 diff 判断是否仍适用，不创建额外 receipt。Plan、Ticket 的语义变化只使受影响范围的 approval/validation 失效；修正后只重审受影响部分。
+
+### 合入条件
+
+合入与 Gate 分开，默认不等 Gate `pass`。以下全部满足即可合入 `targetBranch`：
+
+- 审阅收敛；`acceptance.yaml` 有 Journey 时走查通过。
+- 最终提交的类型检查、架构检查、相关单测通过。
+- 决定数据写不写、归给谁、删不删的集成测试通过。
+- 有事前的 Owner 合入授权，普通授权记录即可。
+
+其余集成测试后台跑，不挡合入，失败另开修复。Gate 仍要求证据齐全；合入后 Gate 未 `pass` 如实报 `Integrated, gate open`。`plan.yaml` 写 `integrationOrder: gate-before-merge` 的包另须 Gate `pass` 后合入。
 
 ## 5. Readiness
 

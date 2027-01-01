@@ -29,9 +29,9 @@ harness:
 globalExecutionBoundary:
   rollout: <rollout / rollback 说明>
   targetBranch: <目标分支>
-  # gate-before-merge | owner-approved-pre-gate-integration
-  integrationOrder: gate-before-merge
-  # 无 pre-gate integration 授权时填 null
+  # owner-approved-pre-gate-integration（默认，合入条件见 composition contract）| gate-before-merge（本包须 Gate pass 后合入）
+  integrationOrder: owner-approved-pre-gate-integration
+  # 普通合入授权不需要另记特批，可填 null
   preGateIntegrationAuthorization: null
   authorization: null
   fileSizePolicy: null

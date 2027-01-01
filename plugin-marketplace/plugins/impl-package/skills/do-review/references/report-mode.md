@@ -29,7 +29,7 @@ python <plugin>/skills/do-review/scripts/review_brief.py review --package <P> --
 - 简报写明该轨用的 skill、执行模型和审阅所在的 worktree（默认当前仓库根，`--worktree` 可改）。
 - 缺 `reviewExecutors`，或要派的轨没有模型时命令报错。
 - 每轨输出 `model` 和 `subagentType`：宿主有 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/agents/magpie-<model>.md` 时为 `magpie-<model>`；没有时 `subagentType` 为 null 且 `dispatch: "cli"`，用对应 CLI 跑该模型；`inherit` 时为该轨的 review-track agent。
-- `semantic` 不随批量生成：Journey 走通后单独派 `--ticket package --track semantic --screenshots <走查截图目录> [--journey <编号> ...]`。它的简报按 run-acceptance 的业务复审合同写，不读代码；`--focus` 可写项目校准样例位置和已登记清单。
+- `semantic` 不随批量生成：每条 Journey 走通后即单独派 `--ticket package --track semantic --screenshots <走查截图目录> --journey <编号>`（可重复；缺省为全部已走通的）。同轨后一份 PASS 视为关闭此前已接受项，续派须带上未关项所在的 Journey；Gate 前核对每条 Journey 都复审过。它的简报按 run-acceptance 的业务复审合同写，不读代码；`--focus` 可写项目校准样例位置和已登记清单。
 - 票还没有任何报告时，status 不提示派审阅；satisfy 时缺轨照样会拦。
 - 简报要求一次审完整个范围；缺证据无法下结论才写 `UNCERTAIN` 并在 Findings 写明缺什么；范围大时按跨模块边界、安全面、实现细节的顺序审。
 - 输出每轨的 `message`（"读 <简报路径> 并执行"）。首派和 SendMessage 续派都直接发这条消息，主控只在 `--focus` 写重点。
