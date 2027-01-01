@@ -29,7 +29,7 @@ python <plugin>/skills/do-review/scripts/review_brief.py review --package <P> --
 - 简报写明该轨用的 skill、执行模型和审阅所在的 worktree（默认当前仓库根，`--worktree` 可改）。
 - 缺 `reviewExecutors`，或要派的轨没有模型时命令报错。
 - 每轨输出 `model` 和 `subagentType`：宿主有 `<CLAUDE_CONFIG_DIR 或 ~/.claude>/agents/magpie-<model>.md` 时为 `magpie-<model>`；没有时 `subagentType` 为 null 且 `dispatch: "cli"`，用对应 CLI 跑该模型；`inherit` 时为该轨的 review-track agent。
-- `semantic` 不随批量生成：每条 Journey 走通后即单独派 `--ticket package --track semantic --screenshots <走查截图目录> --journey <编号>`（可重复；缺省为全部已走通的）。同轨后一份 PASS 视为关闭此前已接受项，续派须带上未关项所在的 Journey；Gate 前核对每条 Journey 都复审过。它的简报按 run-acceptance 的业务复审合同写，不读代码；`--focus` 可写项目校准样例位置和已登记清单。
+- `semantic` 不随批量生成：每条 Journey 走通后即单独派 `--ticket package --track semantic --screenshots <走查截图目录> --journey <编号>`（可重复；缺省为全部 Journey，未走通的须排除，否则只能 `partial`）。一份报告的旅程范围就是同名简报里列的 Journey，保留简报文件；没有列表的旧报告按整包算。它的简报按 run-acceptance 的业务复审合同写，不读代码；`--focus` 可写项目校准样例位置和已登记清单。
 - 票还没有任何报告时，status 不提示派审阅；satisfy 时缺轨照样会拦。
 - 简报要求一次审完整个范围；缺证据无法下结论才写 `UNCERTAIN` 并在 Findings 写明缺什么；范围大时按跨模块边界、安全面、实现细节的顺序审。
 - 输出每轨的 `message`（"读 <简报路径> 并执行"）。首派和 SendMessage 续派都直接发这条消息，主控只在 `--focus` 写重点。
@@ -112,7 +112,9 @@ python <plugin>/skills/do-review/scripts/review_brief.py fix --report <路径> [
 - `coverage: partial` 的报告视同 `UNCERTAIN`：不能关闭 finding、满足轨或覆盖提交，确认组按上面的 `UNCERTAIN` 规则处理。
 - plan 有 `reviewExecutors` 时，`executor` 行缺失或与该轨该层级的模型不一致的报告同样视同 `UNCERTAIN`（`journey` 除外）。
 - 没有 `coverage` 行的报告按 `full`；plan 没有 `reviewExecutors` 时不检查 `executor`。
-- 票级：每条要求的轨至少一份 PASS；accept 的 finding 之后有同轨 PASS；每条 finding 都有分诊；需要时有确认组报告（见上）；某轨最新 PASS 落后于其他轨，落后部分的运行时提交超过 15 个文件或 400 行时，对该轨派增量审阅。
+- PASS 只对它审过的范围生效。accept 的 finding 由之后的同轨 PASS 关闭：`semantic` 轨须这些 PASS 合起来覆盖它所在的 Journey（位置栏没写 Journey 时为原报告的全部范围）；reviewed-head 早于原报告的 PASS 不能关闭。续派简报列出待复核的已接受项，带此清单的 PASS 只关闭清单内的项（派审之后才接受的，重新生成简报续审）；确认组清单为空，不关闭已有项。
+- `semantic` 轨要求每条 Journey 都有 PASS。
+- 票级：每条要求的轨至少一份 PASS；accept 的 finding 已按上条关闭；每条 finding 都有分诊；需要时有确认组报告（见上）；某轨最新 PASS 落后于其他轨，落后部分的运行时提交超过 15 个文件或 400 行时，对该轨派增量审阅。
 - 包级（Gate）：终审轨都 PASS、确认组齐全、accept 的 finding 已关闭、分诊齐全；终审 PASS 之后到 Gate commit 的运行时提交，未被 `packageCoverageTracks` 的 PASS 范围覆盖的部分不超过阈值。超过时补审，或主控用 `--override "<理由>"` 写一次理由。
 - Gate 从所有 reject 条目汇总已知项。
 - 运行时提交排除只改 `docs/**`、`**/*.md`、`.agents/**`、`.claude/**` 的提交。

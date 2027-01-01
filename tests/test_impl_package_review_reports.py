@@ -818,3 +818,180 @@ def test_terminal_base_prefers_remote_tracking_branch(env, capsys):
     rows = brief_rows(capsys, env, "package")
     assert f"git diff {newer}..{head}" in Path(rows[0]["briefPath"]).read_text(encoding="utf-8")
     assert f"--base {newer} " in rr.next_action(env.pkg, "package", docs(["code"]), {}, head)["command"]
+
+
+# --- review scope: a PASS only counts for what it reviewed --------------------
+
+
+def two_journeys(env) -> None:
+    (env.pkg / "acceptance.yaml").write_text(yaml.safe_dump({"journeys": [{"id": "J1"}, {"id": "J2"}]}), encoding="utf-8")
+
+
+def semantic(env, number: int, journeys: str | None, verdict: str, head: str | None = None, **fields) -> None:
+    write_report(env.pkg, "package", "semantic", number, verdict, env.base, head or env.base, **fields)
+    if journeys:
+        (rr.report_dir(env.pkg, "package") / f"semantic-{number}.brief.md").write_text(
+            f"## 复审对象\n- Journey：{journeys}\n", encoding="utf-8")
+
+
+J1_OPEN = {"findings": ["bad-copy | J1-S2 | major | 文案错"], "triage": ["bad-copy | accept | impl-drift | new | 客户会看错"]}
+
+
+def semantic_steps(env):
+    return rr.review_steps(env.pkg, "package", ["semantic"])
+
+
+def test_other_journey_pass_does_not_close_a_finding(env):
+    two_journeys(env)
+    semantic(env, 1, "J1", "FAIL", **J1_OPEN)
+    semantic(env, 2, "J2", "PASS")
+    assert kinds(semantic_steps(env)) == [("fix", "semantic")]
+
+
+def test_semantic_needs_every_journey_passed(env):
+    two_journeys(env)
+    semantic(env, 1, "J1", "PASS")
+    (step,) = semantic_steps(env)
+    assert (step.kind, step.track) == ("dispatch", "semantic") and "J2" in step.message
+    semantic(env, 2, "J2", "PASS")
+    assert kinds(semantic_steps(env)) == [("ready", None)]
+
+
+def test_pass_on_the_finding_journey_closes_it(env):
+    two_journeys(env)
+    semantic(env, 1, "J1, J2", "FAIL", **J1_OPEN)
+    semantic(env, 2, "J1", "PASS")  # J1 fixed; J2 still has no PASS
+    assert kinds(semantic_steps(env)) == [("dispatch", "semantic")]
+    semantic(env, 3, "J2", "PASS")
+    assert kinds(semantic_steps(env)) == [("ready", None)]
+
+
+def test_reports_without_journey_scope_keep_package_wide_meaning(env):
+    two_journeys(env)
+    semantic(env, 1, None, "FAIL", **J1_OPEN)
+    semantic(env, 2, None, "PASS")
+    assert kinds(semantic_steps(env)) == [("ready", None)]
+
+
+def test_pass_that_cannot_have_seen_the_fix_does_not_close(env):
+    later = commit(env.repo, {"src/app.py": "x = 2\n"})
+    open_finding = {"findings": ["bug | src/app.py:1 | major | x"], "triage": ["bug | accept | impl-drift | new | r"]}
+    write_report(env.pkg, "TKT-01", "code", 1, "FAIL", env.base, later, **open_finding)
+    write_report(env.pkg, "TKT-01", "code", 2, "PASS", env.base, env.base)  # older code
+    write_report(env.pkg, "TKT-01", "code", 3, "PASS", env.base, later, confirm=True)  # never read the finding
+    assert kinds(rr.review_steps(env.pkg, "TKT-01", ["code"])) == [("fix", "code")]
+
+
+def test_brief_records_journeys_and_lists_open_findings(env, capsys):
+    two_journeys(env)
+    args = ("review", "--package", str(env.pkg), "--ticket", "package", "--base", env.base, "--head", env.base,
+            "--worktree", str(env.repo), "--track", "semantic", "--screenshots", "out/shots")
+    set_plan(env, reviewExecutors="inherit")
+    first = json.loads(run_brief(capsys, *args)[1])
+    assert "- Journey：J1, J2" in Path(first[0]["briefPath"]).read_text(encoding="utf-8")
+    second = json.loads(run_brief(capsys, *args, "--journey", "J1")[1])
+    assert second[0]["round"] == first[0]["round"] + 1  # a pending brief keeps its scope
+    semantic(env, 1, None, "FAIL", **J1_OPEN)
+    again = json.loads(run_brief(capsys, *args, "--journey", "J1")[1])
+    assert "bad-copy" in Path(again[0]["briefPath"]).read_text(encoding="utf-8")
+    assert run_brief(capsys, *args, "--journey", "J9")[0] == 1
+
+
+def brief_for(env, ticket: str, capsys, *extra: str) -> dict:
+    set_plan(env, reviewExecutors="inherit")
+    return json.loads(run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", ticket, "--base", env.base,
+                                "--head", env.base, "--worktree", str(env.repo), *extra)[1])[0]
+
+
+def test_pass_briefed_before_a_finding_was_accepted_does_not_close_it(env, capsys):
+    args = ("--track", "code")
+    brief_for(env, "TKT-01", capsys, *args)  # becomes code-1
+    (rr.report_dir(env.pkg, "TKT-01") / "code-1.md").write_text("x", encoding="utf-8")
+    brief_for(env, "TKT-01", capsys, *args)  # code-2, dispatched while code-1 has not returned
+    finding = {"findings": ["bug | src/app.py:1 | major | x"], "triage": ["bug | accept | impl-drift | new | r"]}
+    write_report(env.pkg, "TKT-01", "code", 1, "FAIL", env.base, env.base, executor="inherit", **finding)
+    write_report(env.pkg, "TKT-01", "code", 2, "PASS", env.base, env.base, executor="inherit")
+    assert kinds(rr.review_steps(env.pkg, "TKT-01", ["code"])) == [("fix", "code")]
+    third = brief_for(env, "TKT-01", capsys, *args)
+    assert "`bug`（code-1.md）" in Path(third["briefPath"]).read_text(encoding="utf-8")
+    write_report(env.pkg, "TKT-01", "code", third["round"], "PASS", env.base, env.base, executor="inherit")
+    assert kinds(rr.review_steps(env.pkg, "TKT-01", ["code"])) == [("ready", None)]
+
+
+def test_unreadable_brief_is_reported_not_treated_as_package_wide(env):
+    two_journeys(env)
+    semantic(env, 1, "J1", "PASS")
+    (rr.report_dir(env.pkg, "package") / "semantic-1.brief.md").write_bytes(b"\xff\xfe\xff")
+    assert [step.kind for step in semantic_steps(env)][0] == "format"
+
+
+def test_fix_brief_leaves_out_findings_already_closed(env, capsys):
+    two_journeys(env)
+    semantic(env, 1, "J1, J2", "FAIL", findings=["one | J1-S1 | major | a", "two | J2-S1 | major | b"],
+             triage=["one | accept | impl-drift | new | r", "two | accept | impl-drift | new | r"])
+    semantic(env, 2, "J1", "PASS")
+    report = rr.report_dir(env.pkg, "package") / "semantic-1.md"
+    out = json.loads(run_brief(capsys, "fix", "--package", str(env.pkg), "--report", str(report))[1])
+    text = Path(out["briefPath"]).read_text(encoding="utf-8")
+    assert "`two`" in text and "`one`" not in text and out["accepted"] == 1
+
+
+BUG = {"findings": ["bug | src/app.py:1 | major | x"], "triage": ["bug | accept | impl-drift | new | r"]}
+
+
+def code_steps(env):
+    return kinds(rr.review_steps(env.pkg, "TKT-01", ["code"]))
+
+
+def test_confirm_group_on_a_fork_closes_nothing(env, capsys):
+    git(env.repo, "checkout", "-b", "a")
+    on_a = commit(env.repo, {"src/app.py": "x = 2\n"})
+    git(env.repo, "checkout", "-b", "b", env.base)
+    on_b = commit(env.repo, {"src/other.py": "y = 1\n"})
+    write_report(env.pkg, "TKT-01", "code", 1, "FAIL", env.base, on_a, executor="inherit", **BUG)
+    row = brief_for(env, "TKT-01", capsys, "--track", "code", "--confirm")
+    write_report(env.pkg, "TKT-01", "code", row["round"], "PASS", env.base, on_b, confirm=True, executor="inherit")
+    assert code_steps(env) == [("fix", "code")]
+
+
+def test_pending_brief_of_any_track_is_not_overwritten(env, capsys):
+    first = brief_for(env, "TKT-01", capsys, "--track", "code")
+    second = brief_for(env, "TKT-01", capsys, "--track", "code")
+    confirm = brief_for(env, "TKT-01", capsys, "--track", "code", "--confirm")
+    assert [first["round"], second["round"], confirm["round"]] == [1, 2, 3]
+
+
+@pytest.mark.parametrize("line", ["- Journey：J1，J2", ""])
+def test_damaged_journey_line_in_a_new_brief_is_reported(env, line):
+    two_journeys(env)
+    semantic(env, 1, None, "PASS")
+    (rr.report_dir(env.pkg, "package") / "semantic-1.brief.md").write_text(
+        f"# b\n{line}\n\n{rr.OPEN_HEADING}\n无。\n", encoding="utf-8")
+    assert semantic_steps(env)[0].kind == "format"
+
+
+def test_closed_plan_gap_does_not_block_the_fix_brief(env, capsys):
+    two_journeys(env)
+    semantic(env, 1, "J1, J2", "FAIL", findings=["one | J1-S1 | major | a", "two | J2-S1 | major | b"],
+             triage=["one | accept | plan-gap | new | r", "two | accept | impl-drift | new | r"])
+    semantic(env, 2, "J1", "PASS")
+    report = rr.report_dir(env.pkg, "package") / "semantic-1.md"
+    code, out, err = run_brief(capsys, "fix", "--package", str(env.pkg), "--report", str(report))
+    assert code == 0, err
+    assert json.loads(out)["accepted"] == 1
+
+
+def test_missing_journey_dispatch_command_names_it(env):
+    two_journeys(env)
+    semantic(env, 1, "J1", "PASS")
+    (step,) = semantic_steps(env)
+    command = rr._convert(env.pkg, step, env.base)["command"]
+    assert "--journey J2" in command and "--journey J1" not in command and "--screenshots" in command
+
+
+def test_semantic_cannot_be_dispatched_before_journeys_are_registered(env, capsys):
+    set_plan(env, reviewExecutors="inherit")
+    code, _out, err = run_brief(capsys, "review", "--package", str(env.pkg), "--ticket", "package", "--base", env.base,
+                                "--head", env.base, "--worktree", str(env.repo), "--track", "semantic",
+                                "--screenshots", "out/shots")
+    assert code == 1 and "Journey" in err

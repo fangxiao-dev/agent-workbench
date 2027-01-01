@@ -241,6 +241,18 @@ def _semantic_brief(package: Path, ticket: str, base: str, head: str, report: Pa
     return "\n".join(lines) + "\n"
 
 
+def _open_section(directory: Path, track: str, repo: Path, package: Path, journeys: list[str], confirm: bool) -> str:
+    """Accepted findings this report's PASS would close, so the reviewer has to check them."""
+    rows = []
+    found = [] if confirm else rr.findings_to_check(directory, rr.load_plan(package), repo, package, track, journeys)
+    for report, item in found:
+        finding = next(f for f in report.findings if f.slug == item.slug)
+        rows.append(f"- `{item.slug}`（{report.path.name}）{finding.where}：{finding.text}")
+    return "\n".join(["", "", rr.OPEN_HEADING,
+                      "逐条核对是否已修好；范围内任一条没修好就不能给 PASS（沿用原 slug 写进 Findings）。" if rows else "无。",
+                      *rows, ""])
+
+
 def cmd_review(args: argparse.Namespace) -> list[dict]:
     package = _package(args.package)
     repo = rr.package_context(package)[0]
@@ -282,18 +294,30 @@ def cmd_review(args: argparse.Namespace) -> list[dict]:
                          "  default: {code: sol-high, spec: sol-high, safety: sol-high, architecture: sol-high, semantic: sol-high}\n"
                          "  terminal: {code: sol-xhigh}\n"
                          "或写 `reviewExecutors: inherit`（沿用主控模型）")
+    known = rr.journey_ids(package)
+    if "semantic" in tracks and not known:  # an empty scope would later count for journeys nobody reviewed
+        raise BriefError("acceptance.yaml 没有登记 Journey，不能派 semantic")
+    unknown = [j for j in args.journey or [] if known and j not in known]
+    if unknown:
+        raise BriefError(f"acceptance.yaml 里没有 Journey：{', '.join(unknown)}")
+    journeys = args.journey or known
     directory = rr.report_dir(package, args.ticket)
     directory.mkdir(parents=True, exist_ok=True)
     result = []
     for track in tracks:
         number = rr.next_round(directory, track)
+        # A brief holds its report's scope, so a pending one is never overwritten.
+        while any((directory / f"{track}{kind}-{number}.brief.md").exists() for kind in ("", "-confirm")):
+            number += 1
         stem = f"{track}-confirm-{number}" if args.confirm else f"{track}-{number}"
         report = directory / f"{stem}.md"
         brief = directory / f"{stem}.brief.md"
         model = models[track] or None
-        brief.write_text(_review_brief(package, args.ticket, track, base, head, report, ticket_file, args.focus, worktree,
-                                       repo.resolve(), args.confirm, args.journey, args.screenshots, model),
-                         encoding="utf-8", newline="\n")
+        text = _review_brief(package, args.ticket, track, base, head, report, ticket_file, args.focus, worktree,
+                             repo.resolve(), args.confirm, journeys, args.screenshots, model)
+        # A confirm group stays independent of earlier reports, so it is shown none and closes none.
+        text += _open_section(directory, track, repo, package, journeys, args.confirm)
+        brief.write_text(text, encoding="utf-8", newline="\n")
         row = {"track": track, "round": number, "briefPath": str(brief), "reportPath": str(report), "model": model,
                "subagentType": TRACK_SKILLS.get(track, (None, None))[1], "message": f"读 {brief} 并执行"}
         if model and model != rr.INHERIT:
@@ -396,7 +420,16 @@ def cmd_fix(args: argparse.Namespace) -> dict:
         problems += rr.recurrence_errors(report, rr.load_reports(report.path.parent)[0], repo_of_package)
     if problems:
         raise BriefError("；".join(problems))
-    plan_gaps = [r for r in reports if any(item.category == "plan-gap" for item in r.accepted())]
+    accepted = [(r, item) for r in reports for item in r.accepted()]
+    if args.package:  # a partly closed report must not send its closed findings back to the fixer
+        package = _package(args.package)
+        plan = rr.load_plan(package)
+        still_open = {(r.path.resolve(), item.slug) for directory in {r.path.parent for r in reports}
+                      for track in {r.track for r in reports}
+                      for r, item in rr.findings_to_check(directory, plan, rr.package_context(package)[0], package,
+                                                          track, [])}
+        accepted = [(r, item) for r, item in accepted if (r.path.resolve(), item.slug) in still_open]
+    plan_gaps = list({r.path: r for r, item in accepted if item.category == "plan-gap"}.values())
     if plan_gaps:
         package = _package(args.package) if args.package else None
         if package is None:
@@ -407,7 +440,6 @@ def cmd_fix(args: argparse.Namespace) -> dict:
             if rr.plan_gap_unresolved(report, repo, package_rel):
                 raise BriefError(f"{report.path} 有已接受的 plan-gap，但 reviewed-head {report.head[:9]} 之后还没有改 "
                                  "spec.md / plan.yaml / contract-design.yaml / tickets 的提交；先改方案并提交，再生成修复简报")
-    accepted = [(r, item) for r in reports for item in r.accepted()]
     rejected = [(r, item) for r in reports for item in r.rejected()]
     if not accepted:
         raise BriefError("这些报告没有 accept 的 finding，无需修复；需要时直接续审（review_brief.py review）")
@@ -456,7 +488,7 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument("--track", choices=rr.TRACKS, help="只生成这一轨（续派或单轨增量审阅）")
     review.add_argument("--worktree", help="审阅所在的仓库或 worktree；缺省取当前目录的 git rev-parse --show-toplevel")
     review.add_argument("--focus", help="补一段“重点看什么”")
-    review.add_argument("--journey", action="append", help="semantic 轨：要复审的 Journey 编号，可重复；缺省为全部已走通的")
+    review.add_argument("--journey", action="append", help="semantic 轨：要复审的 Journey 编号，可重复；缺省为 acceptance.yaml 的全部")
     review.add_argument("--screenshots", help="semantic 轨：走查截图目录（必填）")
     review.add_argument("--confirm", action="store_true", help="派全新确认组（只含代码审阅轨）")
     record = sub.add_parser("record", help="代审阅者落盘报告原文，校验通过才写入")

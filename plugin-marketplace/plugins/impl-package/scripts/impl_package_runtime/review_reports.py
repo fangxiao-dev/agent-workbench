@@ -38,6 +38,7 @@ SAFETY_SIGNALS = frozenset({
     "permission-tenant-privacy", "concurrency-timing-retry-recovery", "idempotency-data-integrity",
     "external-side-effect", "migration-compatibility",
 })
+OPEN_HEADING = "## 待复核的已接受意见"  # review_brief.py writes it; a PASS then closes only what it lists
 STEP_ORDER = ("format", "triage", "fix-plan", "fix", "dispatch", "confirm", "incremental", "ready")
 
 
@@ -81,6 +82,8 @@ class Report:
     confirm: bool = False
     coverage: str | None = None  # None: written before the line existed, counts as full
     executor: str | None = None
+    journeys: tuple[str, ...] | None = None  # semantic only, as dispatched; None = the whole package
+    checks: frozenset[tuple[str, str]] | None = None  # (report file, slug) the brief listed; None = no list
 
     def missing_triage(self) -> list[str]:
         return [item.slug for item in self.findings if item.slug not in self.triage]
@@ -101,6 +104,7 @@ class Step:
     reports: tuple[Path, ...] = ()
     base: str | None = None
     head: str | None = None
+    journeys: tuple[str, ...] = ()  # semantic dispatch: the journeys still without a PASS
 
 
 # ---------------------------------------------------------------------------
@@ -250,7 +254,32 @@ def parse_report(path: Path, text: str | None = None) -> Report:
         triage[row.slug] = row
 
     return Report(path, path.parent.name, track, number, header["verdict"], header["reviewed-base"],
-                  header["reviewed-head"], tuple(findings), triage, confirm, extra.get("coverage"), extra.get("executor"))
+                  header["reviewed-head"], tuple(findings), triage, confirm, extra.get("coverage"), extra.get("executor"),
+                  *_brief_scope(path, track))
+
+
+def _brief_scope(report: Path, track: str) -> tuple[tuple[str, ...] | None, frozenset[tuple[str, str]] | None]:
+    """(journeys, listed findings) review_brief.py asked for, from the brief beside the report."""
+    brief = report.with_name(f"{report.stem}.brief.md")
+    try:
+        text = brief.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return None, None
+    except (OSError, UnicodeError) as exc:
+        raise ReportError(f"{brief}: 无法读取简报，判断不了这份报告审了什么：{exc}") from exc
+    _, heading, listed = text.rpartition(f"\n{OPEN_HEADING}\n")
+    checks = frozenset((name, slug) for slug, name in re.findall(r"^- `([^`]+)`（([^）]+)）", listed, re.MULTILINE)) \
+        if heading else None
+    journeys = _journeys_line(text) if track == "semantic" else None
+    if track == "semantic" and heading and journeys is None and "- Journey：acceptance.yaml 中已走通的全部 Journey" not in text:
+        raise ReportError(f"{brief}: `- Journey：` 行缺失或无法解析（须如 `J1, J2`），判断不了这份报告审了哪些 Journey")
+    return journeys, checks
+
+
+def _journeys_line(text: str) -> tuple[str, ...] | None:
+    match = re.search(r"^- Journey：(.+)$", text, re.MULTILINE)
+    ids = [item.strip() for item in match.group(1).split(",")] if match else []
+    return tuple(ids) if ids and all(re.fullmatch(r"J\d+", item) for item in ids) else None
 
 
 def load_reports(directory: Path) -> tuple[list[Report], list[str]]:
@@ -323,8 +352,51 @@ def load_plan(package: Path) -> dict[str, Any]:
     return _load_yaml(package / "plan.yaml")
 
 
+def journey_ids(package: Path) -> list[str]:
+    journeys = _load_yaml(package / "acceptance.yaml").get("journeys") or []
+    return [str(item["id"]) for item in journeys if isinstance(item, dict) and item.get("id")]
+
+
 def _has_journeys(package: Path) -> bool:
     return bool(_load_yaml(package / "acceptance.yaml").get("journeys"))
+
+
+# ---------------------------------------------------------------------------
+# Review scope: a PASS only counts for what it reviewed
+
+
+def _scope(report: Report, journeys: list[str]) -> set[str]:
+    if report.track != "semantic":
+        return set()
+    return set(journeys if report.journeys is None else report.journeys)
+
+
+def _finding_scope(report: Report, slug: str, journeys: list[str]) -> set[str]:
+    """The journeys named in the finding's location column, else everything its report reviewed."""
+    scope = _scope(report, journeys)
+    where = next((item.where for item in report.findings if item.slug == slug), "")
+    return {f"J{n}" for n in re.findall(r"(?<![A-Za-z])J(\d+)", where)} & scope or scope
+
+
+def _could_see_fix(passed: Report, found: Report, slug: str, repo: Path) -> bool:
+    if passed.checks is not None and (found.path.name, slug) not in passed.checks:
+        return False
+    if passed.head == found.head:
+        return not passed.confirm  # a confirm group never reads the finding, so it needs a newer head
+    return not _is_ancestor(repo, passed.head, found.head)  # unrelated (rewritten) history stays accepted
+
+
+def open_findings(reports: list[Report], repo: Path, journeys: list[str]) -> list[tuple[Report, Triage]]:
+    """Accepted findings not yet closed by later same-track PASS reports that together cover them."""
+    found = []
+    for report in reports:
+        for row in report.accepted():
+            later = [p for p in reports if p.track == report.track and p.round > report.round
+                     and p.verdict == "PASS" and _could_see_fix(p, report, row.slug, repo)]
+            covered = set().union(*(_scope(p, journeys) for p in later))
+            if not later or not _finding_scope(report, row.slug, journeys) <= covered:
+                found.append((report, row))
+    return found
 
 
 def expected_executor(plan: dict[str, Any], ticket: str, track: str) -> str | None:
@@ -446,6 +518,15 @@ def plan_gap_unresolved(report: Report, repo: Path, package_rel: str) -> bool:
 # Derived review state
 
 
+def findings_to_check(directory: Path, plan: dict[str, Any], repo: Path, package: Path, track: str,
+                      journeys: list[str]) -> list[tuple[Report, Triage]]:
+    """Open findings a new report on `journeys` is able to close."""
+    known = journey_ids(package)
+    return [(report, item) for report, item in open_findings(_judged(load_reports(directory)[0], plan), repo, known)
+            if report.track == track
+            and (track != "semantic" or not journeys or _finding_scope(report, item.slug, known) & set(journeys))]
+
+
 def _sorted_steps(steps: list[Step]) -> list[Step]:
     return sorted(steps, key=lambda step: STEP_ORDER.index(step.kind))
 
@@ -508,17 +589,22 @@ def review_steps(package: Path, ticket: str, tracks: list[str], *, check_lag: bo
     by_track: dict[str, list[Report]] = {}
     for report in reports:
         by_track.setdefault(report.track, []).append(report)
+    journeys = journey_ids(package)
+    still_open = open_findings(reports, repo, journeys)
     for track in tracks:
         rows = by_track.get(track, [])
         passes = [row for row in rows if row.verdict == "PASS"]
-        unclosed = [row for row in rows if row.accepted() and not any(p.round > row.round for p in passes)]
+        open_rows = {row.path: [item for report, item in still_open if report.path == row.path] for row in rows}
+        unclosed = [row for row in rows if open_rows[row.path]]
+        unreviewed = sorted(set(journeys) - set().union(*(_scope(p, journeys) for p in passes))) \
+            if track == "semantic" and passes else []
         for row in unclosed:
-            if any(item.category == "plan-gap" for item in row.accepted()) and plan_gap_unresolved(row, repo, package_rel):
+            if any(item.category == "plan-gap" for item in open_rows[row.path]) and plan_gap_unresolved(row, repo, package_rel):
                 steps.append(Step("fix-plan", ticket, f"{ticket} 的 {track} 轨报告 {row.path.name} 有已接受的 plan-gap，"
                                   "报告之后还没有改 spec.md / plan.yaml / contract-design.yaml / tickets 的提交；先改方案",
                                   track, (row.path,)))
         if unclosed:
-            detail = "；".join(f"{row.path.name}: {', '.join(item.slug for item in row.accepted())}" for row in unclosed)
+            detail = "；".join(f"{row.path.name}: {', '.join(item.slug for item in open_rows[row.path])}" for row in unclosed)
             steps.append(Step("fix", ticket, f"{ticket} 的 {track} 轨有已接受的 finding 尚未被之后的同轨 PASS 关闭（{detail}）；"
                               "派修复，修完续审到同轨 PASS"
                               + _discount_notes(raw, plan, [track]), track, tuple(row.path for row in unclosed)))
@@ -526,6 +612,10 @@ def review_steps(package: Path, ticket: str, tracks: list[str], *, check_lag: bo
             reason = "没有审阅报告" if not rows else "没有 PASS 报告"
             steps.append(Step("dispatch", ticket, f"{ticket} 的 {track} 轨{reason}；派审阅"
                                   + _discount_notes(raw, plan, [track]), track))
+        elif unreviewed:
+            steps.append(Step("dispatch", ticket, f"{ticket} 的 {track} 轨还缺 {', '.join(unreviewed)} 的 PASS；"
+                                  f"用 --journey 派这些 Journey 的复审" + _discount_notes(raw, plan, [track]), track,
+                              journeys=tuple(unreviewed)))
     if not any(step.kind in {"fix-plan", "fix", "dispatch"} for step in steps):
         missing_tracks, gap_head = _missing_confirm(reports, ticket, tracks, repo)
         if missing_tracks:
@@ -676,6 +766,8 @@ def _review_command(package: Path, step: Step, head: str | None) -> str:
     command = f'python "{brief_script()}" review --package "{package}" --ticket {step.ticket}'
     command += (f" --base {base}" if base else "") + f' --head {target or "<head>"}'
     command += f" --track {step.track}" if step.track else ""
+    command += "".join(f" --journey {journey}" for journey in step.journeys)
+    command += ' --screenshots "<走查截图目录>"' if step.track == "semantic" else ""
     return command + (" --confirm" if step.kind == "confirm" else "")
 
 
