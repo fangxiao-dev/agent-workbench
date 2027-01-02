@@ -303,9 +303,8 @@ def cmd_dispatch(cfg):
         while True:
             try:
                 collect(q, cfg)
-                running = len(list((q / "running").glob("*.json")))
                 pending = sorted((q / "pending").glob("*.json"))
-                if pending and running < cfg.max_parallel:
+                if pending:
                     task = load(pending[0])
                     task["started_at"] = time.time()
                     move(task, "pending", "running", q)
@@ -315,7 +314,7 @@ def cmd_dispatch(cfg):
                         finish(task, q, "launch_failed", cfg, error=str(e))
                         print(e, flush=True)
                     continue
-                if cfg.drain and not pending and not running:
+                if cfg.drain and not any((q / "running").glob("*.json")):
                     return
             except Exception as e:   # 网络抖动等，下一轮再试
                 print(f"警告: {e}", flush=True)
@@ -427,7 +426,6 @@ def main():
     p.set_defaults(fn=cmd_say)
 
     p = sub.add_parser("dispatch", help="常驻调度（需在终端里运行）")
-    p.add_argument("--max-parallel", type=int, default=2)
     p.add_argument("--interval", type=int, default=30)
     p.add_argument("--claude", default=os.environ.get("CT_CLAUDE", "claude"))
     p.add_argument("--resume-on-fail", action="store_true")
