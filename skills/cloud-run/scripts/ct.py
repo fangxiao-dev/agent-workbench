@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """云端测试队列：登记任务、调度到 Claude 云端会话、收结果。只依赖标准库。"""
 import argparse
+import contextlib
 import fnmatch
 import hashlib
 import json
@@ -8,6 +9,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -24,6 +26,10 @@ HERE = Path(__file__).resolve().parent
 TASK_PREFIX = "claude/ct-task-"
 RESULT_PREFIX = "claude/ct-result-"
 LOST_GRACE_MIN = 20
+# 只限访问网络的 git：本地命令（大仓库建检出目录）本来就可能超过两分钟
+NET_COMMANDS = ("ls-remote", "fetch", "push")
+NET_TIMEOUT_S = 120
+LAUNCH_TIMEOUT_S = 300   # claude --cloud 正常不到一分钟，留时间给人确认信任提示
 DEV_PREFIX = "claude/ct-dev-"
 DEV_MODEL = "sonnet"
 DEV_EFFORT = "medium"
@@ -38,11 +44,31 @@ MODEL = "haiku"  # 云端只做机械执行，固定用 haiku，不开放参数
 
 def git(*args, cwd=None, check=True):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    p = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True,
-                       text=True, encoding="utf-8", errors="replace")
+    limit = NET_TIMEOUT_S if args[0] in NET_COMMANDS else None
+    p = subprocess.Popen(["git", *args], cwd=cwd, env=env, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                         errors="replace", start_new_session=True)
+    try:
+        out, err = p.communicate(timeout=limit)
+    except BaseException as e:   # 超时或 Ctrl+C
+        kill_tree(p)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.communicate(timeout=10)
+        if isinstance(e, subprocess.TimeoutExpired):
+            raise RuntimeError(f"git {' '.join(args)} 超过 {limit} 秒没有结束") from None
+        raise
     if check and p.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} 失败:\n{p.stderr.strip()}")
-    return p.stdout.strip()
+        raise RuntimeError(f"git {' '.join(args)} 失败:\n{err.strip()}")
+    return out.strip()
+
+
+def kill_tree(p):
+    """连子进程一起结束：只杀 git 的话，git-remote-https 还握着输出管道，会一直等下去。"""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+    else:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)
 
 
 def repo_root():
@@ -217,8 +243,14 @@ def launch(task, q, cfg):
     env.pop("ANTHROPIC_API_KEY", None)
     print(f"\n>>> 启动 {task['id']} ({task['name']})", flush=True)
     # 不能捕获或重定向输出：claude --cloud 要求真实终端
-    rc = subprocess.run([exe, "--cloud", prompt, "--model", model],
-                        cwd=wt, env=env).returncode
+    try:
+        rc = subprocess.run([exe, "--cloud", prompt, "--model", model],
+                            cwd=wt, env=env, timeout=LAUNCH_TIMEOUT_S).returncode
+    except subprocess.TimeoutExpired:
+        # 会话可能已经建好：任务留在 running 等结果，没建成的最后记 lost
+        print(f"警告: claude --cloud 超过 {LAUNCH_TIMEOUT_S} 秒没有结束，已结束它；"
+              "看上面的输出确认会话是否建好", flush=True)
+        return
     if rc != 0:
         raise RuntimeError(f"claude --cloud 退出码 {rc}")
 
@@ -310,7 +342,10 @@ def cmd_dispatch(cfg):
     try:
         while True:
             try:
-                collect(q, cfg)
+                try:
+                    collect(q, cfg)
+                except Exception as e:   # 结果下一轮再收，排队的任务照常开
+                    print(f"警告: {e}", flush=True)
                 pending = sorted((q / "pending").glob("*.json"))
                 if pending:
                     task = load(pending[0])

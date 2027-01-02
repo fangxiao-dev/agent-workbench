@@ -306,6 +306,24 @@ class FindDescribeTest(RepoCase):
         self.assertIn(f"log: {log}", text)  # 通过的任务也打印日志路径
 
 
+class DispatchTest(RepoCase):
+    def test_collect_failure_does_not_block_launch(self):
+        class Tty(io.StringIO):
+            def isatty(self):
+                return True
+
+        ct.save(self.q / "pending" / "p1.json",
+                {"id": "p1", "name": "n", "sha": self.sha, "timeout_min": 5})
+        cfg = SimpleNamespace(drain=True, interval=0, resume_on_fail=False)
+        out = Tty()
+        with mock.patch.object(ct, "collect", side_effect=RuntimeError("超时")), \
+                mock.patch.object(ct, "launch", lambda task, q, cfg: ct.finish(task, q, "pass", cfg)), \
+                mock.patch("sys.stdin", Tty()), mock.patch("sys.stdout", out):
+            ct.cmd_dispatch(cfg)
+        self.assertEqual(self.state("p1")[0], "done")
+        self.assertIn("超时", out.getvalue())
+
+
 class ConfigDirTest(RepoCase):
     def launch(self):
         """跑一次 launch，claude 用假的；返回任务分支里的文件和发给云端的指令。"""
@@ -330,6 +348,21 @@ class ConfigDirTest(RepoCase):
         for name in ("run-test.sh", "task.env", "cmd.sh"):
             self.assertIn(f"{cfg_dir}/{name}", files)
         self.assertIn(f"bash {cfg_dir}/run-test.sh", prompt)
+
+    def test_launch_timeout_leaves_task_running(self):
+        real = subprocess.run
+
+        def hang(args, **kwargs):
+            if args[0] == "claude":
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+            return real(args, **kwargs)
+
+        task = self.running(command="true")
+        with mock.patch.object(ct.shutil, "which", return_value="claude"), \
+                mock.patch.object(ct.subprocess, "run", side_effect=hang), \
+                contextlib.redirect_stdout(io.StringIO()):
+            ct.launch(task, self.q, CFG)
+        self.assertEqual(self.state()[0], "running")
 
     def test_new_name(self):
         self.check(".cloud-run")

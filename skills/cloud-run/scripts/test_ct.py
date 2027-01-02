@@ -1,7 +1,14 @@
 """自检：python scripts/test_ct.py"""
+import os
+import socket
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import ct
 
 from ct import blacklisted, hold_lock
 from dev_hook import handle
@@ -63,6 +70,31 @@ class DevHookTest(unittest.TestCase):
         for ok in ("git push origin HEAD:claude/ct-dev-1", "git push origin fix/main-menu",
                    "git fetch origin develop", "git log origin/develop"):
             self.assertFalse(denied(ok), ok)
+
+
+class GitTimeoutTest(unittest.TestCase):
+    def test_silent_remote_is_abandoned(self):
+        server, conns = socket.create_server(("127.0.0.1", 0)), []   # 接受连接但从不回应
+        self.addCleanup(server.close)
+
+        def accept():
+            try:
+                conns.append(server.accept()[0])
+            except OSError:
+                pass
+
+        threading.Thread(target=accept, daemon=True).start()
+        release = threading.Timer(25, lambda: [c.close() for c in conns])  # 修复失效时用例也能结束
+        release.start()
+        self.addCleanup(release.cancel)
+        self.addCleanup(lambda: [c.close() for c in conns])
+        url = f"http://127.0.0.1:{server.getsockname()[1]}/x.git"
+        start = time.monotonic()
+        with mock.patch.dict(os.environ, {"no_proxy": "127.0.0.1"}), \
+                mock.patch.object(ct, "NET_TIMEOUT_S", 3), \
+                self.assertRaises(RuntimeError):
+            ct.git("ls-remote", url)
+        self.assertLess(time.monotonic() - start, 10)  # 子进程没杀掉会多等 10 秒
 
 
 if __name__ == "__main__":
