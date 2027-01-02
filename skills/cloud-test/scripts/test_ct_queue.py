@@ -303,7 +303,7 @@ class FindDescribeTest(RepoCase):
         task.update(status="pass", model="m")
         text = ct.describe("done", task, self.q)
         self.assertIn("model=m", text)
-        self.assertNotIn("log:", text)
+        self.assertIn(f"log: {log}", text)  # 通过的任务也打印日志路径
 
 
 if __name__ == "__main__":
