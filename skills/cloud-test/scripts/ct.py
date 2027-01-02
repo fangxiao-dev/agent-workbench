@@ -333,7 +333,7 @@ def describe(state, t, q):
     if t.get("exit_code") is not None:
         line += f"  exit={t['exit_code']} {t['duration_s']}s  model={t.get('model') or '未知'}"
     log = q / "logs" / f"{t['id']}.log"
-    return line + (f"\n    log: {log}" if log.exists() and status != "pass" else "")
+    return line + (f"\n    log: {log}" if log.exists() else "")
 
 
 def cmd_status(a):
